@@ -1,0 +1,52 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="MIT"
+
+[[mods]]
+modId="lunchtime_ai"
+version="2.5.5"
+displayName="Lunchtime AI 諮詢"
+authors="Lunchtime Trim"
+displayTest="IGNORE_ALL_VERSION"
+description='''
+In-game advisor 2.5 (single jar for dedicated server and clients).
+Players can use vanilla /ai on any client; the F7 Markdown window with optional EMI/JEI/REI recipe panel
+loads only on the physical client. Payloads are optional so clients
+without this jar still join. Backends: grok, codex, claude.
+The dedicated server process never classloads client UI classes.
+'''
+
+[[dependencies.lunchtime_ai]]
+modId="neoforge"
+type="required"
+versionRange="[21.1,)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.lunchtime_ai]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1,1.21.2)"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.lunchtime_ai]]
+modId="emi"
+type="OPTIONAL"
+versionRange="[1.1.18,1.2)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.lunchtime_ai]]
+modId="jei"
+type="OPTIONAL"
+versionRange="[19.8.0,20)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.lunchtime_ai]]
+modId="roughlyenoughitems"
+type="OPTIONAL"
+versionRange="[16.0.754,17)"
+ordering="NONE"
+side="CLIENT"

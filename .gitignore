@@ -1,0 +1,53 @@
+# Build output (never commit the jar or class files)
+out/
+out-tests/
+*.class
+*.jar
+
+# Local testenv, worlds, logs, crash dumps (recreate from docs/TESTING.md)
+testenv/
+testenv-*/
+**/saves/
+**/world/
+**/logs/
+*.log
+hs_err*
+replay_pid*
+crash-reports/
+.mixin.out/
+screenshots/
+*.png
+
+# JDK / runtimes / tool caches (install your own JDK 21)
+jdk*/
+**/java-runtime-*/
+tools/jdk*
+tools/pyvenv/
+tools/npm-cli/
+.cache/
+.gradle/
+.m2/
+
+# Translation dump trees and i18n workspaces (not part of this mod)
+i18n/
+i18n-*/
+
+# Secrets, live config, player data
+.env
+.env.*
+*.pem
+*.key
+credentials*
+secrets*
+config/lunchtime-ai/
+whitelist.json
+**/config.json
+**/client-display.json
+
+# Editor / OS
+.DS_Store
+Thumbs.db
+*.iml
+.idea/
+.vscode/
+*.swp

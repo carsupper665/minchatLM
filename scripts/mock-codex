@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Mock of OpenAI Codex CLI 0.172.0 `codex exec --json` for lunchtime-ai 2.2 tests.
+
+Mirrors the JSONL event shapes verified from official non-interactive docs,
+`codex exec --help` / `codex exec resume --help`, and an unsigned box run
+(thread.started, turn.started, item.completed/agent_message, turn.completed.usage,
+error, turn.failed). This is a MOCK: it never talks to OpenAI.
+"""
+import json, os, sys, time, uuid
+from pathlib import Path
+
+def log(msg):
+    path = Path(os.getcwd()) / "mock-cli.log"
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("[mock-codex] " + msg.rstrip() + "\n")
+
+def store_dir():
+    d = Path(os.getcwd()) / "mock-sessions"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+def parse_argv(argv):
+    args = list(argv)
+    if args and args[0] in ("exec", "e"):
+        args = args[1:]
+    images, resume, prompt = [], None, ""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--json", "--skip-git-repo-check", "--last", "--all", "--trust", "--ephemeral"):
+            i += 1
+        elif a in ("-i", "--image"):
+            if i + 1 < len(args):
+                images.append(args[i + 1])
+                i += 2
+            else:
+                i += 1
+        elif a in ("-m", "--model", "-c", "--config", "-o", "--output-last-message", "-C", "--cd"):
+            i += 2 if i + 1 < len(args) else 1
+        elif a == "resume":
+            if i + 1 < len(args) and not args[i + 1].startswith("-") and args[i + 1] != "-":
+                resume = args[i + 1]
+                i += 2
+            else:
+                i += 1
+        elif a == "-":
+            prompt = sys.stdin.read()
+            i += 1
+        elif a in ("-h", "--help"):
+            return {"help": True}
+        elif a in ("-V", "--version"):
+            return {"version": True}
+        elif a.startswith("-"):
+            i += 2 if i + 1 < len(args) and not args[i + 1].startswith("-") else 1
+        else:
+            prompt = a
+            i += 1
+    return {"images": images, "resume": resume, "prompt": prompt}
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
+
+def emit_models():
+    catalog = {
+        "models": [
+            {
+                "slug": "gpt-5.1-codex",
+                "display_name": "GPT-5.1-Codex (mock)",
+                "default_reasoning_level": "medium",
+                "supported_reasoning_levels": [
+                    {"effort": "low", "description": "Fast"},
+                    {"effort": "medium", "description": "Balanced"},
+                    {"effort": "high", "description": "Deep"},
+                    {"effort": "xhigh", "description": "Extra high"}
+                ]
+            },
+            {
+                "slug": "gpt-6.2-sol",
+                "display_name": "GPT-6.2-Sol (mock)",
+                "default_reasoning_level": "low",
+                "supported_reasoning_levels": [
+                    {"effort": "low"}, {"effort": "medium"}, {"effort": "high"},
+                    {"effort": "xhigh"}, {"effort": "max"}, {"effort": "ultra"}
+                ]
+            }
+        ]
+    }
+    sys.stdout.write(json.dumps(catalog, ensure_ascii=False) + "\n")
+
+def main():
+    argv = sys.argv[1:]
+    if len(argv) >= 2 and argv[0] == "debug" and argv[1] == "models":
+        emit_models()
+        log("debug models")
+        return
+    if os.environ.get("MOCK_LOGGED_OUT") == "1":
+        sid = str(uuid.uuid4())
+        emit({"type": "thread.started", "thread_id": sid})
+        emit({"type": "turn.started"})
+        msg = "Reconnecting... 401 Unauthorized: Missing bearer. {"
+        emit({"type": "error", "message": msg})
+        emit({"type": "turn.failed", "error": {"message": msg}})
+        log("logged-out 401")
+        sys.exit(1)
+
+    parsed = parse_argv(sys.argv[1:])
+    if parsed.get("help"):
+        sys.stdout.write("Usage: codex exec [OPTIONS] [PROMPT]\n      --json\n  -i, --image <FILE>...\n  resume [SESSION_ID] [PROMPT]\n")
+        return
+    if parsed.get("version"):
+        sys.stdout.write("codex-cli 0.172.0 (mock)\n")
+        return
+
+    prompt = parsed.get("prompt") or ""
+    resume = parsed.get("resume")
+    images = parsed.get("images") or []
+    if resume:
+        sid = resume
+        state = {"id": sid, "turns": 0}
+        f = store_dir() / f"codex-{sid}.json"
+        if f.is_file():
+            state = json.loads(f.read_text(encoding="utf-8"))
+    else:
+        sid = str(uuid.uuid4())
+        state = {"id": sid, "turns": 0}
+
+    if "精簡的會話摘要" in prompt or "寫一份精簡" in prompt:
+        text = "【摘要】這是 mock-codex 產生的先前對話摘要：玩家在詢問模組與合成，請延續繁中回答。"
+    elif "先前對話摘要" in prompt:
+        text = "已讀取先前對話摘要，可以繼續（mock-codex 新 session）。"
+    else:
+        img = (" 圖片=" + ",".join(images)) if images else ""
+        text = "（mock-codex）已收到。後端=codex。" + img + " 問題：" + prompt.strip().replace("\n", " ")[:180]
+
+    state["turns"] = int(state.get("turns") or 0) + 1
+    (store_dir() / f"codex-{sid}.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+    emit({"type": "thread.started", "thread_id": sid})
+    emit({"type": "turn.started"})
+    sys.stdout.flush()
+    # Official schema: reasoning arrives as item.completed (not token deltas).
+    emit({
+        "type": "item.completed",
+        "item": {"id": "item_0", "type": "reasoning", "text": "（模擬推理）先讀過問題，再整理要回給玩家的重點。"},
+    })
+    sys.stdout.flush()
+    time.sleep(0.35)
+    emit({
+        "type": "item.completed",
+        "item": {"id": "item_1", "type": "agent_message", "text": text},
+    })
+    emit({
+        "type": "turn.completed",
+        "usage": {
+            "input_tokens": 120,
+            "cached_input_tokens": 10,
+            "output_tokens": 40,
+            "reasoning_output_tokens": 5,
+        },
+    })
+    log(f"sid={sid} resume={bool(resume)} images={images} chars={len(prompt)}")
+
+if __name__ == "__main__":
+    main()

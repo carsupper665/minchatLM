@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Mock of Anthropic Claude Code CLI 2.1.332 `claude -p --output-format json`.
+
+Mirrors the result object verified from official headless / sessions docs,
+`claude --help`, and an unsigned box run (type=result, session_id, result,
+usage, is_error, total_cost_usd). This is a MOCK: it never talks to Anthropic.
+"""
+import json, os, sys, time, uuid
+from pathlib import Path
+
+def log(msg):
+    path = Path(os.getcwd()) / "mock-cli.log"
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write("[mock-claude] " + msg.rstrip() + "\n")
+
+def store_dir():
+    d = Path(os.getcwd()) / "mock-sessions"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+def parse_argv(argv):
+    args = list(argv)
+    resume, prompt, add_dirs, tools, fmt = None, "", [], [], "json"
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-p", "--print"):
+            i += 1
+        elif a == "--output-format":
+            if i + 1 < len(args):
+                fmt = args[i + 1]
+                i += 2
+            else:
+                i += 1
+        elif a == "--include-partial-messages":
+            i += 1
+        elif a in ("--permission-mode", "--permission-prompts", "--model", "-m", "--effort"):
+            i += 2 if i + 1 < len(args) else 1
+        elif a in ("--allowedTools", "--allowed-tools"):
+            i += 1
+            while i < len(args) and not args[i].startswith("-"):
+                tools.append(args[i])
+                i += 1
+        elif a == "--add-dir":
+            if i + 1 < len(args):
+                add_dirs.append(args[i + 1])
+                i += 2
+            else:
+                i += 1
+        elif a in ("-r", "--resume"):
+            if i + 1 < len(args) and not args[i + 1].startswith("-"):
+                resume = args[i + 1]
+                i += 2
+            else:
+                i += 1
+        elif a == "--":
+            # Official CLI end-of-options: remainder is the prompt even if it starts with '-'.
+            rest = " ".join(args[i + 1 :])
+            prompt = rest if not prompt else prompt + " " + rest
+            break
+        elif a in ("-h", "--help"):
+            return {"help": True}
+        elif a in ("-v", "--version"):
+            return {"version": True}
+        elif a.startswith("-"):
+            i += 2 if i + 1 < len(args) and not args[i + 1].startswith("-") else 1
+        else:
+            prompt = a if not prompt else prompt + " " + a
+            i += 1
+    return {"resume": resume, "prompt": prompt, "add_dirs": add_dirs, "tools": tools, "fmt": fmt}
+
+def main():
+    parsed = parse_argv(sys.argv[1:])
+    if parsed.get("help"):
+        sys.stdout.write(
+            "Usage: claude [options] [prompt]\n"
+            "\n"
+            "Options:\n"
+            "  --model <model>          Model for the current session. Provide an alias\n"
+            "                           for the latest model (fable, opus, sonnet, haiku,\n"
+            "                           best, opusplan) or a model's full name.\n"
+            "  --effort <level>         Effort level (low, medium, high, xhigh, max)\n"
+            "  -p, --print              Print response and exit\n"
+            "  --output-format <fmt>    Output format (json)\n"
+            "  --resume ID              Resume a previous session\n"
+        )
+        return
+    if parsed.get("version"):
+        sys.stdout.write("2.1.332 (Claude Code) (mock)\n")
+        return
+
+    if os.environ.get("MOCK_LOGGED_OUT") == "1":
+        doc = {
+            "type": "result",
+            "subtype": "success",
+            "is_error": True,
+            "session_id": str(uuid.uuid4()),
+            "result": "Not logged in · Please run /login",
+            "usage": {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0},
+            "total_cost_usd": 0,
+            "num_turns": 0,
+        }
+        sys.stdout.write(json.dumps(doc, ensure_ascii=False) + "\n")
+        log("logged-out")
+        sys.exit(1)
+
+    prompt = parsed.get("prompt") or ""
+    resume = parsed.get("resume")
+    if resume:
+        sid = resume
+        state = {"id": sid, "turns": 0}
+        f = store_dir() / f"claude-{sid}.json"
+        if f.is_file():
+            state = json.loads(f.read_text(encoding="utf-8"))
+    else:
+        sid = str(uuid.uuid4())
+        state = {"id": sid, "turns": 0}
+
+    pstrip = prompt.strip()
+    if pstrip == "/compact" or pstrip.startswith("/compact"):
+        text = "已壓縮此對話的上下文（mock-claude /compact）。"
+    elif "先前對話摘要" in prompt:
+        text = "已讀取先前對話摘要，可以繼續（mock-claude 新 session）。"
+    else:
+        img = ""
+        if "【附圖】" in prompt or parsed.get("add_dirs"):
+            img = " 已允許 Read，add-dir=" + ",".join(parsed.get("add_dirs") or [])
+        text = "（mock-claude）已收到。後端=claude。" + img + " 問題：" + pstrip.replace("\n", " ")[:180] + " Wrap test: The NeoForge modid lunchtime_ai uses supported_reasoning_levels without mid-word breaks."
+        # Real item links so the F7 recipe panel can be opened in SP (no fake data).
+        text += (
+            " 物品："
+            " [item:minecraft:cake]"
+            " [item:minecraft:cooked_beef]"
+            " [item:farmersdelight:cutting_board]"
+            " [item:farmersdelight:cooking_pot]"
+            " [item:farmersdelight:cabbage]"
+            " [item:farmersdelight:cooked_rice]"
+            " [item:brewinandchewin:beer]"
+            " [item:create:iron_sheet]"
+            " [item:create:dough]"
+            " [item:create:mechanical_press]"
+            " [item:create:mechanical_mixer]"
+        )
+
+    state["turns"] = int(state.get("turns") or 0) + 1
+    (store_dir() / f"claude-{sid}.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+    doc = {
+        "type": "result",
+        "subtype": "success",
+        "is_error": False,
+        "session_id": sid,
+        "uuid": sid,
+        "result": text,
+        "usage": {
+            "input_tokens": 110,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 20,
+            "output_tokens": 45,
+        },
+        "total_cost_usd": 0.0,
+        "num_turns": state["turns"],
+    }
+    if parsed.get("fmt") == "stream-json":
+        def ev(payload):
+            sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+        ev({"type": "stream_event", "session_id": sid, "event": {"type": "content_block_start", "index": 0, "content_block": {"type": "thinking"}}})
+        thought = "（模擬思考）先理解問題再寫回覆。"
+        for i in range(0, len(thought), 8):
+            ev({"type": "stream_event", "session_id": sid, "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": thought[i:i+8]}}})
+            time.sleep(0.35)
+        ev({"type": "stream_event", "session_id": sid, "event": {"type": "content_block_stop", "index": 0}})
+        time.sleep(0.25)
+        ev({"type": "stream_event", "session_id": sid, "event": {"type": "content_block_start", "index": 1, "content_block": {"type": "text"}}})
+        for i in range(0, len(text), 24):
+            ev({"type": "stream_event", "session_id": sid, "event": {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": text[i:i+24]}}})
+            time.sleep(0.08)
+        ev({"type": "stream_event", "session_id": sid, "event": {"type": "content_block_stop", "index": 1}})
+        ev(doc)
+    else:
+        sys.stdout.write(json.dumps(doc, ensure_ascii=False) + "\n")
+    log(f"sid={sid} resume={bool(resume)} tools={parsed.get('tools')} add_dirs={parsed.get('add_dirs')} chars={len(prompt)}")
+
+if __name__ == "__main__":
+    main()

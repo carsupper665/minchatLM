@@ -1,0 +1,165 @@
+package lunchtime.ai;
+
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.neoforge.event.RegisterCommandsEvent;
+import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
+
+public final class ServerEvents {
+    private static volatile MinecraftServer SERVER;
+
+    private ServerEvents() {}
+
+    public static MinecraftServer server() {
+        return SERVER;
+    }
+
+    @SubscribeEvent
+    public static void onStarting(ServerStartingEvent event) {
+        SERVER = event.getServer();
+        AiConfig.load(event.getServer().getServerDirectory());
+        Whitelist.loadOrCreate();
+        SessionStore.load();
+        AskService.start();
+        Thread t = new Thread(KnowledgeBase::ensureExtracted, "lunchtime-ai-kb");
+        t.setDaemon(true);
+        t.start();
+        LunchtimeAi.LOGGER.info("[lunchtime-ai] {} starting (whitelist={}, cli={})",
+                LunchtimeAi.VERSION, Whitelist.isEnabled(),
+                String.valueOf(CliResolver.resolve(AiConfig.get())));
+    }
+
+    @SubscribeEvent
+    public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        MinecraftServer server = player.server;
+        if (server == null || server.isDedicatedServer()) return;
+        if (!player.hasPermissions(Commands.LEVEL_GAMEMASTERS)) return;
+        if (Whitelist.contains(player.getUUID())) return;
+        Whitelist.add(player.getUUID(), player.getGameProfile().getName());
+        LunchtimeAi.LOGGER.info("[lunchtime-ai] auto-whitelisted integrated host {}",
+                player.getGameProfile().getName());
+        player.sendSystemMessage(Component.literal(
+                "[午餐時光 AI] 單人世界已自動把你加入 AI 白名單，無需重開。可用 F7 開啟聊天與設定。"));
+    }
+
+    @SubscribeEvent
+    public static void onStopping(ServerStoppingEvent event) {
+        SessionStore.save();
+        AskService.shutdown();
+        SERVER = null;
+    }
+
+    @SubscribeEvent
+    public static void onRegisterCommands(RegisterCommandsEvent event) {
+        LiteralArgumentBuilder<CommandSourceStack> ai = Commands.literal("ai")
+                .executes(ctx -> {
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                            "[AI諮詢] 用法：/ai <問題>　／　/ai status　／　/ai reset"), false);
+                    return 1;
+                })
+                .then(Commands.literal("status").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayer();
+                    if (p == null) {
+                        ctx.getSource().sendFailure(Component.literal("請在遊戲裡執行 /ai status。"));
+                        return 0;
+                    }
+                    if (!Whitelist.allows(p)) {
+                        ctx.getSource().sendFailure(Component.literal(Whitelist.denyMessage()));
+                        return 0;
+                    }
+                    Chat.answer(ctx.getSource().getServer(), p.getUUID(), AskService.statusOf(p));
+                    return 1;
+                }))
+                .then(Commands.literal("reset").executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayer();
+                    if (p == null) {
+                        ctx.getSource().sendFailure(Component.literal("請在遊戲裡執行 /ai reset。"));
+                        return 0;
+                    }
+                    if (!Whitelist.allows(p)) {
+                        ctx.getSource().sendFailure(Component.literal(Whitelist.denyMessage()));
+                        return 0;
+                    }
+                    Chat.info(ctx.getSource().getServer(), p.getUUID(), AskService.reset(p));
+                    return 1;
+                }))
+                .then(Commands.argument("question", StringArgumentType.greedyString()).executes(ctx -> {
+                    ServerPlayer p = ctx.getSource().getPlayer();
+                    if (p == null) {
+                        ctx.getSource().sendFailure(Component.literal("請由玩家執行 /ai <問題>（或 /execute as 玩家 run ai …）。"));
+                        return 0;
+                    }
+                    AskService.ask(ctx.getSource().getServer(), p, StringArgumentType.getString(ctx, "question"));
+                    return 1;
+                }));
+        event.getDispatcher().register(ai);
+
+        LiteralArgumentBuilder<CommandSourceStack> aiwl = Commands.literal("aiwl")
+                .requires(src -> src.hasPermission(Commands.LEVEL_GAMEMASTERS))
+                .executes(ctx -> {
+                    ctx.getSource().sendSuccess(() -> Component.literal(
+                            "/aiwl add <玩家> | remove <玩家或uuid> | list | on | off | reload"), false);
+                    return 1;
+                })
+                .then(Commands.literal("list").executes(ctx -> {
+                    Whitelist.list().forEach(line ->
+                            ctx.getSource().sendSuccess(() -> Component.literal(line), false));
+                    return 1;
+                }))
+                .then(Commands.literal("on").executes(ctx -> {
+                    Whitelist.setEnabled(true);
+                    ctx.getSource().sendSuccess(() -> Component.literal("已啟用 AI 白名單。不在名單中的一般玩家會被拒絕；單人開檔玩家與 OP 不受影響。"), true);
+                    return 1;
+                }))
+                .then(Commands.literal("off").executes(ctx -> {
+                    Whitelist.setEnabled(false);
+                    ctx.getSource().sendSuccess(() -> Component.literal("已關閉 AI 白名單，所有玩家都可使用 /ai。"), true);
+                    return 1;
+                }))
+                .then(Commands.literal("reload").executes(ctx -> {
+                    Whitelist.loadOrCreate();
+                    ctx.getSource().sendSuccess(() -> Component.literal("已重新讀取 whitelist.json。目前：" +
+                            (Whitelist.isEnabled() ? "啟用" : "關閉")), false);
+                    return 1;
+                }))
+                .then(Commands.literal("add").then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {
+                    String name = StringArgumentType.getString(ctx, "player");
+                    ServerPlayer online = ctx.getSource().getServer().getPlayerList().getPlayerByName(name);
+                    UUID uuid;
+                    String storedName;
+                    if (online != null) {
+                        uuid = online.getUUID();
+                        storedName = online.getGameProfile().getName();
+                    } else {
+                        storedName = name;
+                        uuid = offlineUuid(name);
+                    }
+                    String msg = Whitelist.add(uuid, storedName);
+                    ctx.getSource().sendSuccess(() -> Component.literal(msg), true);
+                    return 1;
+                })))
+                .then(Commands.literal("remove").then(Commands.argument("player", StringArgumentType.word()).executes(ctx -> {
+                    String q = StringArgumentType.getString(ctx, "player");
+                    String msg = Whitelist.remove(q);
+                    ctx.getSource().sendSuccess(() -> Component.literal(msg), true);
+                    return 1;
+                })));
+        event.getDispatcher().register(aiwl);
+    }
+
+    /** Same algorithm as Java UUID.nameUUIDFromBytes / Minecraft offline-mode profiles. */
+    public static UUID offlineUuid(String name) {
+        return UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(StandardCharsets.UTF_8));
+    }
+}

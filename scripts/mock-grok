@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Minimal Grok CLI stand-in for lunchtime-ai 2.0 tests.
+Supports: --prompt-file, --output-format json, --resume, --session-id, /compact.
+Persists session history under the process cwd (config/lunchtime-ai/work/mock-sessions).
+"""
+import argparse, json, os, sys, time, uuid
+from pathlib import Path
+
+def parse():
+    p = argparse.ArgumentParser()
+    p.add_argument("--prompt-file")
+    p.add_argument("--output-format", default="plain")
+    p.add_argument("--permission-mode")
+    p.add_argument("--no-plan", action="store_true")
+    p.add_argument("--disable-web-search", action="store_true")
+    p.add_argument("--no-memory", action="store_true")
+    p.add_argument("--resume")
+    p.add_argument("--session-id")
+    p.add_argument("-m", "--model")
+    p.add_argument("--prompt-json")
+    p.add_argument("-p", "--single", nargs="?", default=None)
+    p.add_argument("--reasoning-effort", "--effort")
+    p.add_argument("prompt", nargs="*")
+    return p.parse_known_args()[0]
+
+def store_dir():
+    d = Path(os.getcwd()) / "mock-sessions"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+def load(sid):
+    f = store_dir() / f"{sid}.json"
+    if f.is_file():
+        return json.loads(f.read_text(encoding="utf-8"))
+    return None
+
+def save(state):
+    f = store_dir() / f"{state['id']}.json"
+    f.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+def log(msg):
+    path = Path(os.getcwd()) / "mock-cli.log"
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(msg.rstrip() + "\n")
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "models":
+        sys.stdout.write("Default model: grok-4.6\n\nAvailable models:\n  * grok-4.6 (default)\n  - grok-4.5\n")
+        return 0
+    args = parse()
+    text = ""
+    images_note = ""
+    if getattr(args, "prompt_json", None):
+        import json as _json
+        raw = args.prompt_json
+        try:
+            doc = _json.loads(raw)
+        except Exception as e:
+            print(f"error: --prompt-json: Invalid JSON: {e}", file=sys.stderr)
+            sys.exit(1)
+        blocks = doc
+        if isinstance(doc, dict) and "content" in doc:
+            blocks = doc["content"]
+        parts = []
+        n_img = 0
+        n_link = 0
+        img_bytes = 0
+        for b in blocks if isinstance(blocks, list) else []:
+            if not isinstance(b, dict):
+                continue
+            typ = b.get("type")
+            if typ == "text":
+                parts.append(b.get("text") or "")
+            elif typ == "image":
+                n_img += 1
+                data = b.get("data") or ""
+                # file:// or a real path, not JPEG/PNG base64 (which can start with /9j/)
+                if data.startswith("file:") or (data.startswith("/") and "/" in data[1:8] and len(data) < 400):
+                    images_note += f" image[path={data} mime={b.get('mimeType')}]"
+                else:
+                    img_bytes += len(data)
+                    images_note += f" image[mime={b.get('mimeType')} b64chars={len(data)}]"
+            elif typ == "resource_link":
+                n_link += 1
+                images_note += f" resource_link[uri={b.get('uri')} mime={b.get('mimeType')}]"
+        text = "\n".join(parts)
+        images_note = f"【模擬收到圖片附件】img={n_img} links={n_link}{images_note}"
+        log(f"PROMPT_JSON images={n_img} links={n_link} text_len={len(text)}")
+    elif args.prompt_file:
+        text = Path(args.prompt_file).read_text(encoding="utf-8")
+    elif args.prompt:
+        text = " ".join(args.prompt)
+    elif args.single:
+        text = args.single
+    text = text.strip()
+    compact = text == "/compact" or text.startswith("/compact ")
+    sid = args.resume or args.session_id
+    state = load(sid) if sid else None
+    if args.resume and state is None:
+        err = f"error: session not found: {args.resume}"
+        log(f"RESUME_MISS {args.resume}")
+        print(err, file=sys.stderr)
+        sys.exit(2)
+    if state is None:
+        sid = args.session_id or str(uuid.uuid4())
+        state = {"id": sid, "messages": [], "compacted": 0, "usage": 0}
+    # usage: pretend each turn adds a lot so tests can trip a low threshold
+    turn_tokens = 800 + min(4000, len(text) // 2)
+    if compact:
+        state["messages"] = [{"role": "system", "content": "（已 compact 的摘要）" + "；".join(
+            m.get("content", "")[:40] for m in state["messages"][-6:])}]
+        state["compacted"] += 1
+        state["usage"] = 200
+        reply = f"Context compacted: session {state['id']} now {state['usage']} tokens (compactions={state['compacted']})"
+        log(f"COMPACT session={state['id']} compacted={state['compacted']} usage={state['usage']}")
+    else:
+        state["messages"].append({"role": "user", "content": text})
+        prior = [m["content"] for m in state["messages"] if m["role"] == "user"][:-1]
+        # Pull a short hint from the last user prompt so follow-ups can be checked.
+        last = prior[-1] if prior else "（這是此 session 的第一問）"
+        # Keep only a short excerpt of the previous prompt's last line
+        last_line = last.strip().splitlines()[-1][:80] if last else ""
+        reply = (
+            f"【模擬 Grok・session {state['id'][:8]}・第 {len(prior)+1} 問】\n"
+            f"上一題結尾：「{last_line}」\n"
+            f"這次我看到的問題結尾：「{text.strip().splitlines()[-1][:80]}」\n"
+            f"若上一題要我記住什麼，這裡會沿用同一 session。"
+            + (("\n" + images_note) if images_note else "")
+            + "\nWrap test: The NeoForge modid lunchtime_ai uses supported_reasoning_levels without mid-word breaks."
+            + "\n\n遠端圖測試：\n![demo](https://httpbin.org/image/png)\n"
+        )
+        state["messages"].append({"role": "assistant", "content": reply})
+        state["usage"] = state.get("usage", 0) + turn_tokens
+        log(f"ASK session={state['id']} turn={len(prior)+1} usage={state['usage']}")
+    save(state)
+    payload = {
+        "text": reply,
+        "stopReason": "end_turn",
+        "sessionId": state["id"],
+        "usage": {
+            "input_tokens": max(1, (50 if compact else turn_tokens) * 3 // 4),
+            "output_tokens": max(1, (20 if compact else turn_tokens) // 4),
+            "total_tokens": 200 if compact else turn_tokens,
+            "session_tokens": state["usage"],
+        },
+    }
+    if args.output_format == "streaming-json":
+        thought = "（模擬思考）我先看過問題再回答。"
+        for i in range(0, len(thought), 8):
+            sys.stdout.write(json.dumps({"type": "thought", "data": thought[i:i+8]}, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            time.sleep(0.35)
+        time.sleep(0.25)
+        # emit answer as several text deltas (official streaming-json shape)
+        for i in range(0, len(reply), 24):
+            chunk = reply[i:i+24]
+            sys.stdout.write(json.dumps({"type": "text", "data": chunk}, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            time.sleep(0.08)
+        end = {"type": "end", "stopReason": "end_turn", "sessionId": state["id"], "usage": payload["usage"]}
+        sys.stdout.write(json.dumps(end, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    elif args.output_format == "json":
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        print(reply)
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,802 @@
+package lunchtime.ai;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+
+public final class CliBackend {
+    private static final ThreadLocal<Integer> TIMEOUT_OVERRIDE = new ThreadLocal<>();
+    public static final class Result {
+        public final boolean missing;
+        public final boolean timedOut;
+        public final int exitCode;
+        public final String stdout;
+        public final String stderr;
+        public final String text;
+        public final String sessionId;
+        public final int usageTotal;
+        public final boolean json;
+        public final String backendKind;
+        /** True when compact used summarize + new session instead of a native /compact. */
+        public final boolean usedCompactFallback;
+
+        Result(boolean missing, boolean timedOut, int exitCode, String stdout, String stderr,
+               String text, String sessionId, int usageTotal, boolean json) {
+            this(missing, timedOut, exitCode, stdout, stderr, text, sessionId, usageTotal, json, "", false);
+        }
+
+        Result(boolean missing, boolean timedOut, int exitCode, String stdout, String stderr,
+               String text, String sessionId, int usageTotal, boolean json,
+               String backendKind, boolean usedCompactFallback) {
+            this.missing = missing;
+            this.timedOut = timedOut;
+            this.exitCode = exitCode;
+            this.stdout = stdout == null ? "" : stdout;
+            this.stderr = stderr == null ? "" : stderr;
+            this.text = text == null ? "" : text;
+            this.sessionId = sessionId;
+            this.usageTotal = usageTotal;
+            this.json = json;
+            this.backendKind = backendKind == null ? "" : backendKind;
+            this.usedCompactFallback = usedCompactFallback;
+        }
+
+        public boolean ok() {
+            return !missing && !timedOut && exitCode == 0 && !text.isBlank();
+        }
+
+        public String problem() {
+            String combined = (stderr + "\n" + stdout + "\n" + text).trim();
+            String lower = combined.toLowerCase(Locale.ROOT);
+            if (missing) return "找不到或無法啟動 CLI。";
+            if (timedOut) return "CLI 逾時（" + AiConfig.get().timeoutSeconds + " 秒）。";
+            if (looksLoggedOut(lower)) {
+                return loginHint(backendKind);
+            }
+            if (exitCode != 0) {
+                return "CLI 結束碼 " + exitCode + "：" + first(combined, 400);
+            }
+            return combined.isBlank() ? "CLI 沒有產出文字。" : first(combined, 400);
+        }
+    }
+
+    private CliBackend() {}
+
+    public static boolean looksLoggedOut(String lower) {
+        if (lower == null) return false;
+        return lower.contains("not signed in")
+                || lower.contains("not logged in")
+                || lower.contains("not authenticated")
+                || lower.contains("unauthenticated")
+                || lower.contains("missing bearer")
+                || lower.contains("please run /login")
+                || lower.contains("please run: /login")
+                || (lower.contains("401") && (lower.contains("auth") || lower.contains("bearer") || lower.contains("unauthorized")))
+                || lower.contains("unauthorized");
+    }
+
+    public static String loginHint(String kind) {
+        String k = kind == null ? "" : kind.toLowerCase(Locale.ROOT);
+        if ("codex".equals(k)) {
+            return "已找到 Codex CLI，但尚未登入。請在【開服那台電腦】的終端機執行：codex login（用 ChatGPT 訂閱登入，瀏覽器或裝置碼）。"
+                    + "也可用 API Key（printenv OPENAI_API_KEY | codex login --with-api-key），但本包是以訂閱登入為主。";
+        }
+        if ("claude".equals(k)) {
+            return "已找到 Claude Code CLI，但尚未登入。請在【開服那台電腦】的終端機執行：claude auth login（Claude 訂閱）。"
+                    + "不要加 --bare（會跳過訂閱／鑰匙圈登入）。可用 claude auth status 確認 loggedIn。";
+        }
+        return "已找到 Grok CLI，但尚未登入訂閱帳號。請在【開服那台電腦】的終端機執行：grok login（有瀏覽器）或 grok login --device-code。"
+                + "登入後會使用 SuperGrok／X Subscription 週配額，不必另外買 API Key。";
+    }
+
+    public static Result ask(Path cli, String prompt, String resumeSessionId) {
+        return ask(wrap(cli), prompt, resumeSessionId, List.of());
+    }
+
+    public static Result askWithImages(Path cli, String prompt, String resumeSessionId, List<Pictures.Saved> images) {
+        return ask(wrap(cli), prompt, resumeSessionId, images);
+    }
+
+    public static Result compact(Path cli, String resumeSessionId) {
+        return compact(wrap(cli), resumeSessionId);
+    }
+
+    public static Result ask(CliResolver.Resolved cli, String prompt, String resumeSessionId,
+                             List<Pictures.Saved> images) {
+        return ask(cli, prompt, resumeSessionId, images, null);
+    }
+
+    public static Result ask(CliResolver.Resolved cli, String prompt, String resumeSessionId,
+                             List<Pictures.Saved> images, StreamEvents.Progress progress) {
+        if (cli == null || !cli.usable()) {
+            return missing();
+        }
+        String kind = CliResolver.kindOf(AiConfig.get(), cli);
+        return invoke(cli, kind, prompt, resumeSessionId, images, false, progress);
+    }
+
+    /**
+     * Compact the current CLI session. Grok and Claude have a documented headless path
+     * (prompt {@code /compact} with {@code --resume}). Codex CLI 0.172.0 {@code exec}
+     * has no documented compact flag — {@code /compact} is a TUI slash command — so we
+     * fall back to summarize-then-new-session. If a native compact fails, the same
+     * fallback is used for the other backends too.
+     */
+    public static Result compact(CliResolver.Resolved cli, String resumeSessionId) {
+        if (resumeSessionId == null || resumeSessionId.isBlank()) {
+            return new Result(false, false, 1, "", "沒有 session 可 compact。", "", null, 0, false);
+        }
+        if (cli == null || !cli.usable()) {
+            return missing();
+        }
+        String kind = CliResolver.kindOf(AiConfig.get(), cli);
+        if (!"codex".equals(kind)) {
+            Result slash = invoke(cli, kind, "/compact", resumeSessionId, List.of(), true, null);
+            if (slash.ok() || slash.exitCode == 0) {
+                String sid = slash.sessionId != null && !slash.sessionId.isBlank()
+                        ? slash.sessionId : resumeSessionId;
+                return new Result(slash.missing, slash.timedOut, slash.exitCode, slash.stdout, slash.stderr,
+                        slash.text.isBlank() ? "（已 compact）" : slash.text,
+                        sid, slash.usageTotal, slash.json, kind, false);
+            }
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] native /compact failed for {}: {}", kind, slash.problem());
+        }
+        return compactFallback(cli, kind, resumeSessionId);
+    }
+
+    static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId) {
+        String sumPrompt = "請用繁體中文寫一份精簡的會話摘要，涵蓋先前對話的關鍵結論、玩家偏好與未完成事項。"
+                + "只要摘要正文，不要開場白、不要再回答舊問題。";
+        Result sum = invoke(cli, kind, sumPrompt, resumeSessionId, List.of(), false, null);
+        if (!sum.ok()) {
+            return new Result(sum.missing, sum.timedOut, sum.exitCode == 0 ? 1 : sum.exitCode,
+                    sum.stdout, sum.stderr,
+                    "無法產生摘要以開新 session：" + sum.problem(),
+                    resumeSessionId, 0, sum.json, kind, true);
+        }
+        String seed = "你是「午餐時光 Trim Create & Delight」（Minecraft 1.21.1 / NeoForge 21.1.266）的伺服器內諮詢助手。"
+                + "請一律用繁體中文（台灣用詞）回答，精簡實用。以下是先前對話的摘要，請延續這個上下文，不要再從頭自我介紹。\n\n"
+                + "【先前對話摘要】\n" + sum.text.trim();
+        Result fresh = invoke(cli, kind, seed, null, List.of(), false, null);
+        if (!fresh.ok()) {
+            return new Result(fresh.missing, fresh.timedOut, fresh.exitCode == 0 ? 1 : fresh.exitCode,
+                    fresh.stdout, fresh.stderr,
+                    "摘要成功，但開新 session 失敗：" + fresh.problem(),
+                    resumeSessionId, fresh.usageTotal, fresh.json, kind, true);
+        }
+        String note = "此後端沒有可用的 headless /compact，已將舊 session 摘要後開新對話。";
+        return new Result(false, false, 0, fresh.stdout, fresh.stderr, note,
+                fresh.sessionId, fresh.usageTotal, fresh.json, kind, true);
+    }
+
+    private static Result invoke(CliResolver.Resolved cli, String kind, String prompt,
+                                 String resumeSessionId, List<Pictures.Saved> images, boolean compact,
+                                 StreamEvents.Progress progress) {
+        AiConfig cfg = AiConfig.get();
+        Path work = cfg.workDir();
+        Path tmp = null;
+        Path stdinFile = null;
+        try {
+            Files.createDirectories(work);
+            List<String> argv;
+            boolean useStdin = false;
+            if (!compact && cfg.command != null && !cfg.command.isBlank() && "custom".equals(cfg.backend)) {
+                tmp = Files.createTempFile(work, "ask-", ".txt").toAbsolutePath();
+                WslSupport.writeUtf8Lf(tmp, prompt);
+                argv = expand(cfg.command, Path.of(cli.invoke), tmp, resumeSessionId);
+            } else if (compact && cfg.compactCommand != null && !cfg.compactCommand.isBlank()
+                    && "custom".equals(cfg.backend)) {
+                tmp = Files.createTempFile(work, "compact-", ".txt").toAbsolutePath();
+                WslSupport.writeUtf8Lf(tmp, prompt);
+                argv = expand(cfg.compactCommand, Path.of(cli.invoke), tmp, resumeSessionId);
+            } else if ("codex".equals(kind)) {
+                argv = buildCodex(cli, prompt, resumeSessionId, images);
+                useStdin = true;
+                stdinFile = Files.createTempFile(work, "codex-prompt-", ".txt").toAbsolutePath();
+                WslSupport.writeUtf8Lf(stdinFile, prompt);
+            } else if ("claude".equals(kind)) {
+                argv = buildClaude(cli, prompt, resumeSessionId, images, work);
+            } else {
+                // grok
+                if (images != null && !images.isEmpty() && !compact) {
+                    String json = PromptJson.build(prompt, images, cfg.maxPromptJsonChars);
+                    argv = buildGrokJson(cli, json, resumeSessionId);
+                } else {
+                    tmp = Files.createTempFile(work, compact ? "compact-" : "ask-", ".txt").toAbsolutePath();
+                    WslSupport.writeUtf8Lf(tmp, prompt);
+                    argv = buildGrokFile(cli, tmp, resumeSessionId);
+                }
+            }
+            LunchtimeAi.LOGGER.info("[lunchtime-ai] CLI {} kind={} resume={} images={} viaWsl={}",
+                    compact ? "compact" : "ask", kind,
+                    resumeSessionId != null && !resumeSessionId.isBlank(),
+                    images == null ? 0 : images.size(),
+                    cli.viaWsl);
+            return exec(cli, argv, work, useStdin ? stdinFile : null, resumeSessionId, kind,
+                    compact ? null : progress);
+        } catch (Exception e) {
+            return new Result(true, false, -1, "", "無法啟動：" + e.getMessage(), "", null, 0, false, kind, false);
+        } finally {
+            if (tmp != null) {
+                try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+            }
+            if (stdinFile != null) {
+                try { Files.deleteIfExists(stdinFile); } catch (IOException ignored) {}
+            }
+        }
+    }
+
+    /**
+     * Official {@code grok --help}: {@code --prompt-file <FILE>} (also {@code --prompt-json}).
+     * The user prompt is never a positional or {@code -p/--single} value — clap treats a
+     * leading dash (e.g. {@code -6 怎麼合成}) as a flag: {@code unexpected argument '-6'}.
+     */
+    static List<String> buildGrokFile(CliResolver.Resolved cli, Path promptFile, String resume) {
+        List<String> c = new ArrayList<>();
+        c.add(cli.invoke);
+        c.add("--prompt-file");
+        c.add(promptFile.toAbsolutePath().normalize().toString());
+        c.add("--output-format");
+        c.add("streaming-json");
+        c.add("--permission-mode");
+        c.add("dontAsk");
+        c.add("--no-plan");
+        c.add("--disable-web-search");
+        addResume(c, resume);
+        addModel(c, "-m");
+        addEffort(c, "grok");
+        return c;
+    }
+
+    static List<String> buildGrokJson(CliResolver.Resolved cli, String json, String resume) {
+        List<String> c = new ArrayList<>();
+        c.add(cli.invoke);
+        c.add("--prompt-json");
+        c.add(json);
+        c.add("--output-format");
+        c.add("streaming-json");
+        c.add("--permission-mode");
+        c.add("dontAsk");
+        c.add("--no-plan");
+        c.add("--disable-web-search");
+        addResume(c, resume);
+        addModel(c, "-m");
+        addEffort(c, "grok");
+        return c;
+    }
+
+    /**
+     * Codex CLI 0.172.0 (verified {@code codex exec --help} / {@code codex exec resume --help}
+     * and official non-interactive docs):
+     * <ul>
+     *   <li>Non-interactive: {@code codex exec} (alias {@code e})</li>
+     *   <li>JSONL: {@code --json}</li>
+     *   <li>Prompt on stdin: last arg {@code -}</li>
+     *   <li>Resume: {@code codex exec --json resume <SESSION_ID> -} — flags go between {@code exec} and {@code resume}</li>
+     *   <li>Images: {@code -i/--image FILE} (repeatable), also on resume</li>
+     *   <li>Must {@code --skip-git-repo-check} in a Minecraft work directory</li>
+     * </ul>
+     */
+    static List<String> buildCodex(CliResolver.Resolved cli, String prompt, String resume,
+                                   List<Pictures.Saved> images) {
+        List<String> c = new ArrayList<>();
+        c.add(cli.invoke);
+        c.add("exec");
+        c.add("--json");
+        c.add("--skip-git-repo-check");
+        addModel(c, "-m");
+        addEffort(c, "codex");
+        if (resume != null && !resume.isBlank()) {
+            c.add("resume");
+            c.add(resume);
+        }
+        if (images != null) {
+            for (Pictures.Saved img : images) {
+                if (img == null || img.path == null) continue;
+                c.add("-i");
+                c.add(img.path.toAbsolutePath().normalize().toString());
+            }
+        }
+        c.add("-");
+        return c;
+    }
+
+    /**
+     * Claude Code 2.1.332 (verified {@code claude --help} and official headless / sessions docs):
+     * <ul>
+     *   <li>Non-interactive: {@code -p}/{@code --print}</li>
+     *   <li>JSON object: {@code --output-format json}</li>
+     *   <li>Resume: {@code --resume SESSION_ID} (or {@code -r})</li>
+     *   <li>Permission: {@code --permission-mode dontAsk} (documented choices include dontAsk)</li>
+     *   <li>Do not pass {@code --bare} (skips subscription / keychain login)</li>
+     *   <li>Images: no {@code -i}; put file paths in the prompt and allow the Read tool</li>
+     *   <li>Compact: send {@code /compact} as the prompt with {@code --resume}</li>
+     * </ul>
+     */
+    static List<String> buildClaude(CliResolver.Resolved cli, String prompt, String resume,
+                                    List<Pictures.Saved> images, Path work) {
+        List<String> c = new ArrayList<>();
+        c.add(cli.invoke);
+        c.add("-p");
+        c.add("--output-format");
+        c.add("stream-json");
+        c.add("--include-partial-messages");
+        c.add("--permission-mode");
+        c.add("dontAsk");
+        c.add("--permission-prompts");
+        c.add("none");
+        if (images != null && !images.isEmpty()) {
+            c.add("--allowedTools");
+            c.add("Read");
+            Path dir = images.get(0).path.getParent();
+            if (dir == null) dir = work;
+            c.add("--add-dir");
+            c.add(dir.toAbsolutePath().normalize().toString());
+        }
+        addResume(c, resume);
+        addModel(c, "--model");
+        addEffort(c, "claude");
+        String p = prompt;
+        if (images != null && !images.isEmpty()) {
+            StringBuilder sb = new StringBuilder(prompt);
+            sb.append("\n\n【附圖】請用 Read 工具讀取以下圖片檔並一併參考：\n");
+            for (Pictures.Saved img : images) {
+                if (img == null || img.path == null) continue;
+                sb.append("- ").append(img.path.toAbsolutePath().normalize()).append("\n");
+            }
+            p = sb.toString();
+        }
+        // A prompt starting with '-' must not be a bare positional (`Usage: claude
+        // [options] [command] [prompt]`). End-of-options `--` is the clap/POSIX tip.
+        c.add("--");
+        c.add(p);
+        return c;
+    }
+
+    private static void addResume(List<String> c, String resume) {
+        if (resume != null && !resume.isBlank()) {
+            c.add("--resume");
+            c.add(resume);
+        }
+    }
+
+    private static void addModel(List<String> c, String flag) {
+        String model = AiConfig.get().model;
+        if (model != null && !model.isBlank()) {
+            c.add(flag);
+            c.add(model.trim());
+        }
+    }
+
+    /**
+     * Verified effort flags:
+     * grok {@code --reasoning-effort}; claude {@code --effort};
+     * codex {@code -c model_reasoning_effort="…"}.
+     */
+    private static void addEffort(List<String> c, String kind) {
+        String e = AiConfig.get().reasoningEffort;
+        if (e == null || e.isBlank()) return;
+        e = e.trim();
+        if ("claude".equals(kind)) {
+            c.add("--effort");
+            c.add(e);
+        } else if ("codex".equals(kind)) {
+            c.add("-c");
+            c.add("model_reasoning_effort=\"" + e.replace("\"", "") + "\"");
+        } else {
+            c.add("--reasoning-effort");
+            c.add(e);
+        }
+    }
+
+    private static Result exec(CliResolver.Resolved cli, List<String> argv, Path work,
+                               Path stdinFile, String resumeSessionId, String kind,
+                               StreamEvents.Progress progress) {
+        Process process = null;
+        try {
+            Files.createDirectories(work);
+            List<String> command = argv;
+            if (cli.viaWsl) {
+                // Convert host paths in argv to /mnt/<drive>/... before wrapping.
+                List<String> linux = new ArrayList<>();
+                for (String a : argv) linux.add(WslSupport.maybeToWslArg(a));
+                command = WslSupport.wrapForWsl(AiConfig.get(), linux, work);
+            }
+            ProcessBuilder builder = new ProcessBuilder(command);
+            if (!cli.viaWsl) {
+                builder.directory(work.toFile());
+            }
+            WslSupport.enrichPath(builder, cli.path, AiConfig.get());
+            builder.redirectInput(ProcessBuilder.Redirect.PIPE);
+            process = builder.start();
+            try (OutputStream in = process.getOutputStream()) {
+                if (stdinFile != null && Files.isRegularFile(stdinFile)) {
+                    Files.copy(stdinFile, in);
+                }
+            }
+            if (progress != null) progress.stage("正在啟動 " + CliResolver.labelOf(kind) + "…");
+            StringBuilder outBuf = new StringBuilder();
+            StringBuilder errBuf = new StringBuilder();
+            StreamEvents.Acc acc = new StreamEvents.Acc();
+            Thread tOut = slurp(process.getInputStream(), outBuf, line -> {
+                StreamEvents.applyLine(kind, line, acc, progress);
+            });
+            Thread tErr = slurp(process.getErrorStream(), errBuf, null);
+            tOut.start();
+            tErr.start();
+            int waitSec = TIMEOUT_OVERRIDE.get() != null ? TIMEOUT_OVERRIDE.get()
+                    : Math.max(15, AiConfig.get().timeoutSeconds);
+            boolean finished = process.waitFor(waitSec, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                tOut.join(1000);
+                tErr.join(1000);
+                return new Result(false, true, -1, outBuf.toString(), errBuf.toString(), "",
+                        resumeSessionId, 0, false, kind, false);
+            }
+            tOut.join(2000);
+            tErr.join(2000);
+            return parseFor(kind, process.exitValue(), outBuf.toString(), errBuf.toString(),
+                    resumeSessionId);
+        } catch (IOException e) {
+            return new Result(true, false, -1, "", "無法啟動：" + e.getMessage(), "", null, 0, false, kind, false);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            if (process != null) process.destroyForcibly();
+            return new Result(false, false, -1, "", "中斷", "", null, 0, false, kind, false);
+        }
+    }
+
+    static Result parseFor(String kind, int exit, String stdout, String stderr, String fallbackSession) {
+        String k = kind == null ? "" : kind.toLowerCase(Locale.ROOT);
+        Result streamed = parseFromStream(k, exit, stdout, stderr, fallbackSession);
+        if (streamed != null && !streamed.text.isBlank()) {
+            return streamed;
+        }
+        Result r;
+        if ("codex".equals(k)) {
+            r = parseCodexJsonl(exit, stdout, stderr, fallbackSession);
+        } else if ("claude".equals(k)) {
+            r = parseClaude(exit, stdout, stderr, fallbackSession);
+        } else {
+            r = parseGrok(exit, stdout, stderr, fallbackSession);
+        }
+        if (streamed != null && r.text.isBlank() && !streamed.text.isBlank()) r = streamed;
+        return new Result(r.missing, r.timedOut, r.exitCode, r.stdout, r.stderr, r.text,
+                r.sessionId, r.usageTotal, r.json, k, r.usedCompactFallback);
+    }
+
+    /** Backward-compatible entry used by tests: auto-detect format. */
+    static Result parse(int exit, String stdout, String stderr, String fallbackSession) {
+        String trimmed = stdout == null ? "" : stdout.strip();
+        if (trimmed.contains("\"thread.started\"") || trimmed.contains("\"type\":\"turn.completed\"")
+                || trimmed.contains("\"type\": \"thread.started\"")) {
+            return parseFor("codex", exit, stdout, stderr, fallbackSession);
+        }
+        if (trimmed.contains("\"session_id\"") && (trimmed.contains("\"type\":\"result\"")
+                || trimmed.contains("\"type\": \"result\""))) {
+            return parseFor("claude", exit, stdout, stderr, fallbackSession);
+        }
+        return parseFor("grok", exit, stdout, stderr, fallbackSession);
+    }
+
+    static Result parseFromStream(String kind, int exit, String stdout, String stderr, String fallbackSession) {
+        StreamEvents.Acc acc = new StreamEvents.Acc();
+        if (stdout != null) {
+            for (String line : stdout.split("\n")) {
+                StreamEvents.applyLine(kind, line, acc, null);
+            }
+        }
+        String session = acc.session != null && !acc.session.isBlank() ? acc.session : fallbackSession;
+        String text = acc.answer.toString();
+        int code = exit;
+        if (acc.failed && code == 0) code = 1;
+        if (acc.failed) {
+            String err = acc.error == null || acc.error.isBlank() ? "" : acc.error;
+            return new Result(false, false, code, stdout, (stderr == null ? "" : stderr) + (err.isBlank() ? "" : "\n" + err),
+                    err.isBlank() ? text : err, session, acc.usage, acc.sawJson, kind, false);
+        }
+        if (!text.isBlank() || acc.sawJson) {
+            return new Result(false, false, code, stdout, stderr, text, session, acc.usage, acc.sawJson, kind, false);
+        }
+        return null;
+    }
+
+    static Result parseGrok(int exit, String stdout, String stderr, String fallbackSession) {
+        String trimmed = stdout == null ? "" : stdout.strip();
+        String session = fallbackSession;
+        int usage = 0;
+        String text = trimmed;
+        boolean json = false;
+        int objStart = trimmed.indexOf('{');
+        int objEnd = trimmed.lastIndexOf('}');
+        if (objStart >= 0 && objEnd > objStart) {
+            try {
+                JsonObject obj = JsonParser.parseString(trimmed.substring(objStart, objEnd + 1)).getAsJsonObject();
+                json = true;
+                if (obj.has("type") && obj.get("type").isJsonPrimitive()
+                        && "error".equalsIgnoreCase(obj.get("type").getAsString())) {
+                    String msg = prim(obj, "message", trimmed);
+                    int code = exit == 0 ? 1 : exit;
+                    return new Result(false, false, code, stdout, stderr + "\n" + msg, "", fallbackSession, 0, true, "grok", false);
+                }
+                if (obj.has("sessionId") && obj.get("sessionId").isJsonPrimitive()) {
+                    session = obj.get("sessionId").getAsString();
+                }
+                usage = Tokens.parseUsageTotal(obj);
+                if (obj.has("text") && obj.get("text").isJsonPrimitive()) {
+                    text = obj.get("text").getAsString();
+                }
+            } catch (Exception ignored) {
+                json = false;
+            }
+        }
+        return new Result(false, false, exit, stdout, stderr, text, session, usage, json, "grok", false);
+    }
+
+    /**
+     * Codex exec --json is JSONL. Verified shape from official docs plus an unsigned
+     * box run of 0.172.0 (thread.started then turn.failed / error).
+     */
+    static Result parseCodexJsonl(int exit, String stdout, String stderr, String fallbackSession) {
+        String session = fallbackSession;
+        String text = "";
+        int usage = 0;
+        boolean json = false;
+        String error = "";
+        boolean failed = false;
+        String src = stdout == null ? "" : stdout;
+        for (String line : src.split("\n")) {
+            String t = line.strip();
+            if (t.isEmpty() || t.charAt(0) != '{') continue;
+            try {
+                JsonObject obj = JsonParser.parseString(t).getAsJsonObject();
+                json = true;
+                String type = prim(obj, "type", "");
+                if ("thread.started".equals(type) && obj.has("thread_id") && obj.get("thread_id").isJsonPrimitive()) {
+                    session = obj.get("thread_id").getAsString();
+                }
+                if ("item.completed".equals(type) && obj.has("item") && obj.get("item").isJsonObject()) {
+                    JsonObject item = obj.getAsJsonObject("item");
+                    String itype = prim(item, "type", "");
+                    if ("agent_message".equals(itype) || "message".equals(itype) || itype.isEmpty()) {
+                        String body = prim(item, "text", "");
+                        if (!body.isBlank()) text = body;
+                    }
+                }
+                if ("turn.completed".equals(type)) {
+                    usage = Tokens.parseUsageTotal(obj);
+                }
+                if ("error".equals(type)) {
+                    error = prim(obj, "message", t);
+                    failed = true;
+                }
+                if ("turn.failed".equals(type)) {
+                    failed = true;
+                    if (obj.has("error") && obj.get("error").isJsonObject()) {
+                        String m = prim(obj.getAsJsonObject("error"), "message", "");
+                        if (!m.isBlank()) error = m;
+                    }
+                    if (error.isBlank()) error = prim(obj, "message", t);
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        int code = exit;
+        if (failed && code == 0) code = 1;
+        if (failed) {
+            return new Result(false, false, code, stdout, stderr + (error.isBlank() ? "" : "\n" + error),
+                    error, session, usage, json, "codex", false);
+        }
+        return new Result(false, false, code, stdout, stderr, text, session, usage, json, "codex", false);
+    }
+
+    /**
+     * Claude -p --output-format json: a single object. Verified against official
+     * headless docs and an unsigned 2.1.332 run ({@code type:result}, {@code session_id},
+     * {@code result}, {@code usage}, {@code is_error}).
+     */
+    static Result parseClaude(int exit, String stdout, String stderr, String fallbackSession) {
+        String trimmed = stdout == null ? "" : stdout.strip();
+        String session = fallbackSession;
+        int usage = 0;
+        String text = trimmed;
+        boolean json = false;
+        boolean isError = false;
+        int objStart = trimmed.indexOf('{');
+        int objEnd = trimmed.lastIndexOf('}');
+        if (objStart >= 0 && objEnd > objStart) {
+            try {
+                JsonObject obj = JsonParser.parseString(trimmed.substring(objStart, objEnd + 1)).getAsJsonObject();
+                json = true;
+                if (obj.has("session_id") && obj.get("session_id").isJsonPrimitive()) {
+                    session = obj.get("session_id").getAsString();
+                } else if (obj.has("sessionId") && obj.get("sessionId").isJsonPrimitive()) {
+                    session = obj.get("sessionId").getAsString();
+                }
+                usage = Tokens.parseUsageTotal(obj);
+                if (obj.has("result") && obj.get("result").isJsonPrimitive()) {
+                    text = obj.get("result").getAsString();
+                } else if (obj.has("text") && obj.get("text").isJsonPrimitive()) {
+                    text = obj.get("text").getAsString();
+                }
+                if (obj.has("is_error") && obj.get("is_error").isJsonPrimitive()
+                        && obj.get("is_error").getAsBoolean()) {
+                    isError = true;
+                }
+            } catch (Exception ignored) {
+                json = false;
+            }
+        }
+        int code = exit;
+        if (isError && code == 0) code = 1;
+        return new Result(false, false, code, stdout, stderr, text, session, usage, json, "claude", false);
+    }
+
+    static List<String> expand(String template, Path cli, Path promptFile, String resumeSessionId) {
+        String resumeFlag = "";
+        if (resumeSessionId != null && !resumeSessionId.isBlank()) {
+            resumeFlag = "--resume " + resumeSessionId;
+        }
+        String model = AiConfig.get().model == null ? "" : AiConfig.get().model.trim();
+        String filled = template
+                .replace("{cli}", cli.toAbsolutePath().normalize().toString())
+                .replace("{prompt_file}", promptFile.toAbsolutePath().normalize().toString())
+                .replace("{model}", model)
+                .replace("{session_id}", resumeSessionId == null ? "" : resumeSessionId)
+                .replace("{resume_flag}", resumeFlag)
+                .replace("{timeout}", String.valueOf(AiConfig.get().timeoutSeconds));
+        return tokenize(filled);
+    }
+
+    static List<String> tokenize(String command) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        char quote = 0;
+        for (int i = 0; i < command.length(); i++) {
+            char c = command.charAt(i);
+            if (quote != 0) {
+                if (c == quote) quote = 0;
+                else cur.append(c);
+            } else if (c == '\'' || c == '"') {
+                quote = c;
+            } else if (Character.isWhitespace(c)) {
+                if (cur.length() > 0) {
+                    tokens.add(cur.toString());
+                    cur.setLength(0);
+                }
+            } else {
+                cur.append(c);
+            }
+        }
+        if (cur.length() > 0) tokens.add(cur.toString());
+        tokens.removeIf(String::isBlank);
+        return tokens;
+    }
+
+    private static CliResolver.Resolved wrap(Path cli) {
+        if (cli == null) return null;
+        return new CliResolver.Resolved(cli, false, cli.toAbsolutePath().normalize().toString());
+    }
+
+    private static Result missing() {
+        return new Result(true, false, -1, "", "missing", "", null, 0, false);
+    }
+
+    private static String prim(JsonObject obj, String key, String fallback) {
+        if (obj == null || !obj.has(key) || !obj.get(key).isJsonPrimitive()) return fallback;
+        try {
+            return obj.get(key).getAsString();
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static String first(String s, int max) {
+        if (s == null) return "";
+        String one = s.replace('\n', ' ').trim();
+        return one.length() <= max ? one : one.substring(0, max) + "…";
+    }
+
+    private static Thread slurp(InputStream in, StringBuilder buf, java.util.function.Consumer<String> onLine) {
+        Thread t = new Thread(() -> {
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    buf.append(line).append('\n');
+                    if (onLine != null) {
+                        try { onLine.accept(line); } catch (Exception ignored) {}
+                    }
+                }
+            } catch (IOException ignored) {}
+        }, "lunchtime-ai-slurp");
+        t.setDaemon(true);
+        return t;
+    }
+
+    public static final class Probe {
+        public final boolean ok;
+        public final String version;
+        public final String login;
+        public final String detail;
+        public Probe(boolean ok, String version, String login, String detail) {
+            this.ok = ok;
+            this.version = version == null ? "" : version;
+            this.login = login == null ? "" : login;
+            this.detail = detail == null ? "" : detail;
+        }
+    }
+
+    /**
+     * Non-interactive version + login-status check. Never starts a browser login
+     * or sends a model prompt. Timeouts are short so the 設定 tab stays responsive.
+     */
+    public static Probe probe(CliResolver.Resolved cli) {
+        if (cli == null || !cli.usable()) {
+            return new Probe(false, "", "", "找不到 CLI。請檢查「CLI 路徑」或改為 WSL 前綴（例如 wsl:grok）。");
+        }
+        String kind = CliResolver.kindOf(AiConfig.get(), cli);
+        TIMEOUT_OVERRIDE.set(15);
+        try {
+            Result ver = exec(cli, java.util.List.of(cli.invoke, "--version"), AiConfig.get().workDir(), null, null, kind, null);
+            String version = firstLine(ver.stdout.isBlank() ? ver.stderr : ver.stdout);
+            if (version.isBlank()) version = firstLine(ver.text);
+            boolean ran = !ver.missing && !ver.timedOut;
+            String login = "";
+            String detail;
+            if (!ran) {
+                detail = ver.timedOut ? "讀取版本逾時。" : (ver.missing ? "無法啟動 CLI。" : ver.problem());
+                return new Probe(false, version, login, detail);
+            }
+            Result st = null;
+            if ("claude".equals(kind)) {
+                st = exec(cli, java.util.List.of(cli.invoke, "auth", "status"), AiConfig.get().workDir(), null, null, kind, null);
+            } else if ("codex".equals(kind)) {
+                st = exec(cli, java.util.List.of(cli.invoke, "login", "status"), AiConfig.get().workDir(), null, null, kind, null);
+            } else if ("grok".equals(kind)) {
+                // 1.0.92 has no documented non-interactive "auth status"; report version only.
+                login = "未直接查詢（Grok 沒有已核對的非互動 status 指令）";
+            }
+            if (st != null) {
+                String blob = (st.stdout + "\n" + st.stderr + "\n" + st.text).strip();
+                String lower = blob.toLowerCase(java.util.Locale.ROOT);
+                if (looksLoggedOut(lower)) {
+                    login = "尚未登入";
+                    return new Probe(false, version, login, loginHint(kind) + "\n\nCLI 輸出：" + first(blob, 400));
+                }
+                if (lower.contains("loggedin") && (lower.contains("true") || lower.contains("logged in"))) {
+                    login = "已登入";
+                } else if (st.exitCode == 0) {
+                    login = first(blob, 200);
+                    if (login.isBlank()) login = "status 結束碼 0";
+                } else {
+                    login = "status 結束碼 " + st.exitCode + "：" + first(blob, 200);
+                }
+            }
+            detail = "已找到 " + CliResolver.labelOf(kind) + "。"
+                    + (version.isBlank() ? "" : " 版本：" + version)
+                    + (login.isBlank() ? "" : " 登入：" + login);
+            boolean ok = !looksLoggedOut((version + " " + login + " " + detail).toLowerCase(java.util.Locale.ROOT));
+            if ("grok".equals(kind)) ok = ran; // version probe only
+            return new Probe(ok, version, login, detail);
+        } finally {
+            TIMEOUT_OVERRIDE.remove();
+        }
+    }
+
+    private static String firstLine(String s) {
+        if (s == null) return "";
+        return s.strip().lines().findFirst().orElse("").trim();
+    }
+}

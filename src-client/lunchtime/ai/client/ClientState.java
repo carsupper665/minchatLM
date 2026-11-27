@@ -1,0 +1,149 @@
+package lunchtime.ai.client;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+public final class ClientState {
+    public static final class Msg {
+        public String role;
+        public String text;
+        public long ts;
+        public List<String> images = new ArrayList<>();
+        public boolean localSample;
+        public String thinking = "";
+        public boolean thinkingOpen;
+        public boolean streaming;
+        public int requestId;
+        public String stage = "";
+        public Msg(String role, String text) {
+            this.role = role;
+            this.text = text;
+            this.ts = System.currentTimeMillis();
+        }
+    }
+
+    public static final class Attachment {
+        public final String name;
+        public final String mime;
+        public final byte[] data;
+        public Attachment(String name, String mime, byte[] data) {
+            this.name = name;
+            this.mime = mime;
+            this.data = data;
+        }
+    }
+
+    public static final List<Msg> history = new CopyOnWriteArrayList<>();
+    public static final List<Attachment> attachments = new CopyOnWriteArrayList<>();
+    public static volatile String statusJson = "{}";
+    public static volatile String lastError = "";
+    public static volatile boolean awaiting;
+    public static volatile int nextRequestId = 1;
+    public static volatile boolean serverHasChannel = false;
+    public static volatile String configJson = "";
+    public static volatile String configTestJson = "";
+    public static volatile int configSeq = 0;
+    public static volatile int configTestSeq = 0;
+    public static volatile boolean configTestPending = false;
+    public static volatile String modelsJson = "";
+    public static volatile int modelsSeq = 0;
+
+    private ClientState() {}
+
+    public static void applyHistory(String json) {
+        history.clear();
+        try {
+            JsonArray arr = JsonParser.parseString(json).getAsJsonArray();
+            for (int i = 0; i < arr.size(); i++) {
+                JsonObject o = arr.get(i).getAsJsonObject();
+                Msg m = new Msg(
+                        o.has("role") ? o.get("role").getAsString() : "assistant",
+                        o.has("text") ? o.get("text").getAsString() : "");
+                if (o.has("ts")) m.ts = o.get("ts").getAsLong();
+                if (o.has("thinking")) m.thinking = o.get("thinking").getAsString();
+                m.thinkingOpen = false;
+                history.add(m);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public static void add(String role, String text) {
+        history.add(new Msg(role, text));
+        if (history.size() > 80) history.remove(0);
+    }
+
+
+    public static Msg streamingMsg(int requestId) {
+        for (int i = history.size() - 1; i >= 0; i--) {
+            Msg m = history.get(i);
+            if (m.streaming && m.requestId == requestId) return m;
+        }
+        return null;
+    }
+
+    public static void applyProgress(int requestId, String json) {
+        JsonObject o;
+        try { o = JsonParser.parseString(json == null || json.isBlank() ? "{}" : json).getAsJsonObject(); }
+        catch (Exception e) { return; }
+        String op = o.has("op") ? o.get("op").getAsString() : "";
+        String text = o.has("text") ? o.get("text").getAsString() : "";
+        Msg m = streamingMsg(requestId);
+        if (m == null) {
+            m = new Msg("assistant", "");
+            m.streaming = true;
+            m.thinkingOpen = false;
+            m.requestId = requestId;
+            history.add(m);
+        }
+        switch (op) {
+            case "stage" -> { if (text != null && !text.isBlank()) m.stage = text; }
+            case "think+" -> { m.thinking = (m.thinking == null ? "" : m.thinking) + (text == null ? "" : text); }
+            case "tool" -> {
+                if (text != null && !text.isBlank()) {
+                    m.thinking = (m.thinking == null || m.thinking.isBlank() ? "" : m.thinking + "\n") + text;
+                }
+                if (text != null && !text.isBlank()) m.stage = text;
+            }
+            case "answer+" -> { m.text = (m.text == null ? "" : m.text) + (text == null ? "" : text); }
+            default -> { }
+        }
+        awaiting = true;
+    }
+
+    public static void finishReply(int requestId, String markdown) {
+        Msg m = streamingMsg(requestId);
+        if (m == null) {
+            m = new Msg("assistant", markdown);
+            history.add(m);
+        } else {
+            if (markdown != null && !markdown.isBlank()) m.text = markdown;
+            m.streaming = false;
+            m.thinkingOpen = false;
+        }
+        awaiting = false;
+        if (history.size() > 80) history.remove(0);
+    }
+
+    public static boolean canEditSettings() {
+        Boolean from = boolField(configJson, "canEdit");
+        if (from != null) return from;
+        from = boolField(statusJson, "canEditSettings");
+        return from != null && from;
+    }
+
+    private static Boolean boolField(String json, String key) {
+        if (json == null || json.isBlank()) return null;
+        try {
+            JsonObject o = JsonParser.parseString(json).getAsJsonObject();
+            if (o.has(key) && o.get(key).isJsonPrimitive()) return o.get(key).getAsBoolean();
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    /** Kept so older call sites compile; does not seed any demo content. */
+    public static void ensureSampleIfEmpty() {}
+}

@@ -1,0 +1,4 @@
+This font is Noto Sans CJK TC (subset), SIL Open Font License 1.1.
+Copyright 2014-2021 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'.
+Noto is a trademark of Google Inc.
+Full OFL: https://openfontlicense.org/open-font-license-official-text/
