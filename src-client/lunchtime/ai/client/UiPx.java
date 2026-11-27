@@ -107,4 +107,21 @@ public final class UiPx {
         int y2 = (int) Math.ceil((fbY + fbH) / s);
         g.enableScissor(x1, y1, x2, y2);
     }
+
+    /**
+     * Flush, then pop every remaining {@link GuiGraphics} scissor. Safe to call
+     * when the stack is already empty (disableScissor is ignored or caught).
+     * Use before drawing a tooltip that must not be clipped by a panel.
+     */
+    public static void clearScissors(GuiGraphics g) {
+        try { g.flush(); } catch (Throwable ignored) {}
+        for (int i = 0; i < 16; i++) {
+            try {
+                g.disableScissor();
+            } catch (Throwable t) {
+                break;
+            }
+        }
+        try { g.flush(); } catch (Throwable ignored) {}
+    }
 }

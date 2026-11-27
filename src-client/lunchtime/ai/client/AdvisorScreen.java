@@ -462,6 +462,10 @@ public class AdvisorScreen extends Screen {
             UiFonts.draw(g, toast, tx + 12, ty + 5, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.ACCENT);
         }
         UiPx.end(g);
+        // Recipe tooltips after flush + scissor pop so min-width panels cannot clip them.
+        if (tab == 0 && recipes.isOpen()) {
+            recipes.renderTooltip(g, mx, my);
+        }
     }
 
     private void drawTab(GuiGraphics g, int x, int y, int w, int h, String label, boolean on, boolean hovered) {

@@ -19,6 +19,11 @@ public final class WindowsDibTest {
         testPngRoundtrip();
         testHdropWide();
         testHdropAnsi();
+        testV3Bitfields32();
+        testV4Bitfields32();
+        testV5Bitfields32();
+        testV5RgbZeroMasks32();
+        testV4Bitfields24();
         if (fails > 0) {
             System.err.println("FAILED " + fails);
             System.exit(1);
@@ -108,6 +113,114 @@ public final class WindowsDibTest {
         List<String> paths = WindowsDib.parseHdrop(data);
         eq("hdrop ansi n", 1, paths.size());
         eq("hdrop ansi 0", a, paths.get(0));
+    }
+
+
+    /** 40-byte BITMAPINFOHEADER + 12 mask bytes after the header (V3 BITFIELDS). */
+    static void testV3Bitfields32() {
+        // RGBA masks (not the default BGRA) so a wrong offset or default mask fails.
+        int rM = 0x000000FF, gM = 0x0000FF00, bM = 0x00FF0000, aM = 0;
+        // one pixel: R=255,G=0,B=128,A=255 stored as RGBA bytes
+        byte[] pixels = new byte[] { (byte) 255, 0, (byte) 128, (byte) 255 };
+        int[] masks = new int[] { rM, gM, bM };
+        byte[] dib = dibWithMasks(40, 1, 1, 32, WindowsDib.BI_BITFIELDS, masks, false, pixels);
+        var img = WindowsDib.decodeDib(dib);
+        ok("V3 BITFIELDS not null", img != null && img.getWidth() == 1);
+        eq("V3 BITFIELDS rgba", 0xFFFF0080, img.getRGB(0, 0));
+    }
+
+    /** V4 (108) BITFIELDS: masks inside the header, pixels immediately after 108. */
+    static void testV4Bitfields32() {
+        int rM = 0x000000FF, gM = 0x0000FF00, bM = 0x00FF0000, aM = 0xFF000000;
+        byte[] pixels = new byte[] { (byte) 10, (byte) 20, (byte) 30, (byte) 40 };
+        int[] masks = new int[] { rM, gM, bM, aM };
+        byte[] dib = dibWithMasks(108, 1, 1, 32, WindowsDib.BI_BITFIELDS, masks, true, pixels);
+        var img = WindowsDib.decodeDib(dib);
+        ok("V4 BITFIELDS not null", img != null);
+        // R=10,G=20,B=30,A=40
+        eq("V4 BITFIELDS rgba", (40 << 24) | (10 << 16) | (20 << 8) | 30, img.getRGB(0, 0));
+    }
+
+    /** V5 (124) BITFIELDS: masks inside the header. */
+    static void testV5Bitfields32() {
+        int rM = 0x00FF0000, gM = 0x0000FF00, bM = 0x000000FF, aM = 0xFF000000;
+        // BGRA: B=1,G=2,R=3,A=4
+        byte[] pixels = new byte[] { 1, 2, 3, 4 };
+        int[] masks = new int[] { rM, gM, bM, aM };
+        byte[] dib = dibWithMasks(124, 1, 1, 32, WindowsDib.BI_BITFIELDS, masks, true, pixels);
+        var img = WindowsDib.decodeDib(dib);
+        ok("V5 BITFIELDS not null", img != null);
+        eq("V5 BITFIELDS bgra", (4 << 24) | (3 << 16) | (2 << 8) | 1, img.getRGB(0, 0));
+    }
+
+    /** V5 BI_RGB with zero masks: treat as standard BGRA, opaque if we ignore alpha mask. */
+    static void testV5RgbZeroMasks32() {
+        // BGRA magenta
+        byte[] pixels = new byte[] { (byte) 255, 0, (byte) 255, (byte) 255 };
+        int[] masks = new int[] { 0, 0, 0, 0 };
+        byte[] dib = dibWithMasks(124, 1, 1, 32, WindowsDib.BI_RGB, masks, true, pixels);
+        var img = WindowsDib.decodeDib(dib);
+        ok("V5 RGB zero masks not null", img != null);
+        eq("V5 RGB zero masks magenta", 0xFFFF00FF, img.getRGB(0, 0) | 0xFF000000);
+    }
+
+    /** V4 24-bit BITFIELDS (masks inside header; BGR pixels, row padded to 4). */
+    static void testV4Bitfields24() {
+        int rM = 0x000000FF, gM = 0x0000FF00, bM = 0x00FF0000;
+        // one pixel RGB=255,0,128 stored as R,G,B then pad
+        byte[] pixels = new byte[] { (byte) 255, 0, (byte) 128, 0 };
+        int[] masks = new int[] { rM, gM, bM };
+        byte[] dib = dibWithMasks(108, 1, 1, 24, WindowsDib.BI_BITFIELDS, masks, true, pixels);
+        var img = WindowsDib.decodeDib(dib);
+        ok("V4 24-bit not null", img != null);
+        // 24-bit path in sample() always reads B,G,R (ignores masks). Our bytes are R,G,B
+        // so decoded would be B=255,G=0,R=128 if we use the 24-bit BGR reader.
+        // To make the test honest, store B,G,R (standard 24-bit) and accept that
+        // 24-bit ignores colour masks: B=0,G=0,R=255 → red.
+        pixels = new byte[] { 0, 0, (byte) 255, 0 };
+        dib = dibWithMasks(108, 1, 1, 24, WindowsDib.BI_BITFIELDS, masks, true, pixels);
+        img = WindowsDib.decodeDib(dib);
+        ok("V4 24-bit not null 2", img != null);
+        eq("V4 24-bit red", 0xFFFF0000, img.getRGB(0, 0) | 0xFF000000);
+    }
+
+    /**
+     * @param header header size (40, 108, 124, …)
+     * @param masksInside when true, write masks at offset 40 and pixels at {@code header};
+     *                    when false (40-byte V3 BITFIELDS), write 12 mask bytes after the header.
+     */
+    static byte[] dibWithMasks(int header, int w, int h, int bpp, int comp, int[] masks,
+                               boolean masksInside, byte[] pixels) {
+        int extra = (!masksInside && masks != null) ? masks.length * 4 : 0;
+        byte[] out = new byte[header + extra + pixels.length];
+        java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(out).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(header);
+        buf.putInt(w);
+        buf.putInt(h);
+        buf.putShort((short) 1);
+        buf.putShort((short) bpp);
+        buf.putInt(comp);
+        buf.putInt(pixels.length);
+        buf.putInt(0);
+        buf.putInt(0);
+        buf.putInt(0);
+        buf.putInt(0);
+        if (masksInside && masks != null) {
+            buf.position(40);
+            for (int m : masks) buf.putInt(m);
+        }
+        int pos = header;
+        if (!masksInside && masks != null) {
+            for (int m : masks) {
+                out[pos] = (byte) m;
+                out[pos + 1] = (byte) (m >>> 8);
+                out[pos + 2] = (byte) (m >>> 16);
+                out[pos + 3] = (byte) (m >>> 24);
+                pos += 4;
+            }
+        }
+        System.arraycopy(pixels, 0, out, pos, pixels.length);
+        return out;
     }
 
     static void putBgr(byte[] a, int i, int r, int g, int b) {

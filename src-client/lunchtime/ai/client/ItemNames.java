@@ -26,10 +26,10 @@ public final class ItemNames {
                     + "|recipe\\s+for"
                     + "|crafts?\\s+of"
                     + "|crafting(?:\\s+recipe)?"
-                    + "|怎麼(?:做(?:出|來|成)?|合成|製作|煮|燒|煉|拿|獲得|弄)?"
-                    + "|如何(?:做(?:出|來|成)?|合成|製作|拿|獲得|弄)?"
-                    + "|怎样(?:做(?:出|来|成)?|合成|制作|拿|获得)?"
-                    + "|怎么(?:做(?:出|来|成)?|合成|制作|拿|获得|弄)?"
+                    + "|怎麼(?:做(?:出|來|成)?|合成|製作|煮|燒|煉|拿|獲得|弄)"
+                    + "|如何(?:做(?:出|來|成)?|合成|製作|拿|獲得|弄)"
+                    + "|怎样(?:做(?:出|来|成)?|合成|制作|拿|获得)"
+                    + "|怎么(?:做(?:出|来|成)?|合成|制作|拿|获得|弄)"
                     + "|的?(?:做法|合成|配方|作法|制作方法|製作方法)"
                     + "|合成一下"
                     + ")"
@@ -66,6 +66,7 @@ public final class ItemNames {
             if (next.equals(s)) break;
             s = next;
         }
+        s = s.replaceFirst("^(?i)(?:please|pls|幫我|請問)\s*", "").trim();
         Matcher art = ARTICLE.matcher(s);
         if (art.find()) s = s.substring(art.end()).trim();
         s = TAIL_PUNCT.matcher(s).replaceAll("").trim();

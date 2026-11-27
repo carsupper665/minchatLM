@@ -181,6 +181,11 @@ def main():
     else:
         sys.stdout.write(json.dumps(doc, ensure_ascii=False) + "\n")
     log(f"sid={sid} resume={bool(resume)} tools={parsed.get('tools')} add_dirs={parsed.get('add_dirs')} chars={len(prompt)}")
+    try:
+        dump = Path(os.getcwd()) / "mock-cli-prompt.txt"
+        dump.write_text(prompt, encoding="utf-8")
+    except Exception:
+        pass
 
 if __name__ == "__main__":
     main()

@@ -172,7 +172,7 @@ public final class WindowsClipboard {
         if (p == null) return;
         try {
             int size = sizeOf(h);
-            if (size <= 0) size = 64 * 1024;
+            if (size <= 0) return;
             byte[] data = p.getByteArray(0, size);
             for (String path : WindowsDib.parseHdrop(data)) {
                 if (!WindowsDib.isImagePath(path)) continue;

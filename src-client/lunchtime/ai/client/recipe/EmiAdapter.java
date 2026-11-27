@@ -640,13 +640,19 @@ public final class EmiAdapter implements RecipeAdapter {
                 Widget wgt = widgets.get(i);
                 if (!(wgt instanceof SlotWidget slot)) continue;
                 Bounds b = slot.getBounds();
-                if (b == null || !b.contains(x, y)) continue;
+                if (b == null) continue;
+                // 1 px slack: at a non-1 card scale the cursor can land on a
+                // rounded edge that floor() puts just outside the bounds.
+                boolean inside = b.contains(x, y)
+                        || b.contains(x - 1, y) || b.contains(x + 1, y)
+                        || b.contains(x, y - 1) || b.contains(x, y + 1);
+                if (!inside) continue;
                 EmiIngredient ing = slot.getStack();
-                if (ing == null) return null;
+                if (ing == null) continue;
                 List<EmiStack> stacks;
                 try { stacks = ing.getEmiStacks(); }
-                catch (Throwable t) { return null; }
-                if (stacks == null || stacks.isEmpty()) return null;
+                catch (Throwable t) { continue; }
+                if (stacks == null || stacks.isEmpty()) continue;
                 int idx = Math.floorMod((int) (System.currentTimeMillis() / 1000L), stacks.size());
                 return fromEmiStack(stacks.get(idx));
             }

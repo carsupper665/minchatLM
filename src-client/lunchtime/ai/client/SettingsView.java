@@ -497,10 +497,10 @@ public final class SettingsView {
         cy = fieldRow(g, cx, cy, cw, "wslDistro", "WSL 發行版（空白＝預設）", wslDistro, false);
         cy = fieldRow(g, cx, cy, cw, "extraPath", "額外 PATH", extraPath, false);
         if (!resolvedCli.isBlank()) {
-            UiFonts.draw(g, "目前解析到：" + resolvedCli, cx, cy, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
-            cy += 20;
+            cy = drawWrapped(g, "目前解析到：" + resolvedCli, cx, cy, cw,
+                    UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
         }
-        cy += 8;
+        cy += rowGap();
         cy = section(g, cx, cy, cw, "用量限制");
         int col = (cw - 12) / 2;
         int rowY = cy;
@@ -526,67 +526,77 @@ public final class SettingsView {
         cy += 8;
         cy = section(g, cx, cy, cw, "白名單");
         cy = checkbox(g, cx, cy, cw, "whitelistEnabled", "啟用白名單（關閉後所有人可用）", whitelistEnabled, mx, my);
-        cy = fieldRow(g, cx, cy, cw - 88, "addName", "加入玩家（名稱）", addName, false);
-        int addY = cy - 34;
-        button(g, cx + cw - 80, addY, 80, 30, "add", "加入", mx, my, canEdit && !addName.isBlank());
+        int addBtnW = Math.max(fieldBoxH() + 8, UiFonts.width("加入", UiFonts.Style.REGULAR, UiTheme.BODY) + 24);
+        int addBoxH = fieldBoxH();
+        int addFieldW = Math.max(40, cw - addBtnW - 8);
+        cy = fieldRow(g, cx, cy, addFieldW, "addName", "加入玩家（名稱）", addName, false);
+        int addY = cy - rowGap() - addBoxH;
+        button(g, cx + addFieldW + 8, addY, addBtnW, addBoxH, "add", "加入", mx, my, canEdit && !addName.isBlank());
         if (!online.isEmpty()) {
-            UiFonts.draw(g, "線上玩家（點一下填入）", cx, cy, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
-            cy += 18;
+            cy = drawWrapped(g, "線上玩家（點一下填入）", cx, cy, cw,
+                    UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
+            int chipH = Math.max(lh(UiTheme.META) + 10, 22);
             int ox = cx;
+            rowY = cy;
+            int used = 0;
             for (String name : online) {
                 int tw = UiFonts.width(name, UiFonts.Style.REGULAR, UiTheme.META) + 16;
-                if (ox + tw > cx + cw) { ox = cx; cy += 26; }
-                boolean hot = inVis(ox, cy, tw, 22);
-                if (hot) UiDraw.rounded(g, ox, cy, tw, 22, 11, UiTheme.CHIP_BG);
-                else UiDraw.rounded(g, ox, cy, tw, 22, 11, 0xFF1A1A22);
-                UiFonts.draw(g, name, ox + 8, cy + 4, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT);
-                hits.add(new Hit("online:" + name, ox, cy, tw, 22));
+                if (used > 0 && ox + tw > cx + cw) { ox = cx; rowY += chipH + 6; used = 0; }
+                boolean hot = inVis(ox, rowY, tw, chipH);
+                UiDraw.rounded(g, ox, rowY, tw, chipH, Math.max(8, chipH / 2),
+                        hot ? UiTheme.CHIP_BG : 0xFF1A1A22);
+                int ty = rowY + Math.max(2, (chipH - lh(UiTheme.META)) / 2);
+                UiFonts.draw(g, name, ox + 8, ty, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT);
+                hits.add(new Hit("online:" + name, ox, rowY, tw, chipH));
                 ox += tw + 8;
+                used++;
             }
-            cy += 28;
+            cy = rowY + chipH + rowGap();
         }
         if (whitelist.isEmpty()) {
-            UiFonts.draw(g, "名單是空的。", cx, cy, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
-            cy += 22;
+            cy = drawWrapped(g, "名單是空的。", cx, cy, cw,
+                    UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
         } else {
+            int remW = Math.max(fieldBoxH() + 8, UiFonts.width("移除", UiFonts.Style.REGULAR, UiTheme.BODY) + 20);
+            int remH = Math.max(24, lh(UiTheme.BODY) + 8);
+            int rowH = Math.max(lh(UiTheme.BODY) + 16, remH + 8);
             for (WlRow row : whitelist) {
                 String label = row.name.isBlank() ? row.uuid : row.name;
                 String sub = row.uuid;
-                UiDraw.rounded(g, cx, cy, cw, 32, 8, UiTheme.CHIP_BG);
-                UiFonts.draw(g, label, cx + 10, cy + 8, UiFonts.Style.REGULAR, UiTheme.BODY, UiTheme.TEXT);
+                UiDraw.rounded(g, cx, cy, cw, rowH, 8, UiTheme.CHIP_BG);
+                int ty = cy + Math.max(4, (rowH - lh(UiTheme.BODY)) / 2);
+                UiFonts.draw(g, label, cx + 10, ty, UiFonts.Style.REGULAR, UiTheme.BODY, UiTheme.TEXT);
                 if (!sub.isBlank() && !sub.equals(label)) {
                     int lw = UiFonts.width(label, UiFonts.Style.REGULAR, UiTheme.BODY) + 16;
-                    UiFonts.draw(g, shortUuid(sub), cx + lw, cy + 10, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
+                    UiFonts.draw(g, shortUuid(sub), cx + lw, ty, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
                 }
-                button(g, cx + cw - 72, cy + 4, 64, 24, "remove:" + (row.name.isBlank() ? row.uuid : row.name),
+                button(g, cx + cw - remW - 6, cy + Math.max(4, (rowH - remH) / 2), remW, remH,
+                        "remove:" + (row.name.isBlank() ? row.uuid : row.name),
                         "移除", mx, my, canEdit);
-                cy += 38;
+                cy += rowH + 6;
             }
         }
-        cy += 8;
+        cy += rowGap();
         } // canEdit server fields
         if (canEdit && (testing || testOk != null)) {
             cy = section(g, cx, cy, cw, "連線測試");
             String line = testing ? "正在測試 CLI 版本與登入狀態，請稍候…"
                     : (Boolean.TRUE.equals(testOk) ? "測試成功" : "測試未通過");
             int color = testing ? UiTheme.TEXT_DIM : (Boolean.TRUE.equals(testOk) ? UiTheme.BAR_FILL : UiTheme.DANGER);
-            UiFonts.draw(g, line, cx, cy, UiFonts.Style.BOLD, UiTheme.BODY, color);
-            cy += 20;
+            cy = drawWrapped(g, line, cx, cy, cw, UiFonts.Style.BOLD, UiTheme.BODY, color);
             if (!testVersion.isBlank()) {
-                UiFonts.draw(g, "版本：" + testVersion, cx, cy, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
-                cy += 18;
+                cy = drawWrapped(g, "版本：" + testVersion, cx, cy, cw,
+                        UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
             }
             if (!testLogin.isBlank()) {
-                UiFonts.draw(g, "登入：" + testLogin, cx, cy, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
-                cy += 18;
+                cy = drawWrapped(g, "登入：" + testLogin, cx, cy, cw,
+                        UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
             }
             if (!testDetail.isBlank()) {
-                for (String line2 : wrap(testDetail, cw, UiTheme.META)) {
-                    UiFonts.draw(g, line2, cx, cy, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
-                    cy += 16;
-                }
+                cy = drawWrapped(g, testDetail, cx, cy, cw,
+                        UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
             }
-            cy += 6;
+            cy += rowGap();
         }
 
         // Leave a footer-sized gap so the last section (e.g. CLI 位置 / 字型)
@@ -626,19 +636,21 @@ public final class SettingsView {
         for (Hit h : new ArrayList<>(hits)) {
             if (!h.id.equals("backend")) continue;
             int menuY = h.y + h.h + 4;
-            int menuH = BACKENDS.length * 26 + 8;
+            int itemH = menuItemH();
+            int menuH = BACKENDS.length * itemH + 8;
             UiDraw.rounded(g, h.x, menuY, h.w, menuH, 10, 0xF01A1A22);
             int iy = menuY + 4;
             // drop previous pick hits then re-add at overlay coords
             hits.removeIf(x -> x.id.startsWith("backendPick:"));
             for (int i = 0; i < BACKENDS.length; i++) {
                 boolean on = BACKENDS[i].equals(backend);
-                boolean hot = mx >= h.x && mx < h.x + h.w && my >= iy && my < iy + 26;
-                if (on || hot) UiDraw.rounded(g, h.x + 4, iy, h.w - 8, 24, 8, on ? 0xFF2C3348 : UiTheme.CHIP_BG);
-                UiFonts.draw(g, BACKEND_LABELS[i], h.x + 12, iy + 4, UiFonts.Style.REGULAR, UiTheme.BODY,
+                boolean hot = mx >= h.x && mx < h.x + h.w && my >= iy && my < iy + itemH;
+                if (on || hot) UiDraw.rounded(g, h.x + 4, iy, h.w - 8, itemH - 2, 8, on ? 0xFF2C3348 : UiTheme.CHIP_BG);
+                int ty = iy + Math.max(2, (itemH - lh(UiTheme.BODY)) / 2);
+                UiFonts.draw(g, BACKEND_LABELS[i], h.x + 12, ty, UiFonts.Style.REGULAR, UiTheme.BODY,
                         on ? UiTheme.ACCENT : UiTheme.TEXT);
-                hits.add(new Hit("backendPick:" + BACKENDS[i], h.x, iy, h.w, 26));
-                iy += 26;
+                hits.add(new Hit("backendPick:" + BACKENDS[i], h.x, iy, h.w, itemH));
+                iy += itemH;
             }
         }
     }
@@ -648,12 +660,26 @@ public final class SettingsView {
         return UiFonts.lineHeight(UiFonts.Style.REGULAR, themePx);
     }
 
+    private static int rowGap() {
+        return Math.max(8, lh(UiTheme.BODY) / 3);
+    }
+
+    /** Draw a (possibly wrapped) field label and return the y under it. */
+    private int drawLabel(GuiGraphics g, String text, int x, int y, int maxW) {
+        return drawWrapped(g, text, x, y, Math.max(8, maxW),
+                UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
+    }
+
     private static int headingH() {
         return UiFonts.lineHeight(UiFonts.Style.BOLD, UiTheme.HEADING2);
     }
 
     static int footerBtnH() {
         return Math.max(32, lh(UiTheme.BODY) + 16);
+    }
+
+    private static int menuItemH() {
+        return Math.max(26, lh(UiTheme.BODY) + 10);
     }
 
     static int footerBarH() {
@@ -674,8 +700,7 @@ public final class SettingsView {
 
     private int comboRow(GuiGraphics g, int x, int y, int w, String fieldId, String menuId, String label,
                          String shown, int mx, int my) {
-        UiFonts.draw(g, label, x, y, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
-        y += lh(UiTheme.META) + 4;
+        y = drawLabel(g, label, x, y, w);
         int boxH = fieldBoxH();
         int menuW = Math.max(36, lh(UiTheme.BODY) + 16);
         int fieldW = w - menuW - 6;
@@ -696,7 +721,7 @@ public final class SettingsView {
         UiDraw.roundedStroke(g, x + fieldW + 6, y, menuW, boxH, 10, UiTheme.INPUT_BORDER, 1.2f);
         UiFonts.draw(g, "▾", x + fieldW + 14, textY, UiFonts.Style.REGULAR, UiTheme.BODY, UiTheme.TEXT_DIM);
         hits.add(new Hit(menuId, x + fieldW + 6, y, menuW, boxH));
-        return y + boxH + 8;
+        return y + boxH + rowGap();
     }
 
     private void redrawStringMenu(GuiGraphics g, int mx, int my, String anchorId, String prefix, List<String> items, String current) {
@@ -712,7 +737,8 @@ public final class SettingsView {
         }
         if (anchor == null) return;
         int cap = Math.min(items.size(), 8);
-        int menuH = cap * 26 + 8;
+        int itemH = menuItemH();
+        int menuH = cap * itemH + 8;
         // Width fits the longest label, then clamp to the settings pane / screen.
         int menuW = Math.max(anchor.w, 220);
         for (int i = 0; i < items.size(); i++) {
@@ -745,12 +771,13 @@ public final class SettingsView {
             int sep = raw.indexOf('\t');
             if (sep >= 0) { id = raw.substring(0, sep); label = raw.substring(sep + 1); }
             boolean on = id.equals(current) || (id.isEmpty() && (current == null || current.isBlank()));
-            boolean hot = mx >= menuX && mx < menuX + menuW && my >= iy && my < iy + 26;
-            if (on || hot) UiDraw.rounded(g, menuX + 4, iy, menuW - 8, 24, 8, on ? 0xFF2C3348 : UiTheme.CHIP_BG);
-            UiFonts.draw(g, label, menuX + 12, iy + 4, UiFonts.Style.REGULAR, UiTheme.BODY,
+            boolean hot = mx >= menuX && mx < menuX + menuW && my >= iy && my < iy + itemH;
+            if (on || hot) UiDraw.rounded(g, menuX + 4, iy, menuW - 8, itemH - 2, 8, on ? 0xFF2C3348 : UiTheme.CHIP_BG);
+            int ty = iy + Math.max(2, (itemH - lh(UiTheme.BODY)) / 2);
+            UiFonts.draw(g, label, menuX + 12, ty, UiFonts.Style.REGULAR, UiTheme.BODY,
                     on ? UiTheme.ACCENT : UiTheme.TEXT);
-            hits.add(new Hit(prefix + id, menuX, iy, menuW, 26));
-            iy += 26;
+            hits.add(new Hit(prefix + id, menuX, iy, menuW, itemH));
+            iy += itemH;
         }
     }
 
@@ -779,7 +806,9 @@ public final class SettingsView {
     }
 
     private void applyEffortsForModel() {
-        List<String> ids = currentEfforts();
+        // Copy first: when the model field is blank, currentEfforts() returns
+        // effortOptions itself, so clear() would wipe the list we are about to add.
+        List<String> ids = new ArrayList<>(currentEfforts());
         effortOptions.clear();
         effortOptions.addAll(ids);
         if (!reasoningEffort.isBlank() && !ids.isEmpty() && !ids.contains(reasoningEffort)) {
@@ -857,8 +886,7 @@ public final class SettingsView {
     }
 
     private int fieldRow(GuiGraphics g, int x, int y, int w, String id, String label, String value, boolean numeric) {
-        UiFonts.draw(g, label, x, y, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
-        y += lh(UiTheme.META) + 4;
+        y = drawLabel(g, label, x, y, w);
         boolean focus = id.equals(focused);
         int boxH = fieldBoxH();
         UiDraw.rounded(g, x, y, w, boxH, 10, UiTheme.INPUT_BG);
@@ -871,7 +899,7 @@ public final class SettingsView {
             g.fill(cx, y + 6, cx + 1, y + boxH - 6, UiTheme.ACCENT);
         }
         hits.add(new Hit(id, x, y, w, boxH));
-        return y + boxH + 8;
+        return y + boxH + rowGap();
     }
 
     private int numCell(GuiGraphics g, int x, int y, int w, String id, String label, String value) {
@@ -879,8 +907,7 @@ public final class SettingsView {
     }
 
     private int dropdown(GuiGraphics g, int x, int y, int w, String id, String label, String shown, int mx, int my) {
-        UiFonts.draw(g, label, x, y, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
-        y += lh(UiTheme.META) + 4;
+        y = drawLabel(g, label, x, y, w);
         int boxH = fieldBoxH();
         boolean hot = mx >= x && mx < x + w && my >= y && my < y + boxH;
         UiDraw.rounded(g, x, y, w, boxH, 10, hot ? UiTheme.CHIP_BG : UiTheme.INPUT_BG);
@@ -889,13 +916,12 @@ public final class SettingsView {
         UiFonts.draw(g, shown, x + 10, textY, UiFonts.Style.REGULAR, UiTheme.BODY, UiTheme.TEXT);
         UiFonts.draw(g, "▾", x + w - 22, textY, UiFonts.Style.REGULAR, UiTheme.BODY, UiTheme.TEXT_DIM);
         hits.add(new Hit(id, x, y, w, boxH));
-        return y + boxH + 8;
+        return y + boxH + rowGap();
     }
 
     private int pills(GuiGraphics g, int x, int y, int w, String label, String prefix, String[] ids, String[] labels,
                       String current, int mx, int my) {
-        UiFonts.draw(g, label, x, y, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
-        y += lh(UiTheme.META) + 4;
+        y = drawLabel(g, label, x, y, w);
         int pillH = Math.max(28, lh(UiTheme.BODY) + 10);
         int px = x;
         int rowY = y;
@@ -913,20 +939,37 @@ public final class SettingsView {
             hits.add(new Hit(prefix + ":" + ids[i], px, rowY, tw, pillH));
             px += tw + 8;
         }
-        return rowY + pillH + 8;
+        return rowY + pillH + rowGap();
     }
 
     private int checkbox(GuiGraphics g, int x, int y, int w, String id, String label, boolean on, int mx, int my) {
-        int box = Math.max(18, lh(UiTheme.BODY) - 2);
-        int rowH = Math.max(24, lh(UiTheme.BODY) + 8);
+        // Theme size, not a pre-scaled pixel count — UiFonts.draw applies ClientDisplay.px().
+        int markTheme = UiTheme.BODY;
+        int mw = UiFonts.width("✓", UiFonts.Style.BOLD, markTheme);
+        int mh = UiFonts.lineHeight(UiFonts.Style.BOLD, markTheme);
+        int box = Math.max(18, Math.max(mw, mh) + 8);
+        int labelW = Math.max(8, w - box - 10);
+        java.util.List<String> lines = UiFonts.wrapLines(label, UiFonts.Style.REGULAR, UiTheme.BODY, labelW);
+        if (lines.isEmpty()) lines = java.util.List.of(label == null ? "" : label);
+        int lineH = lh(UiTheme.BODY);
+        int textH = lines.size() * lineH + Math.max(0, lines.size() - 1) * 2;
+        int rowH = Math.max(box, textH) + 4;
         boolean hot = mx >= x && mx < x + w && my >= y && my < y + rowH;
-        UiDraw.rounded(g, x, y + 2, box, box, 4, on ? 0xFF2C3348 : UiTheme.INPUT_BG);
-        UiDraw.roundedStroke(g, x, y + 2, box, box, 4, on ? UiTheme.ACCENT_DIM : UiTheme.INPUT_BORDER, 1.2f);
-        if (on) UiFonts.draw(g, "✓", x + 3, y + 3, UiFonts.Style.BOLD, UiTheme.META, UiTheme.ACCENT);
-        UiFonts.draw(g, label, x + box + 8, y + 3, UiFonts.Style.REGULAR, UiTheme.BODY,
-                hot ? UiTheme.TEXT : UiTheme.TEXT_DIM);
+        int boxY = y + Math.max(0, (rowH - box) / 2);
+        UiDraw.rounded(g, x, boxY, box, box, 4, on ? 0xFF2C3348 : UiTheme.INPUT_BG);
+        UiDraw.roundedStroke(g, x, boxY, box, box, 4, on ? UiTheme.ACCENT_DIM : UiTheme.INPUT_BORDER, 1.2f);
+        if (on) {
+            UiFonts.draw(g, "✓", x + Math.max(0, (box - mw) / 2), boxY + Math.max(0, (box - mh) / 2),
+                    UiFonts.Style.BOLD, markTheme, UiTheme.ACCENT);
+        }
+        int ty = y + Math.max(0, (rowH - textH) / 2);
+        for (String line : lines) {
+            UiFonts.draw(g, line, x + box + 8, ty, UiFonts.Style.REGULAR, UiTheme.BODY,
+                    hot ? UiTheme.TEXT : UiTheme.TEXT_DIM);
+            ty += lineH + 2;
+        }
         hits.add(new Hit(id, x, y, w, rowH));
-        return y + rowH + 6;
+        return y + rowH + rowGap();
     }
 
     private void button(GuiGraphics g, int x, int y, int w, int h, String id, String label, int mx, int my, boolean enabled) {

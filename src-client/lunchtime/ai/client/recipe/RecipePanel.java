@@ -251,10 +251,26 @@ public final class RecipePanel {
                 g.drawString(font, ViewerChrome.ellipsize(warn, panelW - 20),
                         panelX + 8, panelY + ViewerChrome.HEADER, 0xFFAA2222, true);
             }
-            drawTooltip(g, mx, my);
+            // Tooltips are drawn later, after the panel scissor is flushed
+            // and popped, so they are not clipped at min width.
         } finally {
             UiPx.begin(g);
         }
+    }
+
+    /**
+     * Draw the hover tooltip in vanilla GUI space, with no scissor. Call after
+     * the advisor has ended its framebuffer pose and flushed, so a min-width
+     * panel cannot clip the name or the mod-source footer.
+     */
+    public void renderTooltip(GuiGraphics g, int fmx, int fmy) {
+        if (!open) return;
+        int mx = gui(fmx);
+        int my = gui(fmy);
+        g.flush();
+        UiPx.clearScissors(g);
+        drawTooltip(g, mx, my);
+        g.flush();
     }
 
     private void drawTabs(GuiGraphics g, int mx, int my, float partial) {
@@ -385,13 +401,34 @@ public final class RecipePanel {
     }
 
     private int localX(Card c, int mx) {
-        float s = c.scale <= 0 ? 1f : c.scale;
-        return c.cardX + Math.round((mx - c.cardX) / s);
+        return c.viewX + (int) Math.floor(viewLocalX(c, mx));
     }
 
     private int localY(Card c, int my) {
+        return c.viewY + (int) Math.floor(viewLocalY(c, my));
+    }
+
+    /** View-local X, inverting the card pose {@code translate(card); scale; translate(view-card)}. */
+    private double viewLocalX(Card c, int mx) {
         float s = c.scale <= 0 ? 1f : c.scale;
-        return c.cardY + Math.round((my - c.cardY) / s);
+        return (mx - c.cardX) / (double) s - (c.viewX - c.cardX);
+    }
+
+    private double viewLocalY(Card c, int my) {
+        float s = c.scale <= 0 ? 1f : c.scale;
+        return (my - c.cardY) / (double) s - (c.viewY - c.cardY);
+    }
+
+    /**
+     * Hit-test the scaled native view, inflated by 2 GUI px so a rounded scale
+     * at GUI scale 3 does not miss the output slot on the right edge.
+     */
+    private boolean hitView(Card c, int mx, int my) {
+        int x = c.sx(c.viewX) - 2;
+        int y = c.sy(c.viewY) - 2;
+        int w = c.sw(c.viewW) + 4;
+        int h = c.sh(c.viewH) + 4;
+        return hit(mx, my, x, y, w, h);
     }
 
     private void drawCards(GuiGraphics g, int mx, int my, float partial) {
@@ -410,12 +447,14 @@ public final class RecipePanel {
                     g.pose().pushPose();
                     g.pose().translate(c.viewX - c.cardX, c.viewY - c.cardY, 0);
                     try {
-                        c.view.render(g, localX(c, mx) - c.viewX, localY(c, my) - c.viewY, partial);
+                        // Off-screen mouse: native widgets must not draw tooltips
+                        // inside the card scissor (they get their footer clipped).
+                        c.view.render(g, -10000, -10000, partial);
                     } catch (Throwable ignored) {}
                     g.pose().popPose();
-                    if (hitC(c, mx, my, c.viewX, c.viewY, c.viewW, c.viewH)) {
+                    if (hitView(c, mx, my)) {
                         try {
-                            var hit = c.view.hit(localX(c, mx) - c.viewX, localY(c, my) - c.viewY);
+                            var hit = c.view.hit(viewLocalX(c, mx), viewLocalY(c, my));
                             if (hit != null) {
                                 hoverStack = hit;
                                 hoverTip = hit.label();
@@ -475,12 +514,17 @@ public final class RecipePanel {
         if (hoverTip == null || hoverTip.isBlank()) return;
         UiPx.inGuiSpace(g, () -> {
             Font font = Minecraft.getInstance().font;
+            var win = Minecraft.getInstance().getWindow();
+            int screenW = win.getGuiScaledWidth();
+            int screenH = win.getGuiScaledHeight();
             int tw = font.width(hoverTip) + 6;
             int th = 12;
             int tx = mx + 12;
             int ty = my - 16;
-            if (tx + tw > gx + gw) tx = gx + gw - tw;
-            if (ty < gy) ty = my + 12;
+            if (tx + tw > screenW - 2) tx = Math.max(2, screenW - 2 - tw);
+            if (tx < 2) tx = 2;
+            if (ty < 2) ty = my + 12;
+            if (ty + th > screenH - 2) ty = Math.max(2, screenH - 2 - th);
             g.fill(tx, ty, tx + tw, ty + th, 0xF0100010);
             g.renderOutline(tx, ty, tw, th, 0xFF5000FF);
             g.drawString(font, hoverTip, tx + 3, ty + 2, 0xFFFFFF, false);
@@ -610,9 +654,9 @@ public final class RecipePanel {
                 if (adapter != null) adapter.toggleBookmark(c.rec);
                 return true;
             }
-            if (c.view != null && hitC(c, mx, my, c.viewX, c.viewY, c.viewW, c.viewH)) {
+            if (c.view != null && hitView(c, mx, my)) {
                 try {
-                    var hit = c.view.hit(localX(c, mx) - c.viewX, localY(c, my) - c.viewY);
+                    var hit = c.view.hit(viewLocalX(c, mx), viewLocalY(c, my));
                     if (hit != null && hit.item != null && !hit.item.isEmpty()) {
                         open(hit.item, button == 1, false);
                         return true;

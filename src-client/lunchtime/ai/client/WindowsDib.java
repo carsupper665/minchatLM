@@ -50,8 +50,8 @@ public final class WindowsDib {
             off = 14;
         }
         if (data.length - off < 40) return null;
-        ByteBuffer buf = ByteBuffer.wrap(data, off, data.length - off).order(ByteOrder.LITTLE_ENDIAN);
-        int biSize = buf.getInt(0);
+        ByteBuffer buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        int biSize = buf.getInt(off);
         if (biSize < 40 || biSize > 256) return null;
         // Fallback: prepend a BMP file header and let ImageIO try.
         BufferedImage viaIo = tryImageIoBmp(data, off);
@@ -97,16 +97,16 @@ public final class WindowsDib {
     }
 
     private static BufferedImage parseDib(byte[] data, int off) {
-        ByteBuffer buf = ByteBuffer.wrap(data, off, data.length - off).order(ByteOrder.LITTLE_ENDIAN);
-        int biSize = buf.getInt(0);
-        int width = buf.getInt(4);
-        int heightRaw = buf.getInt(8);
+        ByteBuffer buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        int biSize = buf.getInt(off);
+        int width = buf.getInt(off + 4);
+        int heightRaw = buf.getInt(off + 8);
         boolean topDown = heightRaw < 0;
         int height = Math.abs(heightRaw);
-        int planes = Short.toUnsignedInt(buf.getShort(12));
-        int bitCount = Short.toUnsignedInt(buf.getShort(14));
-        int compression = buf.getInt(16);
-        int clrUsed = buf.getInt(32);
+        int planes = Short.toUnsignedInt(buf.getShort(off + 12));
+        int bitCount = Short.toUnsignedInt(buf.getShort(off + 14));
+        int compression = buf.getInt(off + 16);
+        int clrUsed = buf.getInt(off + 32);
         if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return null;
         if (planes != 1) return null;
         if (compression != BI_RGB && compression != BI_BITFIELDS) return null;
@@ -120,11 +120,11 @@ public final class WindowsDib {
             // V2 (52), V3 (56), V4 (108) and V5 (124): masks live INSIDE the
             // header at offset 40, including when compression is BI_BITFIELDS.
             // Do not skip extra mask bytes after the header.
-            rMask = buf.getInt(40);
-            gMask = buf.getInt(44);
-            bMask = buf.getInt(48);
+            rMask = buf.getInt(off + 40);
+            gMask = buf.getInt(off + 44);
+            bMask = buf.getInt(off + 48);
             if (biSize >= 56) {
-                aMask = buf.getInt(52);
+                aMask = buf.getInt(off + 52);
                 hasAlphaMask = aMask != 0;
             }
             if (rMask == 0 && gMask == 0 && bMask == 0) {
@@ -138,10 +138,9 @@ public final class WindowsDib {
         } else if (compression == BI_BITFIELDS) {
             // 40-byte BITMAPINFOHEADER (V3): 3 colour masks follow the header.
             if (data.length < pos + 12) return null;
-            ByteBuffer m = ByteBuffer.wrap(data, pos, 12).order(ByteOrder.LITTLE_ENDIAN);
-            rMask = m.getInt(0);
-            gMask = m.getInt(4);
-            bMask = m.getInt(8);
+            rMask = buf.getInt(pos);
+            gMask = buf.getInt(pos + 4);
+            bMask = buf.getInt(pos + 8);
             pos += 12;
             hasAlphaMask = false;
             aMask = 0;
