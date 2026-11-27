@@ -19,6 +19,7 @@ public final class ClientState {
         public boolean streaming;
         public int requestId;
         public String stage = "";
+        public boolean sawAnswer;
         public Msg(String role, String text) {
             this.role = role;
             this.text = text;
@@ -51,6 +52,8 @@ public final class ClientState {
     public static volatile boolean configTestPending = false;
     public static volatile String modelsJson = "";
     public static volatile int modelsSeq = 0;
+    /** After a session clear, 復原 stays available until this timestamp (0 = none). */
+    public static volatile long undoUntilMs = 0;
 
     private ClientState() {}
 
@@ -66,9 +69,23 @@ public final class ClientState {
                 if (o.has("ts")) m.ts = o.get("ts").getAsLong();
                 if (o.has("thinking")) m.thinking = o.get("thinking").getAsString();
                 m.thinkingOpen = false;
+                m.sawAnswer = m.text != null && !m.text.isBlank();
                 history.add(m);
             }
         } catch (Exception ignored) {}
+    }
+
+    public static void noteSessionInfo(String text) {
+        if (text == null) return;
+        if (text.contains("已清空你目前的對話")) {
+            undoUntilMs = System.currentTimeMillis() + 60_000L;
+        } else if (text.contains("已復原你剛才清空的對話")) {
+            undoUntilMs = 0;
+        }
+    }
+
+    public static boolean canUndoClear() {
+        return undoUntilMs > 0 && System.currentTimeMillis() < undoUntilMs;
     }
 
     public static void add(String role, String text) {
@@ -108,7 +125,7 @@ public final class ClientState {
                 }
                 if (text != null && !text.isBlank()) m.stage = text;
             }
-            case "answer+" -> { m.text = (m.text == null ? "" : m.text) + (text == null ? "" : text); }
+            case "answer+" -> { m.text = (m.text == null ? "" : m.text) + (text == null ? "" : text); m.sawAnswer = true; }
             default -> { }
         }
         awaiting = true;
@@ -120,7 +137,7 @@ public final class ClientState {
             m = new Msg("assistant", markdown);
             history.add(m);
         } else {
-            if (markdown != null && !markdown.isBlank()) m.text = markdown;
+            if (markdown != null && !markdown.isBlank()) { m.text = markdown; m.sawAnswer = true; }
             m.streaming = false;
             m.thinkingOpen = false;
         }

@@ -18,6 +18,8 @@ public final class AiC2S implements CustomPacketPayload {
     public static final byte CONFIG_SET = 5;
     public static final byte CONFIG_TEST = 6;
     public static final byte MODELS = 7;
+    public static final byte CLEAR = 8;
+    public static final byte UNDO = 9;
 
     public static final int MAX_TEXT = 8000;
     public static final int MAX_CHUNK = 28000;
@@ -74,6 +76,14 @@ public final class AiC2S implements CustomPacketPayload {
     /** text is a JSON overlay (backend, cliPath, …) so the unsaved form can be queried. */
     public static AiC2S models(String json) {
         return new AiC2S(MODELS, 0, json == null ? "" : json, 0, 0, 0, "", new byte[0]);
+    }
+
+    public static AiC2S clear() {
+        return new AiC2S(CLEAR, 0, "", 0, 0, 0, "", new byte[0]);
+    }
+
+    public static AiC2S undo() {
+        return new AiC2S(UNDO, 0, "", 0, 0, 0, "", new byte[0]);
     }
 
     public void write(RegistryFriendlyByteBuf buf) {

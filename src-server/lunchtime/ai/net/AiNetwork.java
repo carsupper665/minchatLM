@@ -86,6 +86,22 @@ public final class AiNetwork {
             ModelCatalog.fetchAsync(player, p.text);
             return;
         }
+        if (p.kind == AiC2S.CLEAR) {
+            if (!Whitelist.allows(player)) {
+                AiChannels.send(player, AiS2C.error(0, Whitelist.denyMessage()));
+                return;
+            }
+            AskService.clearConversation(player);
+            return;
+        }
+        if (p.kind == AiC2S.UNDO) {
+            if (!Whitelist.allows(player)) {
+                AiChannels.send(player, AiS2C.error(0, Whitelist.denyMessage()));
+                return;
+            }
+            AskService.undoClear(player);
+            return;
+        }
         if (!Whitelist.allows(player)) {
             AiChannels.send(player, AiS2C.error(p.requestId, Whitelist.denyMessage()));
             return;

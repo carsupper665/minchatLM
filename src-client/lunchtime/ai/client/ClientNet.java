@@ -102,6 +102,22 @@ public final class ClientNet {
         PacketDistributor.sendToServer(AiC2S.models(json));
     }
 
+    public static void clearSession() {
+        if (!serverHasUiChannel()) {
+            ClientState.lastError = "沒有與伺服器的 AI 頻道，無法清空對話。";
+            return;
+        }
+        PacketDistributor.sendToServer(AiC2S.clear());
+    }
+
+    public static void undoClear() {
+        if (!serverHasUiChannel()) {
+            ClientState.lastError = "沒有與伺服器的 AI 頻道，無法復原對話。";
+            return;
+        }
+        PacketDistributor.sendToServer(AiC2S.undo());
+    }
+
     public static void onS2C(AiS2C payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             ClientState.serverHasChannel = true;
@@ -120,7 +136,10 @@ public final class ClientNet {
                     ClientState.lastError = payload.text;
                     if (waiting) ClientState.add("assistant", "**錯誤：** " + payload.text);
                 }
-                case AiS2C.INFO -> ClientState.add("system", payload.text);
+                case AiS2C.INFO -> {
+                    ClientState.add("system", payload.text);
+                    ClientState.noteSessionInfo(payload.text);
+                }
                 case AiS2C.CONFIG -> {
                     ClientState.configJson = payload.text;
                     ClientState.configSeq++;

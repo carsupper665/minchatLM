@@ -9,6 +9,24 @@ error, turn.failed). This is a MOCK: it never talks to OpenAI.
 import json, os, sys, time, uuid
 from pathlib import Path
 
+
+def dump_invocation(prompt_text="", stdin_bytes=0, extra=None):
+    rec = {
+        "argv": sys.argv[:],
+        "stdin_bytes": int(stdin_bytes or 0),
+        "prompt_chars": len(prompt_text or ""),
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    if extra:
+        rec.update(extra)
+    cwd = Path(os.getcwd())
+    (cwd / "mock-cli-argv.txt").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+    (cwd / "mock-cli-prompt.txt").write_text(prompt_text or "", encoding="utf-8")
+    try:
+        log("ARGV " + json.dumps(rec, ensure_ascii=False))
+    except Exception:
+        pass
+
 def log(msg):
     path = Path(os.getcwd()) / "mock-cli.log"
     with path.open("a", encoding="utf-8") as fh:
@@ -114,6 +132,7 @@ def main():
     prompt = parsed.get("prompt") or ""
     resume = parsed.get("resume")
     images = parsed.get("images") or []
+    dump_invocation(prompt, len(prompt.encode("utf-8")), {"images": images, "resume": resume, "cli": "codex"})
     if resume:
         sid = resume
         state = {"id": sid, "turns": 0}
@@ -141,7 +160,7 @@ def main():
     # Official schema: reasoning arrives as item.completed (not token deltas).
     emit({
         "type": "item.completed",
-        "item": {"id": "item_0", "type": "reasoning", "text": "（模擬推理）先讀過問題，再整理要回給玩家的重點。"},
+        "item": {"id": "item_0", "type": "reasoning", "text": "無法確認 Farmer\'s Delight 的細節前，我先對照知識庫與玩家問題。"},
     })
     sys.stdout.flush()
     time.sleep(0.35)

@@ -28,6 +28,13 @@ public final class ConversationStore {
     private static final Type LIST = new TypeToken<List<Msg>>() {}.getType();
     private static final Map<String, List<Msg>> MAP = new ConcurrentHashMap<>();
     private static final int KEEP = 50;
+    private static final long UNDO_MS = 60_000L;
+    private static final class Snap {
+        final List<Msg> msgs;
+        final long at;
+        Snap(List<Msg> msgs) { this.msgs = msgs; this.at = System.currentTimeMillis(); }
+    }
+    private static final Map<String, Snap> UNDO = new ConcurrentHashMap<>();
 
     private ConversationStore() {}
 
@@ -88,5 +95,46 @@ public final class ConversationStore {
 
     public static String historyJson(UUID id) {
         return GSON.toJson(get(id));
+    }
+
+    public static synchronized void clear(UUID id) {
+        loadPlayer(id);
+        MAP.put(id.toString(), new ArrayList<>());
+        Path p = dir().resolve(id + ".json");
+        try { Files.deleteIfExists(p); } catch (Exception e) {
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] conversation delete failed: {}", e.toString());
+        }
+    }
+
+    public static synchronized void snapshot(UUID id) {
+        loadPlayer(id);
+        List<Msg> copy = new ArrayList<>();
+        for (Msg m : MAP.getOrDefault(id.toString(), List.of())) {
+            Msg n = new Msg();
+            n.role = m.role;
+            n.text = m.text;
+            n.ts = m.ts;
+            n.thinking = m.thinking;
+            if (m.images != null) n.images = new ArrayList<>(m.images);
+            copy.add(n);
+        }
+        UNDO.put(id.toString(), new Snap(copy));
+    }
+
+    public static synchronized boolean restoreSnapshot(UUID id) {
+        Snap s = UNDO.get(id.toString());
+        if (s == null || System.currentTimeMillis() - s.at > UNDO_MS) {
+            UNDO.remove(id.toString());
+            return false;
+        }
+        MAP.put(id.toString(), new ArrayList<>(s.msgs));
+        UNDO.remove(id.toString());
+        save(id);
+        return true;
+    }
+
+    public static synchronized boolean hasSnapshot(UUID id) {
+        Snap s = UNDO.get(id.toString());
+        return s != null && System.currentTimeMillis() - s.at <= UNDO_MS;
     }
 }

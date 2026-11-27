@@ -174,6 +174,38 @@ public final class AskService {
         return msg;
     }
 
+    /**
+     * Clears only this player's visible chat, the history we would inject into the
+     * next prompt, and their CLI resume id. Does not touch other players or the KB.
+     * A 60s in-memory snapshot can be restored with {@link #undoClear}.
+     */
+    public static String clearConversation(ServerPlayer player) {
+        if (player == null) return "找不到玩家。";
+        ConversationStore.snapshot(player.getUUID());
+        ConversationStore.clear(player.getUUID());
+        PlayerSession s = SessionStore.get(player);
+        String old = s.hasGrokSession() ? s.grokSessionId : "無";
+        s.resetCliSession();
+        SessionStore.save();
+        String msg = "已清空你目前的對話與 CLI session（舊的 " + old + " 已丟棄，不影響其他玩家或知識庫）。60 秒內可按「復原」或輸入 /ai undo。";
+        push(player, AiS2C.history("[]"));
+        pushStatus(player);
+        push(player, AiS2C.info(0, msg));
+        return msg;
+    }
+
+    public static String undoClear(ServerPlayer player) {
+        if (player == null) return "找不到玩家。";
+        if (!ConversationStore.restoreSnapshot(player.getUUID())) {
+            return "沒有可復原的對話（可能已超過 60 秒，或尚未清空）。";
+        }
+        String msg = "已復原你剛才清空的對話。CLI session 仍會從新的一輪開始。";
+        push(player, AiS2C.history(ConversationStore.historyJson(player.getUUID())));
+        pushStatus(player);
+        push(player, AiS2C.info(0, msg));
+        return msg;
+    }
+
     public static void pushStatusAndHistory(ServerPlayer player) {
         if (!Whitelist.allows(player)) {
             push(player, AiS2C.error(0, Whitelist.denyMessage()));
@@ -228,42 +260,12 @@ public final class AskService {
         }
 
         String snippets = KnowledgeBase.retrieve(question, ctx.interestIds, cfg.topK);
-        boolean first = !session.hasGrokSession();
-        String prompt = buildPrompt(question, ctx, snippets, first, recipeContext);
+        String prompt = buildPrompt(question, ctx, snippets, recipeContext, playerId, images);
 
-        if (session.hasGrokSession() && session.tokensUsed >= cfg.compactThresholdTokens()) {
-            String note = "這個 session 的追蹤用量已到 " + session.tokensUsed + "/" + cfg.modelContextWindow
-                    + "（門檻 " + cfg.compactThresholdPercent + "%），正在對 " + CliResolver.labelOf(kind) + " 執行 compact…";
-            Chat.info(playerServer(), playerId, note);
-            ServerPlayer online = playerServer() == null ? null : playerServer().getPlayerList().getPlayer(playerId);
-            if (online != null) push(online, AiS2C.info(0, note));
-            CliBackend.Result compact = CliBackend.compact(cli, session.grokSessionId);
-            if (compact.ok() || compact.exitCode == 0) {
-                int before = session.tokensUsed;
-                if (compact.sessionId != null && !compact.sessionId.isBlank()) {
-                    session.grokSessionId = compact.sessionId;
-                }
-                if (compact.usageTotal > 0 && !compact.usedCompactFallback) {
-                    session.tokensUsed = compact.usageTotal;
-                } else if (compact.usedCompactFallback) {
-                    session.tokensUsed = compact.usageTotal > 0 ? compact.usageTotal : cfg.compactRemainderTokens();
-                } else {
-                    session.tokensUsed = cfg.compactRemainderTokens();
-                }
-                session.compactCount++;
-                session.lastCompactEpochMs = System.currentTimeMillis();
-                session.lastCompactNote = (compact.usedCompactFallback ? "摘要後開新 session；" : "CLI /compact；")
-                        + "由 " + before + " → " + session.tokensUsed
-                        + (compact.text.isBlank() ? "" : "；" + shorten(compact.text, 80));
-                LunchtimeAi.LOGGER.info("[lunchtime-ai] compacted session {} {}", session.grokSessionId, session.lastCompactNote);
-            } else {
-                session.lastCompactNote = "失敗：" + compact.problem();
-                LunchtimeAi.LOGGER.warn("[lunchtime-ai] compact failed: {}", compact.problem());
-            }
-            if (online != null) pushStatus(online);
-        }
-
-        String resume = session.hasGrokSession() ? session.grokSessionId : null;
+        // Do not --resume a bloated CLI session: each ask is a fresh process with
+        // only the last few truncated text turns. That is what keeps a typical
+        // request under ~8K tokens and never resends past images.
+        String resume = null;
         StringBuilder thinkingBuf = new StringBuilder();
         StreamEvents.Progress progress = new StreamEvents.Progress() {
             private void send(String op, String text) {
@@ -315,23 +317,36 @@ public final class AskService {
         return ServerEvents.server();
     }
 
-    private static String buildPrompt(String question, GameContext ctx, String snippets, boolean first,
-                                      String recipeContext) {
-        StringBuilder sb = new StringBuilder();
-        if (first) {
-            sb.append("你是「午餐時光 Trim Create & Delight」（Minecraft 1.21.1 / NeoForge 21.1.266）的伺服器內諮詢助手。");
-            sb.append("請一律用繁體中文（台灣用詞）回答，精簡實用。不要編造這個包沒有的模組。");
-            sb.append("可用 Markdown（標題、清單、粗體、程式碼、表格、連結）。提到遊戲物品時可用 [item:modid:id] 語法。");
-            sb.append("回覆時若用到知識庫片段，請點出「來源」。這是一段會跨多次提問延續的對話。\n\n");
-        }
-        sb.append("【玩家狀態】\n").append(ctx.format());
-        sb.append("\n【知識庫片段（請優先採用，並保留來源）】\n").append(snippets);
+    private static String buildPrompt(String question, GameContext ctx, String snippets,
+                                      String recipeContext, UUID playerId, List<Pictures.Saved> images) {
+        PromptSections sec = new PromptSections();
+        sec.system = "你是「午餐時光 Trim Create & Delight」（Minecraft 1.21.1 / NeoForge 21.1.266）的伺服器內諮詢助手。"
+                + "請一律用繁體中文（台灣用詞）回答，精簡實用。不要編造這個包沒有的模組。"
+                + "可用 Markdown（標題、清單、粗體、程式碼、表格、連結）。提到遊戲物品時可用 [item:modid:id] 語法。"
+                + "回覆時若用到知識庫片段，請點出「來源」。最近幾輪文字會附在下方；不要假設還有更早的對話。\n\n";
+        sec.context = "【玩家狀態】\n" + (ctx == null ? "" : ctx.format()) + "\n";
+        sec.knowledge = "【知識庫片段（請優先採用，並保留來源；已精選、已截斷）】\n"
+                + (snippets == null ? "（沒有對到知識庫片段）\n" : snippets);
+        sec.history = PromptSections.formatRecentHistory(playerId, question,
+                PromptSections.HISTORY_TURNS, PromptSections.HISTORY_TOKENS_PER_TURN);
         if (recipeContext != null && !recipeContext.isBlank()) {
-            sb.append("\n【遊戲內實際配方（來自配方管理器 / EMI，請以此為準，勿編造材料）】\n");
-            sb.append(recipeContext.trim()).append("\n");
+            sec.recipe = "【遊戲內實際配方（來自配方管理器 / EMI，請以此為準，勿編造材料）】\n"
+                    + PromptSections.trimTokens(recipeContext.trim(), PromptSections.RECIPE_TOKEN_CAP) + "\n";
         }
-        sb.append("\n【玩家這次的問題】\n").append(question).append("\n");
-        return sb.toString();
+        sec.question = "【玩家這次的問題】\n" + question + "\n";
+        if (images != null && !images.isEmpty()) {
+            StringBuilder note = new StringBuilder();
+            note.append("\n【玩家這次附上的圖片】共 ").append(images.size()).append(" 張，請直接查看檔案後再回答。\n");
+            for (Pictures.Saved img : images) {
+                if (img == null || img.path == null) continue;
+                note.append("- ").append(img.path.toAbsolutePath().normalize())
+                        .append(" (").append(img.mime).append(", ")
+                        .append(img.width).append("x").append(img.height).append(")\n");
+            }
+            sec.imageNote = note.toString();
+        }
+        sec.log(question == null ? "" : question.replace('\n', ' '));
+        return sec.build();
     }
 
     private static void waitForKb(long timeoutMs) {

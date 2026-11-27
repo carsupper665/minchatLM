@@ -8,6 +8,24 @@ usage, is_error, total_cost_usd). This is a MOCK: it never talks to Anthropic.
 import json, os, sys, time, uuid
 from pathlib import Path
 
+
+def dump_invocation(prompt_text="", stdin_bytes=0, extra=None):
+    rec = {
+        "argv": sys.argv[:],
+        "stdin_bytes": int(stdin_bytes or 0),
+        "prompt_chars": len(prompt_text or ""),
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    if extra:
+        rec.update(extra)
+    cwd = Path(os.getcwd())
+    (cwd / "mock-cli-argv.txt").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+    (cwd / "mock-cli-prompt.txt").write_text(prompt_text or "", encoding="utf-8")
+    try:
+        log("ARGV " + json.dumps(rec, ensure_ascii=False))
+    except Exception:
+        pass
+
 def log(msg):
     path = Path(os.getcwd()) / "mock-cli.log"
     with path.open("a", encoding="utf-8") as fh:
@@ -106,6 +124,7 @@ def main():
 
     prompt = parsed.get("prompt") or ""
     resume = parsed.get("resume")
+    dump_invocation(prompt, 0, {"add_dirs": parsed.get("add_dirs") or [], "resume": resume, "cli": "claude"})
     if resume:
         sid = resume
         state = {"id": sid, "turns": 0}

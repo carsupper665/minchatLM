@@ -268,7 +268,21 @@ public final class StreamEvents {
      * A non-stream {@code json} object uses {@code text}/{@code sessionId}.
      */
     static void applyGrok(JsonObject obj, Acc acc, Progress p) {
-        String type = prim(obj, "type", "");
+        JsonObject inner = unwrapStream(obj);
+        if (inner != obj) {
+            applyGrok(inner, acc, p);
+            return;
+        }
+        String type = prim(obj, "type", prim(obj, "sessionUpdate", ""));
+        if (isThinkType(type)) {
+            String s = thinkDelta(obj);
+            if (!s.isEmpty()) {
+                acc.thinking.append(s);
+                if (p != null) p.think(s);
+            }
+            stage(p, "思考中");
+            return;
+        }
         if (type.isEmpty()) {
             // Single final JSON object (non-stream).
             if (obj.has("sessionId") && obj.get("sessionId").isJsonPrimitive()) {
@@ -338,6 +352,47 @@ public final class StreamEvents {
 
     private static void tool(Progress p, String s) {
         if (p != null && s != null && !s.isBlank()) p.tool(s);
+    }
+
+    /** Pull a nested stream event out of event/update/payload wrappers. */
+    private static JsonObject unwrapStream(JsonObject obj) {
+        if (obj == null) return obj;
+        for (String k : new String[] { "event", "update", "payload" }) {
+            if (obj.has(k) && obj.get(k).isJsonObject()) {
+                JsonObject in = obj.getAsJsonObject(k);
+                String t = prim(in, "type", prim(in, "sessionUpdate", ""));
+                if (!t.isEmpty()) return in;
+            }
+        }
+        return obj;
+    }
+
+    private static boolean isThinkType(String type) {
+        if (type == null || type.isEmpty()) return false;
+        String t = type.toLowerCase();
+        if ("text".equals(t) || "text_delta".equals(t) || "agent_message".equals(t)
+                || "message".equals(t) || "answer".equals(t)) {
+            return false;
+        }
+        return t.equals("thought") || t.equals("thinking") || t.equals("reasoning")
+                || t.equals("thinking_delta") || t.equals("thought_delta")
+                || t.equals("agent_thought_chunk") || t.equals("agent_thought")
+                || t.contains("thinking") || t.contains("thought") || t.contains("reasoning");
+    }
+
+    private static String thinkDelta(JsonObject obj) {
+        String s = prim(obj, "data", "");
+        if (s.isEmpty()) s = prim(obj, "thinking", "");
+        if (s.isEmpty()) s = prim(obj, "text", "");
+        if (s.isEmpty() && obj.has("content") && obj.get("content").isJsonObject()) {
+            JsonObject c = obj.getAsJsonObject("content");
+            s = prim(c, "text", prim(c, "thinking", prim(c, "data", "")));
+        }
+        if (s.isEmpty() && obj.has("delta") && obj.get("delta").isJsonObject()) {
+            JsonObject d = obj.getAsJsonObject("delta");
+            s = prim(d, "thinking", prim(d, "text", prim(d, "data", "")));
+        }
+        return s;
     }
 
     static String prim(JsonObject obj, String key, String fallback) {

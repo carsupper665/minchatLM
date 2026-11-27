@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the single lunchtime-ai-2.5.6.jar (server + client UI).
+# Build the single lunchtime-ai-2.5.7.jar (server + client UI).
 # This is a portable version of scripts/compile.box.sh (the original in-box script).
 set -euo pipefail
 
@@ -8,7 +8,7 @@ SRC_SERVER="$ROOT/src-server"
 SRC_SHARED="$ROOT/src-shared"
 SRC_CLIENT="$ROOT/src-client"
 OUT="${LUNCHTIME_OUT:-$ROOT/out}"
-DEST="${LUNCHTIME_JAR:-$ROOT/lunchtime-ai-2.5.6.jar}"
+DEST="${LUNCHTIME_JAR:-$ROOT/lunchtime-ai-2.5.7.jar}"
 
 pick_javac() {
   if [ -n "${JAVAC:-}" ] && [ -x "$JAVAC" ]; then

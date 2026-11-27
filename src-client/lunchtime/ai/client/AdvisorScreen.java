@@ -71,10 +71,15 @@ public class AdvisorScreen extends Screen {
     private String laidHash = "";
     private final Map<String, UiDraw.Tex> thumbs = new HashMap<>();
     private final RecipePanel recipes = new RecipePanel();
+    private boolean confirmClear;
+    private int clearBtnX, clearBtnY, clearBtnW, clearBtnH;
+    private int clearYesX, clearNoX, clearConfirmW;
 
     private static final int HIT_NONE = 0, HIT_TAB_CHAT = 1, HIT_TAB_STAT = 2,
             HIT_ATTACH = 3, HIT_SHOT = 4, HIT_SEND = 5, HIT_INPUT = 6,
-            HIT_SCROLL = 7, HIT_CHIP_X = 8, HIT_DIVIDER = 9, HIT_TAB_SET = 200, HIT_THINK = 400;
+            HIT_SCROLL = 7, HIT_CHIP_X = 8, HIT_DIVIDER = 9, HIT_TAB_SET = 200,
+            HIT_CLEAR = 250, HIT_CLEAR_YES = 251, HIT_CLEAR_NO = 252, HIT_UNDO = 253,
+            HIT_THINK = 400;
     private static final int DIVIDER_W = 10;
     private static final int MIN_CHAT_FB = 240;
 
@@ -84,6 +89,7 @@ public class AdvisorScreen extends Screen {
         int bubbleX, bubbleY, bubbleW, bubbleH;
         int contentX, contentY, contentW;
         int thinkHeaderY, thinkH, thinkX, thinkW;
+        int metaRowH, avatarSize;
         boolean user;
         Bubble(ClientState.Msg msg) {
             this.msg = msg;
@@ -274,6 +280,22 @@ public class AdvisorScreen extends Screen {
         tabChatX = px + 22 + titleW + 28;
         tabStatX = tabChatX + tabW + 8;
         tabSetX = tabStatX + tabW + 8;
+        // 清空 / 復原 sits on the right of the header, clear of the tabs.
+        clearBtnH = tabH;
+        clearBtnY = tabY;
+        String clearLabel = confirmClear ? "確定清空" : (ClientState.canUndoClear() ? "復原" : "清空");
+        clearBtnW = Math.max(tabH, UiFonts.width(clearLabel, UiFonts.Style.REGULAR, UiTheme.META) + 20);
+        clearConfirmW = Math.max(tabH, UiFonts.width("取消", UiFonts.Style.REGULAR, UiTheme.META) + 20);
+        int clearRight = px + pw - 16;
+        if (confirmClear) {
+            clearNoX = clearRight - clearConfirmW;
+            clearYesX = clearNoX - 8 - clearBtnW;
+            clearBtnX = clearYesX;
+        } else {
+            clearBtnX = clearRight - clearBtnW;
+            clearYesX = clearBtnX;
+            clearNoX = clearBtnX;
+        }
         if (composerBox != null) syncComposerBox();
     }
 
@@ -318,6 +340,7 @@ public class AdvisorScreen extends Screen {
                 + "|" + ClientState.attachments.size()
                 + "|" + bodyW + "|" + bodyH + "|" + recipes.isOpen()
                 + "|" + ClientDisplay.windowScale() + "|" + ClientDisplay.get().fontSize
+                + "|" + confirmClear + "|" + ClientState.canUndoClear()
                 + "|" + ClientDisplay.family() + "|" + ClientDisplay.recipePanelGuiW();
         if (!force && hash.equals(laidHash)) {
             clampScroll();
@@ -330,18 +353,23 @@ public class AdvisorScreen extends Screen {
             for (ClientState.Msg m : ClientState.history) {
                 Bubble b = new Bubble(m);
                 boolean user = b.user;
-                int avatar = user ? 0 : 32;
-                int maxBubble = Math.min(bodyW - avatar - 16, (int) (bodyW * (user ? 0.72 : 0.82)));
+                int metaPx = UiTheme.META;
+                int metaLh = UiFonts.lineHeight(UiFonts.Style.REGULAR, metaPx);
+                b.avatarSize = user ? 0 : Math.max(26, metaLh + 8);
+                b.metaRowH = Math.max(b.avatarSize, metaLh) + 8;
+                int maxBubble = Math.min(bodyW - b.avatarSize - 16, (int) (bodyW * (user ? 0.72 : 0.82)));
                 int padX = 14, padY = 10;
                 int inner = maxBubble - padX * 2;
-                b.view.layout(m.text == null ? "" : m.text, inner);
+                boolean pendingAnswer = !user && m.streaming && !m.sawAnswer;
+                b.view.layout(pendingAnswer || m.text == null ? "" : m.text, inner);
                 int cw = inner;
-                int ch = b.view.height();
+                int ch = pendingAnswer
+                        ? UiFonts.lineHeight(UiFonts.Style.REGULAR, UiTheme.BODY)
+                        : b.view.height();
                 b.contentW = cw;
                 b.thinkH = 0;
                 b.thinkHeaderY = 0;
-                int metaPx = UiTheme.META;
-                int thinkHeadH = Math.max(16, UiFonts.lineHeight(UiFonts.Style.REGULAR, metaPx) + 4);
+                int thinkHeadH = Math.max(16, metaLh + 4);
                 if (!user && ((m.thinking != null && !m.thinking.isBlank()) || m.streaming)) {
                     b.thinkH = thinkHeadH;
                     String body = thinkBody(m);
@@ -351,17 +379,14 @@ public class AdvisorScreen extends Screen {
                         b.thinkH += thinkHeadH;
                     }
                 }
-                if (!user && m.streaming && (m.text == null || m.text.isBlank())) {
-                    ch = Math.max(ch, UiFonts.lineHeight(UiFonts.Style.REGULAR, UiTheme.BODY));
-                }
                 b.bubbleW = cw + padX * 2;
                 b.bubbleH = b.thinkH + ch + padY * 2;
                 if (user) {
                     b.bubbleX = bodyX + bodyW - b.bubbleW;
                 } else {
-                    b.bubbleX = bodyX + avatar + 10;
+                    b.bubbleX = bodyX + b.avatarSize + 10;
                 }
-                b.bubbleY = y + 22; // room for name/time
+                b.bubbleY = y + b.metaRowH;
                 b.thinkX = b.bubbleX + padX;
                 b.thinkW = cw;
                 b.thinkHeaderY = b.bubbleY + padY;
@@ -421,6 +446,7 @@ public class AdvisorScreen extends Screen {
         if (showSettingsTab()) {
             drawTab(g, tabSetX, tabY, tabW, tabH, "設定", tab == 2, hover == HIT_TAB_SET);
         }
+        if (tab == 0) renderClearControls(g, mx, my);
 
         if (tab == 0) renderChat(g, mx, my);
         else if (tab == 2) renderSettings(g, mx, my);
@@ -497,7 +523,8 @@ public class AdvisorScreen extends Screen {
                 // still need name above; skip if fully outside
                 if (by + b.bubbleH + 24 < 0 || by - 24 > bodyH) continue;
             }
-            int nameY = bodyY + b.bubbleY - 20 - scroll;
+            int[] meta = metaRow(b);
+            int nameY = meta[0], avatarY = meta[1], copyH = meta[2];
             String copy = "複製";
             int cw = UiFonts.width(copy, UiFonts.Style.REGULAR, UiTheme.META) + 14;
             int copyY = nameY - 1;
@@ -511,12 +538,14 @@ public class AdvisorScreen extends Screen {
                         UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
                 UiDraw.rounded(g, b.bubbleX, bodyY + by, b.bubbleW, b.bubbleH, UiTheme.RADIUS_BUBBLE, UiTheme.USER_BUBBLE);
             } else {
-                UiDraw.circle(g, bodyX, nameY - 2, 26, 0xFF2A2618);
+                UiDraw.circle(g, bodyX, avatarY, b.avatarSize, 0xFF2A2618);
                 int aw = UiFonts.width("AI", UiFonts.Style.BOLD, 10);
-                UiFonts.draw(g, "AI", bodyX + (26 - aw) / 2, nameY + 4, UiFonts.Style.BOLD, 10, UiTheme.ACCENT);
+                int ah = UiFonts.lineHeight(UiFonts.Style.BOLD, 10);
+                UiFonts.draw(g, "AI", bodyX + (b.avatarSize - aw) / 2, avatarY + Math.max(0, (b.avatarSize - ah) / 2),
+                        UiFonts.Style.BOLD, 10, UiTheme.ACCENT);
                 String who = "Lunchtime AI";
                 String label = who + "  " + TIME.format(Instant.ofEpochMilli(b.msg.ts));
-                int labelX = bodyX + 32;
+                int labelX = bodyX + b.avatarSize + 8;
                 int lw = UiFonts.width(label, UiFonts.Style.REGULAR, UiTheme.META);
                 copyX = labelX + lw + 8;
                 UiFonts.draw(g, label, labelX, nameY, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
@@ -548,14 +577,15 @@ public class AdvisorScreen extends Screen {
             if (selBubble == bi) {
                 b.view.renderSelection(g, b.contentX, originY, 0, selStart, selEnd);
             }
-            if (!b.user && b.msg.streaming && (b.msg.text == null || b.msg.text.isBlank())) {
+            if (!b.user && b.msg.streaming && !b.msg.sawAnswer) {
                 drawTyping(g, b.contentX, originY + 2);
             } else {
                 b.view.render(g, b.contentX, originY, bodyX, bodyY, bodyW, bodyH, 0);
             }
-            boolean copyHot = mx >= copyX && mx < copyX + cw && my >= copyY && my < copyY + 16;
-            if (copyHot) UiDraw.rounded(g, copyX, copyY, cw, 16, 6, UiTheme.CHIP_BG);
-            UiFonts.draw(g, copy, copyX + 7, copyY + 1, UiFonts.Style.REGULAR, UiTheme.META,
+            boolean copyHot = mx >= copyX && mx < copyX + cw && my >= copyY && my < copyY + copyH;
+            if (copyHot) UiDraw.rounded(g, copyX, copyY, cw, copyH, 6, UiTheme.CHIP_BG);
+            UiFonts.draw(g, copy, copyX + 7, copyY + Math.max(0, (copyH - UiFonts.lineHeight(UiFonts.Style.REGULAR, UiTheme.META)) / 2),
+                    UiFonts.Style.REGULAR, UiTheme.META,
                     copyHot ? UiTheme.ACCENT : UiTheme.TEXT_MUTED);
         }
         boolean showSpinner = ClientState.awaiting && (bubbles.isEmpty()
@@ -796,6 +826,16 @@ public class AdvisorScreen extends Screen {
     }
 
     private int hitTest(int mx, int my) {
+        if (tab == 0) {
+            if (confirmClear) {
+                if (in(mx, my, clearYesX, clearBtnY, clearBtnW, clearBtnH)) return HIT_CLEAR_YES;
+                if (in(mx, my, clearNoX, clearBtnY, clearConfirmW, clearBtnH)) return HIT_CLEAR_NO;
+            } else if (ClientState.canUndoClear()) {
+                if (in(mx, my, clearBtnX, clearBtnY, clearBtnW, clearBtnH)) return HIT_UNDO;
+            } else if (in(mx, my, clearBtnX, clearBtnY, clearBtnW, clearBtnH)) {
+                return HIT_CLEAR;
+            }
+        }
         if (in(mx, my, tabChatX, tabY, tabW, tabH + 8)) return HIT_TAB_CHAT;
         if (in(mx, my, tabStatX, tabY, tabW, tabH + 8)) return HIT_TAB_STAT;
         if (showSettingsTab() && in(mx, my, tabSetX, tabY, tabW, tabH + 8)) return HIT_TAB_SET;
@@ -822,8 +862,8 @@ public class AdvisorScreen extends Screen {
                     int hy = bodyY + b.thinkHeaderY - scroll;
                     if (in(mx, my, b.thinkX, hy - 2, b.thinkW, Math.max(22, b.thinkH + 2))) return HIT_THINK + i;
                 }
-                int nameY = bodyY + b.bubbleY - 20 - scroll;
-                int[] rect = copyButtonRect(b, nameY);
+                int[] meta = metaRow(b);
+                int[] rect = copyButtonRect(b, meta[0], meta[2]);
                 if (in(mx, my, rect[0], rect[1], rect[2], rect[3])) return HIT_COPY + i;
             }
         }
@@ -831,7 +871,18 @@ public class AdvisorScreen extends Screen {
         return HIT_NONE;
     }
 
-    private int[] copyButtonRect(Bubble b, int nameY) {
+    /** nameY, avatarY, copyH in framebuffer pixels. */
+    private int[] metaRow(Bubble b) {
+        int metaLh = UiFonts.lineHeight(UiFonts.Style.REGULAR, UiTheme.META);
+        int rowTop = bodyY + b.bubbleY - b.metaRowH - scroll;
+        int rowInner = Math.max(metaLh, b.metaRowH - 8);
+        int nameY = rowTop + Math.max(0, (rowInner - metaLh) / 2);
+        int avatarY = rowTop + Math.max(0, (rowInner - b.avatarSize) / 2);
+        int copyH = Math.max(16, metaLh + 4);
+        return new int[] { nameY, avatarY, copyH };
+    }
+
+    private int[] copyButtonRect(Bubble b, int nameY, int copyH) {
         String copy = "複製";
         int cw = UiFonts.width(copy, UiFonts.Style.REGULAR, UiTheme.META) + 14;
         int copyY = nameY - 1;
@@ -841,9 +892,9 @@ public class AdvisorScreen extends Screen {
         } else {
             String label = "Lunchtime AI  " + TIME.format(Instant.ofEpochMilli(b.msg.ts));
             int lw = UiFonts.width(label, UiFonts.Style.REGULAR, UiTheme.META);
-            copyX = bodyX + 32 + lw + 8;
+            copyX = bodyX + b.avatarSize + 8 + lw + 8;
         }
-        return new int[] { copyX, copyY, cw, 16 };
+        return new int[] { copyX, copyY, cw, copyH };
     }
 
     private ItemStack hoveredChatItem(int mx, int my) {
@@ -994,6 +1045,33 @@ public class AdvisorScreen extends Screen {
         }
         int id = hitTest(fmx, fmy);
         hover = id;
+        if (id == HIT_CLEAR) {
+            confirmClear = true;
+            relayout(true);
+            return true;
+        }
+        if (id == HIT_CLEAR_NO) {
+            confirmClear = false;
+            relayout(true);
+            return true;
+        }
+        if (id == HIT_CLEAR_YES) {
+            confirmClear = false;
+            ClientNet.clearSession();
+            toast("正在清空你目前的對話…", 1500);
+            relayout(true);
+            return true;
+        }
+        if (id == HIT_UNDO) {
+            ClientNet.undoClear();
+            toast("正在復原…", 1500);
+            relayout(true);
+            return true;
+        }
+        if (id >= HIT_COPY && id < HIT_THINK) {
+            copyBubble(id - HIT_COPY);
+            return true;
+        }
         if (id >= HIT_THINK) {
             int idx = id - HIT_THINK;
             if (idx >= 0 && idx < bubbles.size()) {
@@ -1131,6 +1209,53 @@ public class AdvisorScreen extends Screen {
         if (composerBox == null) return;
         inputText = composerBox.getValue();
         caret = composerBox.getCursorPosition();
+    }
+
+
+    private static boolean isClearCommand(String q) {
+        if (q == null) return false;
+        String t = q.trim();
+        return "/清空".equals(t) || "/clear".equalsIgnoreCase(t)
+                || "/ai 清空".equals(t) || "/ai clear".equalsIgnoreCase(t);
+    }
+
+    private static boolean isUndoCommand(String q) {
+        if (q == null) return false;
+        String t = q.trim();
+        return "/復原".equals(t) || "/undo".equalsIgnoreCase(t)
+                || "/ai 復原".equals(t) || "/ai undo".equalsIgnoreCase(t);
+    }
+
+    private void renderClearControls(GuiGraphics g, int mx, int my) {
+        int meta = UiTheme.META;
+        int lh = UiFonts.lineHeight(UiFonts.Style.REGULAR, meta);
+        if (confirmClear) {
+            boolean yesHot = hover == HIT_CLEAR_YES;
+            boolean noHot = hover == HIT_CLEAR_NO;
+            UiDraw.rounded(g, clearYesX, clearBtnY, clearBtnW, clearBtnH, 10,
+                    yesHot ? 0x44C45C26 : 0x33FFFFFF);
+            String yes = "確定清空";
+            int yw = UiFonts.width(yes, UiFonts.Style.REGULAR, meta);
+            UiFonts.draw(g, yes, clearYesX + (clearBtnW - yw) / 2,
+                    clearBtnY + Math.max(2, (clearBtnH - lh) / 2),
+                    UiFonts.Style.REGULAR, meta, yesHot ? UiTheme.ACCENT : UiTheme.TEXT);
+            UiDraw.rounded(g, clearNoX, clearBtnY, clearConfirmW, clearBtnH, 10,
+                    noHot ? 0x22FFFFFF : 0x18FFFFFF);
+            String no = "取消";
+            int nw = UiFonts.width(no, UiFonts.Style.REGULAR, meta);
+            UiFonts.draw(g, no, clearNoX + (clearConfirmW - nw) / 2,
+                    clearBtnY + Math.max(2, (clearBtnH - lh) / 2),
+                    UiFonts.Style.REGULAR, meta, noHot ? UiTheme.ACCENT : UiTheme.TEXT_DIM);
+            return;
+        }
+        boolean hot = hover == HIT_CLEAR || hover == HIT_UNDO;
+        String label = ClientState.canUndoClear() ? "復原" : "清空";
+        UiDraw.rounded(g, clearBtnX, clearBtnY, clearBtnW, clearBtnH, 10,
+                hot ? 0x22FFFFFF : 0x00000000);
+        int lw = UiFonts.width(label, UiFonts.Style.REGULAR, meta);
+        UiFonts.draw(g, label, clearBtnX + (clearBtnW - lw) / 2,
+                clearBtnY + Math.max(2, (clearBtnH - lh) / 2),
+                UiFonts.Style.REGULAR, meta, hot ? UiTheme.ACCENT : UiTheme.TEXT_MUTED);
     }
 
     private void copyBubble(int index) {
@@ -1301,6 +1426,24 @@ public class AdvisorScreen extends Screen {
 
     private void send() {
         String q = inputText == null ? "" : inputText.trim();
+        if (isClearCommand(q)) {
+            inputText = "";
+            caret = 0;
+            if (composerBox != null) { composerBox.setValue(""); composerBox.setCursorPosition(0); }
+            confirmClear = true;
+            toast("再按一次標題列「確定清空」，或輸入 /ai clear。", 2500);
+            relayout(true);
+            return;
+        }
+        if (isUndoCommand(q)) {
+            inputText = "";
+            caret = 0;
+            if (composerBox != null) { composerBox.setValue(""); composerBox.setCursorPosition(0); }
+            if (ClientState.canUndoClear()) ClientNet.undoClear();
+            else toast("沒有可復原的對話（可能已超過 60 秒）。", 2500);
+            relayout(true);
+            return;
+        }
         if (q.isEmpty() && ClientState.attachments.isEmpty()) {
             toast("請先輸入問題或附上圖片。", 2000);
             return;

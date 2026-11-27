@@ -65,7 +65,7 @@ public final class ServerEvents {
         LiteralArgumentBuilder<CommandSourceStack> ai = Commands.literal("ai")
                 .executes(ctx -> {
                     ctx.getSource().sendSuccess(() -> Component.literal(
-                            "[AI諮詢] 用法：/ai <問題>　／　/ai status　／　/ai reset"), false);
+                            "[AI諮詢] 用法：/ai <問題>　／　/ai status　／　/ai reset　／　/ai clear（或 /ai 清空、/清空）　／　/ai undo"), false);
                     return 1;
                 })
                 .then(Commands.literal("status").executes(ctx -> {
@@ -81,19 +81,16 @@ public final class ServerEvents {
                     Chat.answer(ctx.getSource().getServer(), p.getUUID(), AskService.statusOf(p));
                     return 1;
                 }))
-                .then(Commands.literal("reset").executes(ctx -> {
-                    ServerPlayer p = ctx.getSource().getPlayer();
-                    if (p == null) {
-                        ctx.getSource().sendFailure(Component.literal("請在遊戲裡執行 /ai reset。"));
-                        return 0;
-                    }
-                    if (!Whitelist.allows(p)) {
-                        ctx.getSource().sendFailure(Component.literal(Whitelist.denyMessage()));
-                        return 0;
-                    }
-                    Chat.info(ctx.getSource().getServer(), p.getUUID(), AskService.reset(p));
-                    return 1;
-                }))
+                .then(Commands.literal("reset").executes(ctx -> playerCommand(ctx, "reset",
+                        p -> Chat.info(ctx.getSource().getServer(), p.getUUID(), AskService.reset(p)))))
+                .then(Commands.literal("clear").executes(ctx -> playerCommand(ctx, "clear",
+                        p -> Chat.info(ctx.getSource().getServer(), p.getUUID(), AskService.clearConversation(p)))))
+                .then(Commands.literal("清空").executes(ctx -> playerCommand(ctx, "清空",
+                        p -> Chat.info(ctx.getSource().getServer(), p.getUUID(), AskService.clearConversation(p)))))
+                .then(Commands.literal("undo").executes(ctx -> playerCommand(ctx, "undo",
+                        p -> Chat.info(ctx.getSource().getServer(), p.getUUID(), AskService.undoClear(p)))))
+                .then(Commands.literal("復原").executes(ctx -> playerCommand(ctx, "復原",
+                        p -> Chat.info(ctx.getSource().getServer(), p.getUUID(), AskService.undoClear(p)))))
                 .then(Commands.argument("question", StringArgumentType.greedyString()).executes(ctx -> {
                     ServerPlayer p = ctx.getSource().getPlayer();
                     if (p == null) {
@@ -104,6 +101,8 @@ public final class ServerEvents {
                     return 1;
                 }));
         event.getDispatcher().register(ai);
+        event.getDispatcher().register(Commands.literal("清空").executes(ctx -> playerCommand(ctx, "清空",
+                p -> Chat.info(ctx.getSource().getServer(), p.getUUID(), AskService.clearConversation(p)))));
 
         LiteralArgumentBuilder<CommandSourceStack> aiwl = Commands.literal("aiwl")
                 .requires(src -> src.hasPermission(Commands.LEVEL_GAMEMASTERS))
@@ -161,5 +160,20 @@ public final class ServerEvents {
     /** Same algorithm as Java UUID.nameUUIDFromBytes / Minecraft offline-mode profiles. */
     public static UUID offlineUuid(String name) {
         return UUID.nameUUIDFromBytes(("OfflinePlayer:" + name).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static int playerCommand(com.mojang.brigadier.context.CommandContext<CommandSourceStack> ctx,
+                                     String name, java.util.function.Consumer<ServerPlayer> action) {
+        ServerPlayer p = ctx.getSource().getPlayer();
+        if (p == null) {
+            ctx.getSource().sendFailure(Component.literal("請在遊戲裡執行 /ai " + name + "。"));
+            return 0;
+        }
+        if (!Whitelist.allows(p)) {
+            ctx.getSource().sendFailure(Component.literal(Whitelist.denyMessage()));
+            return 0;
+        }
+        action.accept(p);
+        return 1;
     }
 }

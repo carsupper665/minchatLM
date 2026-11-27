@@ -208,15 +208,15 @@ public final class CliBackend {
             } else if ("claude".equals(kind)) {
                 argv = buildClaude(cli, prompt, resumeSessionId, images, work);
             } else {
-                // grok
-                if (images != null && !images.isEmpty() && !compact) {
-                    String json = PromptJson.build(prompt, images, cfg.maxPromptJsonChars);
-                    argv = buildGrokJson(cli, json, resumeSessionId);
-                } else {
-                    tmp = Files.createTempFile(work, compact ? "compact-" : "ask-", ".txt").toAbsolutePath();
-                    WslSupport.writeUtf8Lf(tmp, prompt);
-                    argv = buildGrokFile(cli, tmp, resumeSessionId);
-                }
+                // grok: never put --prompt-json (or any prompt text/JSON) on the
+                // argv. Windows CommandLineToArgvW splits on the quotes inside
+                // JSON and can surface a stray positional such as "22".
+                // Official 1.0.94+: --prompt-file + repeatable --image <path>.
+                tmp = Files.createTempFile(work, compact ? "compact-" : "ask-", ".txt").toAbsolutePath();
+                WslSupport.writeUtf8Lf(tmp, prompt);
+                List<Pictures.Saved> attach = (images != null && !images.isEmpty() && !compact) ? images : List.of();
+                boolean supportsImage = !attach.isEmpty() && grokSupportsImage(cli);
+                argv = buildGrokAsk(cli, tmp, resumeSessionId, attach, supportsImage);
             }
             LunchtimeAi.LOGGER.info("[lunchtime-ai] CLI {} kind={} resume={} images={} viaWsl={}",
                     compact ? "compact" : "ask", kind,
@@ -259,6 +259,74 @@ public final class CliBackend {
         return c;
     }
 
+    /**
+     * Official image syntax (Grok Build 1.0.94 changelog / {@code grok --help} once
+     * {@code --image} is listed): {@code --prompt-file <PATH>} plus repeatable
+     * {@code --image <FILE>}. Older 1.0.92 has no {@code --image}; we still use
+     * {@code --prompt-file} (paths listed in the prompt, {@code --add-dir} on the
+     * folder) and never put JSON on the command line.
+     */
+    static List<String> buildGrokAsk(CliResolver.Resolved cli, Path promptFile, String resume,
+                                     List<Pictures.Saved> images, boolean supportsImage) {
+        List<String> c = buildGrokFile(cli, promptFile, resume);
+        if (images == null || images.isEmpty()) return c;
+        // Insert image flags after --prompt-file <path>, before output-format is also fine;
+        // clap accepts options in any order. Append before we return.
+        if (supportsImage) {
+            for (Pictures.Saved img : images) {
+                if (img == null || img.path == null) continue;
+                c.add("--image");
+                c.add(img.path.toAbsolutePath().normalize().toString());
+            }
+        } else {
+            Path dir = images.get(0).path == null ? null : images.get(0).path.getParent();
+            if (dir != null) {
+                c.add("--add-dir");
+                c.add(dir.toAbsolutePath().normalize().toString());
+            }
+        }
+        return c;
+    }
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, Boolean> GROK_IMAGE_FLAG =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** True when {@code grok --help} lists a {@code --image} option. Cached per invoke path. */
+    static boolean grokHelpListsImageFlag(String help) {
+        if (help == null || help.isBlank()) return false;
+        for (String line : help.split("\\R")) {
+            String t = line.strip();
+            if (t.startsWith("--image ") || t.equals("--image") || t.startsWith("--image<")
+                    || t.matches("--image\b.*")) {
+                // Avoid matching "--imagesPerDay" style or prose; require the flag token.
+                if (t.startsWith("--image") && (t.length() == 7 || !Character.isLetterOrDigit(t.charAt(7)))) {
+                    return true;
+                }
+            }
+        }
+        return help.contains("--image <") || help.contains("--image <FILE>") || help.contains("--image <PATH>");
+    }
+
+    static boolean grokSupportsImage(CliResolver.Resolved cli) {
+        if (cli == null || cli.invoke == null || cli.invoke.isBlank()) return false;
+        Boolean cached = GROK_IMAGE_FLAG.get(cli.invoke);
+        if (cached != null) return cached;
+        boolean ok = false;
+        try {
+            ProcessBuilder pb = new ProcessBuilder(cli.invoke, "--help");
+            pb.redirectErrorStream(true);
+            Process p = pb.start();
+            String help = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+            ok = grokHelpListsImageFlag(help);
+        } catch (Exception ignored) {
+            ok = false;
+        }
+        GROK_IMAGE_FLAG.put(cli.invoke, ok);
+        return ok;
+    }
+
+    /** @deprecated Do not use on the live path: inline JSON on argv breaks Windows quoting. */
     static List<String> buildGrokJson(CliResolver.Resolved cli, String json, String resume) {
         List<String> c = new ArrayList<>();
         c.add(cli.invoke);

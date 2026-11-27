@@ -92,6 +92,7 @@ run() {
 }
 
 run lunchtime.ai.CliParseTest
+run lunchtime.ai.GrokArgvTest
 run lunchtime.ai.client.WindowsDibTest
 run lunchtime.ai.CliInvokeTest
 echo "all tests ok"

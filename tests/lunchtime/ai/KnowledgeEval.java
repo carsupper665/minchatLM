@@ -1,0 +1,163 @@
+package lunchtime.ai;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+/** Offline before/after retrieval eval (~20 questions) plus section size report. */
+public final class KnowledgeEval {
+    public static void main(String[] args) throws Exception {
+        Path mods = Path.of(args.length > 0 ? args[0] : "/workspace/lunchtime-trim/testenv/client/mods");
+        Path faq = Path.of(args.length > 1 ? args[1] : "/workspace/lunchtime-trim/testenv/client/config/lunchtime-ai/faq");
+        Path out = Path.of(args.length > 2 ? args[2] : "/workspace/lunchtime-trim/testenv/logs/ai257/kb-eval.txt");
+        System.out.println("loading index from " + mods);
+        long t0 = System.currentTimeMillis();
+        KnowledgeIndex idx = KnowledgeIndex.load(mods, faq);
+        System.out.println("index " + idx.status() + " in " + (System.currentTimeMillis() - t0) + "ms");
+
+        Case[] cases = cases();
+        int newHit = 0, oldHit = 0, n = cases.length;
+        StringBuilder report = new StringBuilder();
+        report.append("KnowledgeEval 2.5.7\n");
+        report.append(idx.status()).append('\n');
+        report.append("questions=").append(n).append('\n');
+
+        String sys = "你是「午餐時光 Trim Create & Delight」（Minecraft 1.21.1 / NeoForge 21.1.266）的伺服器內諮詢助手。"
+                + "請一律用繁體中文（台灣用詞）回答，精簡實用。不要編造這個包沒有的模組。"
+                + "可用 Markdown（標題、清單、粗體、程式碼、表格、連結）。提到遊戲物品時可用 [item:modid:id] 語法。"
+                + "回覆時若用到知識庫片段，請點出「來源」。最近幾輪文字會附在下方；不要假設還有更早的對話。\n\n";
+        String ctx = "【玩家狀態】\n名稱：Player\n維度：minecraft:overworld\n座標：100 64 20\n手持：minecraft:air\n附近：create:mechanical_press, farmersdelight:cooking_pot\n";
+
+        String[] typical = {
+                "糍粑盤怎麼做",
+                "機械壓機怎麼用",
+                "Farmer's Delight 烹飪鍋怎麼用",
+                "這個包還能做什麼",
+                "看圖這是什麼機器"
+        };
+
+        report.append("\n=== typical section sizes (new vs legacy KB) ===\n");
+        for (String q : typical) {
+            KnowledgeIndex.RetrieveResult nw = idx.retrieve(q, List.of(), KnowledgeIndex.DEFAULT_TOP_K, KnowledgeIndex.DEFAULT_TOKEN_CAP);
+            KnowledgeIndex.RetrieveResult old = idx.retrieveLegacy(q, List.of(), KnowledgeIndex.DEFAULT_TOP_K);
+            PromptSections a = sections(sys, ctx, nw.text, q, q.contains("看圖"));
+            PromptSections b = sections(sys, ctx, old.text, q, q.contains("看圖"));
+            // Legacy also typically resent a long history + maybe --resume. Model a fat history.
+            b.history = fatHistory();
+            report.append("Q: ").append(q).append('\n');
+            report.append("  NEW  ").append(a.report()).append('\n');
+            report.append("  OLD  ").append(b.report()).append('\n');
+            report.append("  new-keys: ").append(keys(nw)).append('\n');
+            System.out.println("typical " + q + " new~" + a.tokens(a.build()) + " old~" + b.tokens(b.build()));
+        }
+
+        report.append("\n=== eval set hit rate ===\n");
+        for (Case c : cases) {
+            KnowledgeIndex.RetrieveResult nw = idx.retrieve(c.q, List.of(), KnowledgeIndex.DEFAULT_TOP_K, KnowledgeIndex.DEFAULT_TOKEN_CAP);
+            KnowledgeIndex.RetrieveResult old = idx.retrieveLegacy(c.q, List.of(), KnowledgeIndex.DEFAULT_TOP_K);
+            boolean nh = containsAny(nw.text, c.needles);
+            boolean oh = containsAny(old.text, c.needles);
+            if (nh) newHit++;
+            if (oh) oldHit++;
+            report.append(nh ? "HIT " : "MISS")
+                    .append(" / ").append(oh ? "HIT " : "MISS")
+                    .append("  new=").append(nw.tokens).append("t/").append(nw.bytes).append("B")
+                    .append("  old=").append(old.tokens).append("t/").append(old.bytes).append("B")
+                    .append("  ").append(c.q)
+                    .append("  needles=").append(String.join("|", c.needles))
+                    .append("  keys=").append(keys(nw))
+                    .append('\n');
+        }
+        String summary = "hit-rate NEW " + newHit + "/" + n + " (" + pct(newHit, n) + "%)"
+                + "  LEGACY " + oldHit + "/" + n + " (" + pct(oldHit, n) + "%)";
+        report.append('\n').append(summary).append('\n');
+        Files.createDirectories(out.getParent());
+        Files.writeString(out, report.toString(), StandardCharsets.UTF_8);
+        System.out.println(summary);
+        System.out.println("wrote " + out);
+        // eval is a measurement, not a hard fail on miss rate
+    }
+
+    static String keys(KnowledgeIndex.RetrieveResult r) {
+        StringBuilder sb = new StringBuilder();
+        int i = 0;
+        for (KnowledgeIndex.Hit h : r.selected) {
+            if (i++ > 0) sb.append(", ");
+            sb.append(h.kind).append(':').append(h.key);
+            if (i >= 6) break;
+        }
+        return sb.toString();
+    }
+
+    static PromptSections sections(String sys, String ctx, String kb, String q, boolean image) {
+        PromptSections s = new PromptSections();
+        s.system = sys;
+        s.context = ctx;
+        s.knowledge = "【知識庫片段（請優先採用，並保留來源；已精選、已截斷）】\n" + kb;
+        s.history = ""; // first turn; after 2.5.7 we also cap later turns
+        s.question = "【玩家這次的問題】\n" + q + "\n";
+        if (image) {
+            s.imageNote = "\n【玩家這次附上的圖片】共 1 張，請直接查看檔案後再回答。\n- /tmp/shot.png (image/png, 640x360)\n";
+        }
+        return s;
+    }
+
+    /** Rough stand-in for 2.5.6: last many turns plus leftover KB dumps in the resume/history. */
+    static String fatHistory() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("\n【先前對話】\n");
+        for (int i = 0; i < 8; i++) {
+            sb.append("玩家：上一題 ").append(i).append(" 怎麼做機械壓機和烹飪鍋還有很多材料清單……\n");
+            sb.append("助手：").append("A".repeat(800)).append('\n');
+        }
+        return sb.toString();
+    }
+
+    static boolean containsAny(String text, String[] needles) {
+        if (text == null) return false;
+        String t = text.toLowerCase(Locale.ROOT);
+        for (String n : needles) {
+            if (n != null && !n.isBlank() && t.contains(n.toLowerCase(Locale.ROOT))) return true;
+        }
+        return false;
+    }
+
+    static int pct(int a, int b) { return b == 0 ? 0 : (int) Math.round(a * 100.0 / b); }
+
+    static final class Case {
+        final String q;
+        final String[] needles;
+        Case(String q, String... needles) { this.q = q; this.needles = needles; }
+    }
+
+    static Case[] cases() {
+        return new Case[] {
+                q("糍粑盤怎麼做", "糍粑", "sticky_rice", "ci_ba", "ciba"),
+                q("機械壓機怎麼用", "mechanical_press", "機械壓機", "Mechanical Press"),
+                q("Farmer's Delight 烹飪鍋怎麼用", "cooking_pot", "烹飪鍋", "Cooking Pot"),
+                q("砧板做什麼用", "cutting_board", "砧板", "Cutting Board"),
+                q("安山合金怎麼做", "andesite_alloy", "安山合金", "Andesite Alloy"),
+                q("機械攪拌機怎麼用", "mechanical_mixer", "攪拌機", "Mechanical Mixer"),
+                q("怎麼做炒飯", "cooked_rice", "炒飯", "rice"),
+                q("怎樣種高麗菜", "cabbage", "高麗菜", "Cabbage"),
+                q("農夫樂事的爐子怎麼用", "farmersdelight:stove", "爐灶", "Stove"),
+                q("平底鍋怎麼用", "skillet", "平底鍋", "Skillet"),
+                q("麵團怎麼做", "create:dough", "麵團", "Dough"),
+                q("鐵板怎麼壓", "iron_sheet", "鐵板", "Iron Sheet"),
+                q("傳動桿是什麼", "create:shaft", "傳動桿", "Shaft"),
+                q("輸送帶怎麼鋪", "create:belt", "輸送帶", "Belt"),
+                q("小火爐怎麼做", "blaze_burner", "小火爐", "Blaze Burner"),
+                q("西瓜汁怎麼做", "melon_juice", "西瓜汁", "Melon Juice"),
+                q("flint knife 是哪一把刀", "flint_knife", "燧石刀", "Flint Knife"),
+                q("番茄湯怎麼煮", "tomato_soup", "番茄", "Tomato"),
+                q("怎樣自動做麵包", "bread", "麵包", "mechanical_press"),
+                q("這個包還能做什麼好玩的", "create", "farmersdelight", "提示", "tip"),
+                q("看圖這是什麼機器", "mechanical", "cooking_pot", "機器"),
+        };
+    }
+
+    static Case q(String q, String... needles) { return new Case(q, needles); }
+}

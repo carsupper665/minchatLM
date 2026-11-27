@@ -20,6 +20,9 @@ def parse():
     p.add_argument("--prompt-json")
     p.add_argument("-p", "--single", nargs="?", default=None)
     p.add_argument("--reasoning-effort", "--effort")
+    p.add_argument("--image", action="append", default=[], metavar="FILE",
+                   help="Attach an image file to a headless prompt")
+    p.add_argument("--add-dir")
     p.add_argument("prompt", nargs="*")
     return p.parse_known_args()[0]
 
@@ -37,6 +40,24 @@ def load(sid):
 def save(state):
     f = store_dir() / f"{state['id']}.json"
     f.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def dump_invocation(prompt_text="", stdin_bytes=0, extra=None):
+    rec = {
+        "argv": sys.argv[:],
+        "stdin_bytes": int(stdin_bytes or 0),
+        "prompt_chars": len(prompt_text or ""),
+        "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    if extra:
+        rec.update(extra)
+    cwd = Path(os.getcwd())
+    (cwd / "mock-cli-argv.txt").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+    (cwd / "mock-cli-prompt.txt").write_text(prompt_text or "", encoding="utf-8")
+    try:
+        log("ARGV " + json.dumps(rec, ensure_ascii=False))
+    except Exception:
+        pass
 
 def log(msg):
     path = Path(os.getcwd()) / "mock-cli.log"
@@ -93,6 +114,14 @@ def main():
     elif args.single:
         text = args.single
     text = text.strip()
+    imgs = list(getattr(args, "image", None) or [])
+    if imgs:
+        images_note = (images_note + " " if images_note else "") + "【--image】" + ",".join(imgs)
+        text = text + "\n" + "【玩家附上的圖片路徑】" + "\n".join(imgs)
+    add_dir = getattr(args, "add_dir", None)
+    if add_dir:
+        images_note = (images_note + " " if images_note else "") + f"【--add-dir {add_dir}】"
+    dump_invocation(text, 0, {"images": imgs, "add_dir": add_dir, "resume": args.resume})
     compact = text == "/compact" or text.startswith("/compact ")
     sid = args.resume or args.session_id
     state = load(sid) if sid else None
@@ -145,11 +174,11 @@ def main():
         },
     }
     if args.output_format == "streaming-json":
-        thought = "（模擬思考）我先看過問題再回答。"
+        thought = "無法確認 Farmer\'s Delight 的細節前，我先對照知識庫與玩家問題，再整理要回給玩家的重點。"
         for i in range(0, len(thought), 8):
             sys.stdout.write(json.dumps({"type": "thought", "data": thought[i:i+8]}, ensure_ascii=False) + "\n")
             sys.stdout.flush()
-            time.sleep(0.35)
+            time.sleep(0.45)
         time.sleep(0.25)
         # emit answer as several text deltas (official streaming-json shape)
         for i in range(0, len(reply), 24):
