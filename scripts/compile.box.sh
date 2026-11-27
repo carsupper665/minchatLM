@@ -59,7 +59,7 @@ echo "Compiling unified ${#SOURCES[@]} files"
 "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "${CP#:}" -d "$OUT" "${SOURCES[@]}"
 echo javac_ok
 
-DEST=$ROOT/jars/lunchtime-ai-2.5.5.jar
+DEST=$ROOT/jars/lunchtime-ai-2.5.6.jar
 rm -f "$DEST"
 (cd "$OUT" && "$JAR" cf "$DEST" META-INF assets lunchtime)
 sha256sum "$DEST"

@@ -423,9 +423,22 @@ public final class EmiAdapter implements RecipeAdapter {
         } catch (Throwable ignored) {}
         cat.displayWidth = Math.max(cat.displayWidth, recipe.getDisplayWidth());
         cat.displayHeight = Math.max(cat.displayHeight, recipe.getDisplayHeight());
-        // Slot extraction is deferred: nativeView() builds widgets when a page is shown.
-        // Pulling addWidgets for every recipe here is too expensive for workstation
-        // lookups (a cooking pot can be 170+ pages).
+        // Fill slots from EMI I/O lists (cheap; do not call addWidgets here —
+        // that is too expensive for a 100+ page workstation lookup). The native
+        // view still builds widgets when a page is shown. RecipePrompt needs
+        // these slots so it can list ingredients instead of 「無法讀出材料清單」.
+        try { addList(ur, recipe.getInputs(), "input"); } catch (Throwable ignored) {}
+        try { addList(ur, recipe.getCatalysts(), "catalyst"); } catch (Throwable ignored) {}
+        try {
+            List<EmiStack> outs = recipe.getOutputs();
+            if (outs != null) {
+                for (EmiStack out : outs) {
+                    UnifiedRecipeBook.UnifiedSlot s = new UnifiedRecipeBook.UnifiedSlot();
+                    fillFromIngredient(s, out, "output");
+                    ur.slots.add(s);
+                }
+            }
+        } catch (Throwable ignored) {}
         return ur;
     }
 

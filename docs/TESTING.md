@@ -1,6 +1,6 @@
-# Building and in-game testing (lunchtime-ai 2.5.5)
+# Building and in-game testing (lunchtime-ai 2.5.6)
 
-這份文件說明如何編成 `lunchtime-ai-2.5.5.jar`，以及如何依開發機上的 `/workspace/lunchtime-trim/testenv` 佈局，在 **Xvfb、單人、未開作弊** 的環境跑遊戲內測試。模組 jar、testenv、世界、日誌、JDK、翻譯 dump 與任何憑證都**不要**提交到這個公開 repo。
+這份文件說明如何編成 `lunchtime-ai-2.5.6.jar`，以及如何依開發機上的 `/workspace/lunchtime-trim/testenv` 佈局，在 **Xvfb、單人、未開作弊** 的環境跑遊戲內測試。模組 jar、testenv、世界、日誌、JDK、翻譯 dump 與任何憑證都**不要**提交到這個公開 repo。
 
 This document describes how to build the jar and how to stand up an in-game test client matching the development `testenv` layout: **NeoForge 1.21.1 + the EMI pack, Xvfb, singleplayer, cheats off**.
 
@@ -69,7 +69,7 @@ export LUNCHTIME_XEI=/path/to/xei-jars             # optional JEI/REI
 ./compile.sh
 ```
 
-This writes `lunchtime-ai-2.5.5.jar` at the repo root and class files under `out/` (both gitignored).
+This writes `lunchtime-ai-2.5.6.jar` at the repo root and class files under `out/` (both gitignored).
 
 The file `scripts/compile.box.sh` is the original development-box script with hardcoded `/workspace/lunchtime-trim/...` paths. Prefer `./compile.sh`.
 
@@ -110,13 +110,13 @@ The official installer jar used on the development box was `neoforge-21.1.266-in
 
 ### 2.2 Mods to put in `client/mods/`
 
-Put the freshly built `lunchtime-ai-2.5.5.jar` here, then the pack and client-side jars listed below (name + version, exactly as they appeared in the development `testenv/client/mods/` on 2026-11-28). **Do not commit any of these jars.**
+Put the freshly built `lunchtime-ai-2.5.6.jar` here, then the pack and client-side jars listed below (name + version, exactly as they appeared in the development `testenv/client/mods/` on 2026-11-28). **Do not commit any of these jars.**
 
 Recipe viewer used in this pack is **EMI** (not JEI/REI). Keep EMI enabled unless you are specifically testing a JEI or REI fallback.
 
 **This mod (built, not committed):**
 
-- `lunchtime-ai-2.5.5.jar`
+- `lunchtime-ai-2.5.6.jar`
 
 **Loader / libraries / recipe viewer:**
 
@@ -230,7 +230,7 @@ Recipe viewer used in this pack is **EMI** (not JEI/REI). Keep EMI enabled unles
 
 A slightly different, server-oriented list is also shipped as `src-server/assets/lunchtime_ai/data/pack-mods.txt` (Lunchtime Trim server v8/v9). That list names the lunchtime-patched `Kyoyu` and `servux-neoforge-0.4.2+mc1.21.1-lunchtime-patched` jars. The development **client** used the unpatched `Kyoyu-v1.2.0-mc1.21.1.jar` and did **not** include a Servux core jar, only `lunchtime-servux-channels-1.1.0.jar`. Prefer the client list above when reproducing in-game UI tests.
 
-Never install an older `lunchtime-ai-*.jar` or `lunchtime-ai-client-*.jar` next to 2.5.5 (same mod id, they will conflict).
+Never install an older `lunchtime-ai-*.jar` or `lunchtime-ai-client-*.jar` next to 2.5.6 (same mod id, they will conflict).
 
 ### 2.3 Singleplayer world, cheats off
 

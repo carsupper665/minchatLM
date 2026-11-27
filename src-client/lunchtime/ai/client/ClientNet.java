@@ -71,6 +71,15 @@ public final class ClientNet {
         PacketDistributor.sendToServer(AiC2S.configGet());
     }
 
+    /** Ask the server to re-read config.json from disk, then push a snapshot. */
+    public static void requestConfigReload() {
+        if (!serverHasUiChannel()) {
+            ClientState.lastError = "這個伺服器沒有 Lunchtime AI，無法讀取設定。";
+            return;
+        }
+        PacketDistributor.sendToServer(AiC2S.configReload());
+    }
+
     public static void saveConfig(String json) {
         if (!serverHasUiChannel()) {
             ClientState.lastError = "沒有與伺服器的 AI 頻道，無法儲存設定。";

@@ -58,6 +58,11 @@ public final class AiC2S implements CustomPacketPayload {
         return new AiC2S(CONFIG_GET, 0, "", 0, 0, 0, "", new byte[0]);
     }
 
+    /** CONFIG_GET with text "reload": server re-reads config.json from disk first. */
+    public static AiC2S configReload() {
+        return new AiC2S(CONFIG_GET, 0, "reload", 0, 0, 0, "", new byte[0]);
+    }
+
     public static AiC2S configSet(String json) {
         return new AiC2S(CONFIG_SET, 0, json == null ? "" : json, 0, 0, 0, "", new byte[0]);
     }

@@ -109,6 +109,36 @@ public class AiConfig {
         INSTANCE.sanitize();
     }
 
+    /**
+     * Re-read {@code config/lunchtime-ai/config.json} into the live instance.
+     * Used by the settings 「重新載入」 button so a file written behind the
+     * running server is picked up without a restart.
+     */
+    public static void reloadFromDisk() {
+        if (root == null) {
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] config reload skipped: root not set");
+            return;
+        }
+        Path path = root.resolve("config.json");
+        try {
+            if (!Files.isRegularFile(path)) {
+                LunchtimeAi.LOGGER.warn("[lunchtime-ai] config reload: {} missing, keeping in-memory values", path);
+                INSTANCE.sanitize();
+                return;
+            }
+            try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+                AiConfig loaded = GSON.fromJson(reader, AiConfig.class);
+                if (loaded != null) {
+                    INSTANCE = loaded;
+                    LunchtimeAi.LOGGER.info("[lunchtime-ai] reloaded {}", path);
+                }
+            }
+        } catch (Exception e) {
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] config reload failed: {}", e.toString());
+        }
+        INSTANCE.sanitize();
+    }
+
     public void sanitize() {
         if (timeoutSeconds < 15) timeoutSeconds = 15;
         if (timeoutSeconds > 300) timeoutSeconds = 300;

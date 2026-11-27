@@ -60,6 +60,10 @@ public final class AiNetwork {
             return;
         }
         if (p.kind == AiC2S.CONFIG_GET) {
+            if ("reload".equals(p.text)) {
+                AiConfig.reloadFromDisk();
+                AiChannels.send(player, AiS2C.info(0, "已從 config.json 重新載入設定。"));
+            }
             AiChannels.send(player, AiS2C.config(ConfigService.snapshotJson(player)));
             return;
         }

@@ -4,7 +4,7 @@ license="MIT"
 
 [[mods]]
 modId="lunchtime_ai"
-version="2.5.5"
+version="2.5.6"
 displayName="Lunchtime AI 諮詢"
 authors="Lunchtime Trim"
 displayTest="IGNORE_ALL_VERSION"

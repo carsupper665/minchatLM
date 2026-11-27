@@ -376,7 +376,7 @@ public class AdvisorScreen extends Screen {
             }
             maxScroll = Math.max(0, y + 8 - bodyH);
         } else if (tab == 2) {
-            maxScroll = Math.max(0, settings.contentHeight() - bodyH);
+            maxScroll = settingsMaxScroll();
         }
         // tab 1 (status): renderStatus updates maxScroll after laying out wrapped lines.
         clampScroll();
@@ -1333,8 +1333,14 @@ public class AdvisorScreen extends Screen {
         UiPx.scissor(g, bodyX, bodyY, bodyW + 10, bodyH);
         settings.render(g, bodyX, bodyY, bodyW, bodyH, scroll, mx, my);
         g.disableScissor();
-        maxScroll = Math.max(0, settings.contentHeight() - bodyH);
+        maxScroll = settingsMaxScroll();
         clampScroll();
+    }
+
+    /** Scroll range uses the area above the sticky footer bar. */
+    private int settingsMaxScroll() {
+        int vis = Math.max(1, bodyH - SettingsView.footerBarH());
+        return Math.max(0, settings.contentHeight() - vis);
     }
 
     private void handleSettings(String action) {
@@ -1352,8 +1358,8 @@ public class AdvisorScreen extends Screen {
         }
         if ("reload".equals(action)) {
             settings.dirty = false;
-            ClientNet.requestConfig();
-            toast("正在重新載入…", 1200);
+            ClientNet.requestConfigReload();
+            toast("正在從磁碟重新載入…", 1200);
             return;
         }
         if ("test".equals(action)) {

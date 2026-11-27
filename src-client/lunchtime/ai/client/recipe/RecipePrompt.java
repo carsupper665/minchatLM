@@ -56,7 +56,7 @@ public final class RecipePrompt {
             List<String> inputs = new ArrayList<>();
             List<String> outputs = new ArrayList<>();
             for (UnifiedRecipeBook.UnifiedSlot slot : r.slots) {
-                if (slot == null || slot.alternatives.isEmpty()) continue;
+                if (slot == null) continue;
                 String label = formatSlot(slot);
                 if (label.isBlank()) continue;
                 if ("output".equals(slot.role)) outputs.add(label);
@@ -87,14 +87,21 @@ public final class RecipePrompt {
             sb.append('\n');
             n++;
         }
-        if (n == 0) sb.append("（有配方分類，但無法讀出材料清單。）\n");
+        if (n == 0) {
+            // Categories existed but every slot was empty — still say so, after
+            // convert() has already tried EMI getInputs/getOutputs.
+            sb.append("（有配方分類，但無法讀出材料清單。）\n");
+        }
         return sb.toString();
     }
 
     private static String formatSlot(UnifiedRecipeBook.UnifiedSlot slot) {
-        // Collapse alternatives: "A 或 B ×n"
+        // Collapse alternatives: "A 或 B ×n". Prefer a tag id when present.
         List<String> alts = new ArrayList<>();
         long amount = 0;
+        if (slot.tag != null && !slot.tag.isBlank()) {
+            alts.add("#" + slot.tag);
+        }
         for (UnifiedRecipeBook.UnifiedStack st : slot.alternatives) {
             if (st == null || st.isEmpty()) continue;
             String lab = st.label();
@@ -102,7 +109,7 @@ public final class RecipePrompt {
             long am = st.amount > 0 ? st.amount : 1;
             if (amount == 0) amount = am;
             if (!alts.contains(lab)) alts.add(lab);
-            if (alts.size() >= 3) break;
+            if (alts.size() >= 4) break;
         }
         if (alts.isEmpty()) return "";
         String body = String.join(" 或 ", alts);

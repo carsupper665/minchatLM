@@ -599,9 +599,9 @@ public final class SettingsView {
             cy += rowGap();
         }
 
-        // Leave a footer-sized gap so the last section (e.g. CLI 位置 / 字型)
-        // can be scrolled fully above the sticky button bar.
-        cy += barH + 24;
+        // Bottom padding equals the sticky footer height (plus a small gap for
+        // the bar's 4 px bleed) so the last row can be scrolled fully into view.
+        cy += footerBarH() + 8;
         contentH = Math.max(1, (cy + scrollY) - y);
         g.disableScissor();
 
