@@ -95,4 +95,24 @@ run lunchtime.ai.CliParseTest
 run lunchtime.ai.GrokArgvTest
 run lunchtime.ai.client.WindowsDibTest
 run lunchtime.ai.CliInvokeTest
+# REV-13 補齊既有漏跑測試
+run lunchtime.ai.ImageFitTest
+run lunchtime.ai.CliResidentTest
+run lunchtime.ai.client.ItemNamesTest
+run lunchtime.ai.client.SlashCommandsTest
+# 新增行為保護測試（對應 docs/tickets/T-01 ~ T-08）
+run lunchtime.ai.text.ZhConvTest
+run lunchtime.ai.TokensTest
+run lunchtime.ai.KnowledgeIndexTest
+run lunchtime.ai.StreamEventsTest
+run lunchtime.ai.McpScriptSyncTest
+run lunchtime.ai.ImageFitSelfTest
+run lunchtime.ai.AiConfigAndWslTest
+run lunchtime.ai.locate.StructureLogicTest
+run lunchtime.ai.client.recipe.UnifiedRecipeBookTest
+run lunchtime.ai.client.AdvisorScreenThinkTest
+# 以下為問題重現測試（Repro），對應 Ticket 修復完成後再解除註解納入必跑：
+# run lunchtime.ai.AskQuotaReproTest            # T-01 / REV-01
+# run lunchtime.ai.KbGatewayTest                # T-02 / REV-03
+# run lunchtime.ai.TokenizePunctuationReproTest # T-06 / REV-11
 echo "all tests ok"
