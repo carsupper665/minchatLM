@@ -46,6 +46,9 @@ public class AdvisorScreen extends Screen {
     private int seenModelsSeq;
     private int scroll;
     private int maxScroll;
+    /** Chat tab: follow new content only while the user is at the bottom. */
+    private boolean stickToBottom = true;
+    private static final int HIT_SLASH = 260; // + index
     private String inputText = "";
     private int caret;
     private boolean inputFocused = true;
@@ -132,7 +135,9 @@ public class AdvisorScreen extends Screen {
         ClientNet.refresh();
         if (tab == 2) ClientNet.requestConfig();
         layoutChrome();
+        stickToBottom = tab == 0;
         relayout(true);
+        if (stickToBottom) scroll = maxScroll;
         ensureComposerBox();
     }
 
@@ -329,10 +334,10 @@ public class AdvisorScreen extends Screen {
             toast(ClientState.lastError, 3200);
             ClientState.lastError = "";
         }
-        boolean atBottom = tab == 0 && scroll >= maxScroll - 24;
+        if (tab == 0 && scroll >= maxScroll - 24) stickToBottom = true;
         retryAutoOpenRecipes();
         relayout(false);
-        if (atBottom) scroll = maxScroll;
+        pinIfSticky();
     }
 
     private void relayout(boolean force) {
@@ -348,9 +353,10 @@ public class AdvisorScreen extends Screen {
                 + "|" + bodyW + "|" + bodyH + "|" + recipes.isOpen()
                 + "|" + ClientDisplay.windowScale() + "|" + ClientDisplay.get().fontSize
                 + "|" + confirmClear + "|" + ClientState.canUndoClear()
-                + "|" + ClientDisplay.family() + "|" + ClientDisplay.recipePanelGuiW();
+                + "|" + ClientDisplay.family() + "|" + ClientDisplay.recipePanelGuiW()
+                + "|" + HttpImages.version();
         if (!force && hash.equals(laidHash)) {
-            clampScroll();
+            pinIfSticky();
             return;
         }
         laidHash = hash;
@@ -411,7 +417,7 @@ public class AdvisorScreen extends Screen {
             maxScroll = settingsMaxScroll();
         }
         // tab 1 (status): renderStatus updates maxScroll after laying out wrapped lines.
-        clampScroll();
+        pinIfSticky();
     }
 
     private static int estimateContentWidth(MarkdownView v, int fallback) {
@@ -421,6 +427,17 @@ public class AdvisorScreen extends Screen {
     private void clampScroll() {
         if (scroll > maxScroll) scroll = maxScroll;
         if (scroll < 0) scroll = 0;
+    }
+
+    /** After layout or incoming data: stay pinned if the user was reading the latest message. */
+    private void pinIfSticky() {
+        if (stickToBottom && tab == 0) scroll = maxScroll;
+        else clampScroll();
+    }
+
+    private void noteUserScroll() {
+        clampScroll();
+        stickToBottom = tab == 0 && scroll >= Math.max(0, maxScroll - 24);
     }
 
     @Override
@@ -843,7 +860,7 @@ public class AdvisorScreen extends Screen {
             int cx = textX + (empty ? 0 : UiFonts.width(visiblePrefix(shown, textMax), UiFonts.Style.REGULAR, UiTheme.BODY));
             g.fill(cx, textY + 1, cx + 1, textY + 18, UiTheme.ACCENT);
         }
-        // tiny hint under left icons on first open? skip to keep chrome clean
+        renderSlashHints(g, mx, my);
     }
 
     private String visiblePrefix(String shown, int textMax) {
@@ -853,6 +870,64 @@ public class AdvisorScreen extends Screen {
             prefix = prefix.substring(1);
         }
         return prefix;
+    }
+
+    private java.util.List<SlashCommands.Cmd> slashSuggestions() {
+        if (tab != 0 || inputText == null || !inputText.startsWith("/")) return List.of();
+        if (inputText.contains("\n")) return List.of();
+        return SlashCommands.suggestions(inputText);
+    }
+
+    private void renderSlashHints(GuiGraphics g, int mx, int my) {
+        var list = slashSuggestions();
+        if (list.isEmpty()) return;
+        int meta = UiTheme.META;
+        int lh = UiFonts.lineHeight(UiFonts.Style.REGULAR, meta);
+        int rowH = lh + 10;
+        int boxH = 8 + list.size() * rowH;
+        int boxW = Math.min(bodyW, pw - 28);
+        int boxX = px + 14;
+        int boxY = inputY - boxH - 6;
+        if (boxY < bodyY) boxY = bodyY;
+        UiDraw.rounded(g, boxX, boxY, boxW, boxH, 10, 0xF01A1A22);
+        UiDraw.roundedStroke(g, boxX, boxY, boxW, boxH, 10, 0xFF3A3A46, 1f);
+        int y = boxY + 4;
+        for (int i = 0; i < list.size(); i++) {
+            SlashCommands.Cmd c = list.get(i);
+            boolean hot = in(mx, my, boxX, y, boxW, rowH);
+            if (hot) UiDraw.rounded(g, boxX + 4, y, boxW - 8, rowH, 8, 0x22FFFFFF);
+            UiFonts.draw(g, c.name(), boxX + 10, y + 4, UiFonts.Style.BOLD, meta, UiTheme.ACCENT);
+            int nw = UiFonts.width(c.name(), UiFonts.Style.BOLD, meta) + 16;
+            String hint = c.hint();
+            int budget = boxW - nw - 16;
+            if (budget > 40 && hint != null) {
+                String h = hint;
+                while (h.length() > 1 && UiFonts.width(h, UiFonts.Style.REGULAR, meta) > budget) h = h.substring(0, h.length() - 1);
+                if (!h.equals(hint)) h = h.substring(0, Math.max(1, h.length() - 1)) + "…";
+                UiFonts.draw(g, h, boxX + nw, y + 4, UiFonts.Style.REGULAR, meta, UiTheme.TEXT_DIM);
+            }
+            y += rowH;
+        }
+    }
+
+    private int slashHit(int mx, int my) {
+        var list = slashSuggestions();
+        if (list.isEmpty()) return HIT_NONE;
+        int meta = UiTheme.META;
+        int lh = UiFonts.lineHeight(UiFonts.Style.REGULAR, meta);
+        int rowH = lh + 10;
+        int boxH = 8 + list.size() * rowH;
+        int boxW = Math.min(bodyW, pw - 28);
+        int boxX = px + 14;
+        int boxY = inputY - boxH - 6;
+        if (boxY < bodyY) boxY = bodyY;
+        if (!in(mx, my, boxX, boxY, boxW, boxH)) return HIT_NONE;
+        int y = boxY + 4;
+        for (int i = 0; i < list.size(); i++) {
+            if (in(mx, my, boxX, y, boxW, rowH)) return HIT_SLASH + i;
+            y += rowH;
+        }
+        return HIT_NONE;
     }
 
     private void drawPlusButton(GuiGraphics g, int x, int y, int w, int h, boolean hovered) {
@@ -869,6 +944,8 @@ public class AdvisorScreen extends Screen {
 
     private int hitTest(int mx, int my) {
         if (tab == 0) {
+            int sh = slashHit(mx, my);
+            if (sh != HIT_NONE) return sh;
             if (confirmClear) {
                 if (in(mx, my, clearYesX, clearBtnY, clearBtnW, clearBtnH)) return HIT_CLEAR_YES;
                 if (in(mx, my, clearNoX, clearBtnY, clearConfirmW, clearBtnH)) return HIT_CLEAR_NO;
@@ -979,7 +1056,7 @@ public class AdvisorScreen extends Screen {
         if (in(fmx, fmy, px, py, pw, ph) && tab != 3) {
             int step = Math.max(36, UiFonts.lineHeight(UiFonts.Style.REGULAR, UiTheme.BODY) + 8);
             scroll -= (int) Math.round(sy * step);
-            clampScroll();
+            noteUserScroll();
             return true;
         }
         return super.mouseScrolled(mx, my, sx, sy);
@@ -988,7 +1065,9 @@ public class AdvisorScreen extends Screen {
     private boolean selectHeaderTab(int id) {
         if (id == HIT_TAB_CHAT) {
             tab = 0;
+            stickToBottom = true;
             relayout(true);
+            scroll = maxScroll;
             setImeFocus(true);
             return true;
         }
@@ -1087,6 +1166,17 @@ public class AdvisorScreen extends Screen {
         }
         int id = hitTest(fmx, fmy);
         hover = id;
+        if (id >= HIT_SLASH && id < HIT_SLASH + 16) {
+            var list = slashSuggestions();
+            int i = id - HIT_SLASH;
+            if (i >= 0 && i < list.size()) {
+                inputText = list.get(i).name();
+                caret = inputText.length();
+                if (composerBox != null) { composerBox.setValue(inputText); composerBox.setCursorPosition(caret); }
+                send();
+            }
+            return true;
+        }
         if (id == HIT_CLEAR) {
             confirmClear = true;
             relayout(true);
@@ -1125,7 +1215,9 @@ public class AdvisorScreen extends Screen {
         }
         if (id == HIT_TAB_CHAT) {
             tab = 0;
+            stickToBottom = true;
             relayout(true);
+            scroll = maxScroll;
             setImeFocus(true);
             return true;
         }
@@ -1222,7 +1314,7 @@ public class AdvisorScreen extends Screen {
         int trackH = bodyH - 8;
         double t = (fmy - trackY) / (double) trackH;
         scroll = (int) Math.round(t * maxScroll);
-        clampScroll();
+        noteUserScroll();
     }
 
     @Override
@@ -1343,6 +1435,15 @@ public class AdvisorScreen extends Screen {
             if (!sel.isEmpty()) {
                 setClipboard(sel);
                 toast("已複製選取文字。", 1200);
+                return true;
+            }
+        }
+        if (tab == 0 && key == GLFW.GLFW_KEY_TAB) {
+            var list = slashSuggestions();
+            if (!list.isEmpty()) {
+                inputText = list.get(0).name();
+                caret = inputText.length();
+                if (composerBox != null) { composerBox.setValue(inputText); composerBox.setCursorPosition(caret); }
                 return true;
             }
         }
@@ -1468,22 +1569,10 @@ public class AdvisorScreen extends Screen {
 
     private void send() {
         String q = inputText == null ? "" : inputText.trim();
-        if (isClearCommand(q)) {
-            inputText = "";
-            caret = 0;
-            if (composerBox != null) { composerBox.setValue(""); composerBox.setCursorPosition(0); }
-            confirmClear = true;
-            toast("再按一次標題列「確定清空」，或輸入 /ai clear。", 2500);
-            relayout(true);
-            return;
-        }
-        if (isUndoCommand(q)) {
-            inputText = "";
-            caret = 0;
-            if (composerBox != null) { composerBox.setValue(""); composerBox.setCursorPosition(0); }
-            if (ClientState.canUndoClear()) ClientNet.undoClear();
-            else toast("沒有可復原的對話（可能已超過 60 秒）。", 2500);
-            relayout(true);
+        SlashCommands.Kind slash = SlashCommands.parse(q);
+        if (slash != SlashCommands.Kind.NONE) {
+            clearComposer();
+            runSlash(slash, q);
             return;
         }
         if (q.isEmpty() && ClientState.attachments.isEmpty()) {
@@ -1505,6 +1594,40 @@ public class AdvisorScreen extends Screen {
         }
         ClientNet.sendAsk(q, imgs);
         toast("已送出。", 1200);
+        stickToBottom = true;
+        relayout(true);
+        scroll = maxScroll;
+    }
+
+    private void clearComposer() {
+        inputText = "";
+        caret = 0;
+        if (composerBox != null) { composerBox.setValue(""); composerBox.setCursorPosition(0); }
+    }
+
+    private void runSlash(SlashCommands.Kind kind, String typed) {
+        switch (kind) {
+            case COMPACT -> {
+                ClientNet.compactSession();
+                toast("正在壓縮 CLI 對話…", 2000);
+            }
+            case NEW -> {
+                confirmClear = false;
+                ClientNet.clearSession();
+                toast("正在開新對話…（60 秒內可按「復原」）", 2500);
+            }
+            case UNDO -> {
+                if (ClientState.canUndoClear()) {
+                    ClientNet.undoClear();
+                    toast("正在復原…", 1500);
+                } else {
+                    toast("沒有可復原的對話（可能已超過 60 秒）。", 2500);
+                }
+            }
+            case UNKNOWN -> toast("未知指令「" + typed.trim() + "」。可用：/compact、/new（清空並開新對話，60 秒內可復原）、/復原。", 4000);
+            default -> { }
+        }
+        stickToBottom = true;
         relayout(true);
         scroll = maxScroll;
     }

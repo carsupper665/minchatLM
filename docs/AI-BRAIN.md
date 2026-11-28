@@ -197,17 +197,41 @@ Minecraft 模組助手裡，做得比較好的專案都把配方當**即時查�
 
 伺服器端新增 `serverAiEnabled`（預設 true）：設成 false 時，伺服器對 2.6.0 以上的客戶端回 `serverAi=false`，玩家會自動改用本地。
 
-## 2.6.1 結構定位（村莊、女巫塔、地獄要塞等）
+## 2.6.2 諮詢畫面捲到底、斜線指令、常駐 CLI
 
-新增兩個 MCP 工具：`locate_structure`（找最近的 1–5 個結構）和 `list_structures`（列出這個世界會生成的結構）。
+### 捲動（為何 2.6.0 起「點進去不會自動拉到底」）
 
-- **怎麼算**：用遊戲自己的世界生成邏輯，在背景執行緒重做 `/locate` 的步驟：放置候選區塊 → 結構集權重挑選 → `findValidGenerationPoint`。座標是結構起點區塊的角落（和 `/locate` 一樣），距離是水平距離，四捨五入方式也和 `/locate` 相同。`/locate` 只回傳第一個找到的格環，不一定是真正最近的；這個工具會依距離排序，所以有時比 `/locate` 更近。實測時把這個工具的座標拿去 `/locate`，都能定位到同一點。
-- **三種情況**：
-  1. 單人世界，或伺服器有裝本模組：直接用伺服器的 registry 和種子算，玩家不需要提供任何東西。
-  2. 伺服器沒裝本模組（本地模式）：需要種子。玩家在聊天輸入 `/ai seed <種子>`。程式先比對 `BiomeManager.obfuscateSeed` 雜湊，不符就拒收；再抽樣最多 400 個已載入區塊的生態域，相符率低於 95% 就停用並說明原因。種子依伺服器位址分開存在 `config/lunchtime-ai/local/structure-seeds.json`，用 `/ai seed clear` 清除。沒有種子時，工具會明確回答「無法推算」，不會用猜的。
-  3. 本地模式只支援預設（NORMAL）世界類型：主世界、地獄、終界。
-- **名稱**：原版結構沒有官方語言鍵。中文名一部分取自地圖和進度的譯名，另外 13 個是手寫的（見 `structure-names.json`）。模組結構顯示為「模組名：Path」。支援別名（女巫塔→沼澤小屋、地域堡壘→地獄要塞），也支援群組（村莊＝各種村莊）。名稱有歧義時回 `needs_clarification`，讓模型先問玩家。
-- **玩家身分**：所有提問都在同一個 worker 上依序執行，所以 `ActiveAsk` 一定是目前這一問。CLI 另外會收到 `LUNCHTIME_ASK_ID` 環境變數，MCP 腳本把它放進 `X-Lunchtime-Ask` 標頭，閘道據此記錄 match / missing / mismatch。Grok CLI 1.0.92 會把父行程的環境變數傳給 MCP 子行程（用 `grok mcp doctor` 實測過）。
-- **效能**：使用獨立的單一執行緒 executor（佇列 2，滿了直接回「忙碌中」），每次搜尋預設 8 秒預算（`structureSearchBudgetMs`，可設 1000–20000）。KB 閘道執行緒加到 4 條，結構搜尋不會卡住 search_items。實測每次查詢 2–1000 ms，搜尋期間 TPS 約 16–24。
-- **修正**：`lunchtime-kb-mcp` 以前只要 work 目錄已經有一份，就永遠不會被 jar 裡的新版取代，模組升級後新工具對 CLI 不可見。現在 jar 內建版本有差異時會自動覆蓋（設定了 `LUNCHTIME_SCRIPTS` 開發覆寫時除外）。
-- 設定：`structureToolsEnabled`（預設 true）、`structureSearchBudgetMs`（預設 8000）。
+`AdvisorScreen.relayout()` 用泡泡排完後的高度算 `maxScroll`。`onData()` 以前只在「已經接近底部」（`scroll >= maxScroll-24`）時才釘住。`init()` 會 relayout 但從不把 `scroll` 設成 `maxScroll`。`clampScroll()` 只會在內容變矮時縮小 scroll，內容變高時不會往下加。
+
+歷史存在靜態 `ClientState.history`，按 F7 關掉不會清掉。從 2.6.0 起，`AiMode.decide`／登入就會 `sendRefresh()` 或 `LocalBrain.handle(refresh)`，歷史常常在第一次開 F7 之前就到了：`init` 排出很大的 `maxScroll`，`scroll` 仍是 0，稍後的 HISTORY `onData` 看到不在底部就不釘。缺 init 釘底其實從 2.5.5 第一版 AdvisorScreen 就有，只是當時歷史多半在 init 之後才到，所以被掩蓋。
+
+遠端圖佔位 160×100，下載完成後高度會變；舊的 `laidHash` 不含圖片版本，render 裡的 `relayout(false)` 會跳過，高度不更新。
+
+修正：`stickToBottom`（開畫面／切回聊天分頁預設 true）、`pinIfSticky()`、滾輪／捲軸時 `noteUserScroll()`（已在底部才繼續跟隨串流，往上讀時不硬拉）、`laidHash` 納入 `HttpImages.version()`。
+
+### 斜線指令（只影響輸入框，不是 Minecraft 指令，也不當問題送給模型）
+
+`/compact`：請 CLI 壓縮目前這位玩家的 session（可見聊天保留）。`/new`（以及 `/清空`、`/clear` 等別名）：立刻刪掉這位玩家的舊聊天與 CLI session 並開新的，等同已確認的清空，60 秒內仍可「復原」。標題列「清空」仍先確認。輸入 `/` 可顯示提示；不明指令給提示，不送出。伺服器模式與本地模式同一條 `AskService` 路徑。
+
+### 常駐 CLI（每個玩家一個行程）
+
+使用者要求：CLI「本來就要一直開著，沒必要關掉再開」。2.6.2 起，問題送進同一個常駐行程，不再每句 `spawn` + `--resume`。
+
+- **Grok 1.0.92**（已用盒上真實 CLI 查 `--help` 與 ACP 握手）：`grok agent --always-approve --no-leader stdio` 走 ACP（stdin/stdout JSON-RPC NDJSON）。生命週期：`initialize`（protocolVersion 1）→ `session/new`（cwd、mcpServers、`_meta.yoloMode`）→ `session/prompt`（文字 + 圖片 content block：`{type, mimeType, data: base64}`，單張超過 2MB 略過）。`initialize` 的 `promptCapabilities.image` 為 true；`availableCommands` 含 `compact`。`--no-leader` 讓玩家行程互不共用。壓縮先試延伸方法 `x.ai/compact_conversation`，沒有再 `session/prompt` `/compact`（headless `/compact` 是文件寫明的內建指令，不會把斜線名稱送給模型）。
+- **Claude**：若 `claude --help` 出現 `acp`，使用 `claude acp` 常駐；否則退回 spawn。文件上的 compact 以 TUI 為主，仍先試原生再走 2.5.8 摘要後開新 session，並在 UI 說明。
+- **Codex**：這裡沒有查到可用的非互動常駐模式，`codex exec` 只有 resume/fork、沒有 compact 旗標。只走 spawn；`/compact` 用 2.5.8 摘要後開新 session。
+
+`/new`、離線（`PlayerLoggedOut`）、關遊戲（`AskService.shutdown`／`LocalBrain.stop`／伺服器停止）會結束該行程；15 分鐘閒置由回收執行緒回收；行程死掉後下一次提問會自動重開。
+
+### spawn 後備與 `--resume` + `--add-dir`
+
+Grok 1.0.92：`--resume` 不能與 `--add-dir` 同時使用（結束碼 2）。這是 2.6.1 在「第二問 + 貼圖」時的實際失敗原因（1.0.92 沒有 `--image`，舊程式在有圖時一律加 `--add-dir`，第二句又加 `--resume`）。常駐 ACP 是正途。若某 CLI 沒有常駐模式而走 spawn：有 `--resume` 時不再附加 `--add-dir`（1.0.92 有圖的續跑改在 prompt 裡寫路徑；全新 session 仍可用 `--add-dir`）。mock-grok 模擬同一條互斥規則（同時出現則 stderr 提示並 exit 2），並實作 `agent stdio` ACP 供單元測試。
+
+### CLI 失敗不得把原始 JSON 丟給玩家
+
+`CliBackend.problem()` 經 `sanitizeError`：結構化錯誤只取 `message`／`error` 等欄位，否則用一句「無法顯示的結構化錯誤」。`AskService` 在 CLI 失敗時不再附加 `KnowledgeBase.localAnswer`（裡面含工具／facts JSON）。
+
+### 真實 Grok 實測（盒上 1.0.92，未登入）
+
+未執行 `grok login`。`grok -p ping` 回「Not signed in」。`grok agent --always-approve --no-leader stdio` **可以啟動**：`initialize` 成功（protocolVersion 1、agentVersion 1.0.92、支援 image content block）。`session/new` 會走過 auth／workspace 等 setup 階段，然後回 ACP 錯誤 `Authentication required`（`no auth method id provided`）。因此無法用真實模型跑第一句、第二句、貼圖、`/compact` 的完整回答；行程啟動與參數／協定解析已驗證。完整多輪與貼圖流程以 mock-grok ACP 測過（同一行程、同一 session、圖片 block、原生 compact、`end` 後新 session、`--resume`+`--add-dir` 互斥）。
+

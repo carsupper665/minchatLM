@@ -121,6 +121,10 @@ public final class ClientNet {
         dispatch(AiC2S.undo());
     }
 
+    public static void compactSession() {
+        dispatch(AiC2S.compact());
+    }
+
     /** Payload from the server network channel. */
     public static void onS2C(AiS2C payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {

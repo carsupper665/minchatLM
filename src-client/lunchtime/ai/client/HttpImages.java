@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
@@ -35,8 +36,12 @@ public final class HttpImages {
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
     private static int seq;
+    private static final AtomicInteger VERSION = new AtomicInteger();
 
     private HttpImages() {}
+
+    /** Bumped when a download finishes or fails so the chat can relayout at the real height. */
+    public static int version() { return VERSION.get(); }
 
     public static Entry get(String url) {
         if (url == null || url.isBlank()) return null;
@@ -81,6 +86,7 @@ public final class HttpImages {
                     ResourceLocation loc = Minecraft.getInstance().getTextureManager()
                             .register("lunchtime_ai/http_" + (++seq), tex);
                     CACHE.put(url, new Entry(loc, ni.getWidth(), ni.getHeight()));
+                    VERSION.incrementAndGet();
                 } catch (Exception e) {
                     ni.close();
                     fail(url);
@@ -96,6 +102,7 @@ public final class HttpImages {
         Entry e = new Entry(null, 0, 0);
         e.failed = true;
         CACHE.put(url, e);
+        VERSION.incrementAndGet();
         return e;
     }
 }

@@ -44,6 +44,7 @@ public final class AskService {
         ExecutorService w = WORKER;
         WORKER = null;
         if (w != null) w.shutdownNow();
+        try { CliResident.shutdown(); } catch (Exception ignored) {}
     }
 
     public static void ask(MinecraftServer server, ServerPlayer player, String question) {
@@ -177,6 +178,7 @@ public final class AskService {
         PlayerSession s = SessionStore.get(player.uuid(), player.name());
         String old = s.hasGrokSession() ? s.grokSessionId : "無";
         s.resetCliSession();
+        try { CliResident.end(player.uuid()); } catch (Exception ignored) {}
         SessionStore.save();
         ConversationStore.add(player.uuid(), "system", "已重置 CLI session（舊的 " + old + " 不再續用）。", List.of());
         String msg = "已為你開一個新的 CLI session（舊的 " + old + " 不再續用）。下一次 /ai 會當成新對話。";
@@ -196,6 +198,7 @@ public final class AskService {
         PlayerSession s = SessionStore.get(player.uuid(), player.name());
         String old = s.hasGrokSession() ? s.grokSessionId : "無";
         s.resetCliSession();
+        try { CliResident.end(player.uuid()); } catch (Exception ignored) {}
         SessionStore.save();
         String msg = "已清空你目前的對話與 CLI session（舊的 " + old + " 已丟棄，不影響其他玩家或知識庫）。60 秒內可按「復原」" + (player.local() ? "。" : "或輸入 /ai undo。");
         push(player, AiS2C.history("[]"));
@@ -214,6 +217,58 @@ public final class AskService {
         pushStatus(player);
         push(player, AiS2C.info(0, msg));
         return msg;
+    }
+
+    /**
+     * Manual /compact: run the CLI's native compact if it has a headless path,
+     * otherwise the 2.5.8 summarize-and-new-session fallback. Visible chat is kept.
+     * Only this player's session is touched.
+     */
+    public static String compactConversation(AiPeer player) {
+        if (player == null) return "找不到玩家。";
+        if (!player.allowed()) return player.denyMessage();
+        PlayerSession session = SessionStore.get(player.uuid(), player.name());
+        if (!session.hasGrokSession() && !CliResident.isLive(player.uuid())) {
+            String msg = "還沒有 CLI session 可以 compact。請先問一個問題，之後再使用 /compact。";
+            push(player, AiS2C.info(0, msg));
+            return msg;
+        }
+        if (QUEUE.get() > 0) {
+            String msg = "目前還有提問在處理，請等它結束再 compact。";
+            push(player, AiS2C.info(0, msg));
+            return msg;
+        }
+        CliResolver.Resolved cli = CliResolver.resolveEx(AiConfig.get());
+        if (cli == null || !cli.usable()) {
+            String msg = "找不到可用的 CLI，無法 compact。";
+            push(player, AiS2C.info(0, msg));
+            return msg;
+        }
+        push(player, AiS2C.info(0, "正在壓縮 CLI 對話，請稍候…"));
+        QUEUE.incrementAndGet();
+        worker().execute(() -> {
+            try {
+                compactNow(cli, session, "", null);
+                SessionStore.save();
+                String note = session.lastCompactNote == null ? "" : session.lastCompactNote;
+                String msg;
+                if (note.startsWith("原生")) {
+                    msg = "已用 CLI 原生 /compact 壓縮目前的對話。聊天畫面裡的紀錄還在，之後的提問會接在壓縮後的 session。";
+                } else if (note.startsWith("摘要後") || note.startsWith("本地摘要")) {
+                    msg = "這個後端沒有可用的 headless 原生 compact，已改用「摘要後開新 session」（2.5.8 後備）。聊天畫面裡的紀錄還在，之後的提問會帶上摘要。";
+                } else {
+                    msg = "已完成 compact。" + (note.isBlank() ? "" : "（" + note + "）");
+                }
+                pushStatus(player);
+                push(player, AiS2C.info(0, msg));
+            } catch (Exception e) {
+                LunchtimeAi.LOGGER.warn("[lunchtime-ai] manual compact failed", e);
+                push(player, AiS2C.info(0, "compact 失敗：" + e.getClass().getSimpleName()));
+            } finally {
+                QUEUE.decrementAndGet();
+            }
+        });
+        return "正在 compact…";
     }
 
     public static void pushStatusAndHistory(AiPeer player) {
@@ -309,7 +364,7 @@ public final class AskService {
                 images, session, first, memo, rw, toolFacts);
 
         String resume = first ? null : session.grokSessionId;
-        CliBackend.Result result = CliBackend.ask(cli, built.prompt, resume, built.attachImages, progress);
+        CliBackend.Result result = CliBackend.ask(cli, built.prompt, resume, built.attachImages, progress, playerId);
         boolean resumeFail = false;
         if (!result.ok() && resume != null && CliBackend.isResumeMiss(result)) {
             resumeFail = true;
@@ -321,7 +376,7 @@ public final class AskService {
             first = true;
             built = SessionPrompt.build(question, ctx, new KnowledgeIndex.RetrieveResult(), recipeContext,
                     playerId, images, session, true, seedMemo, rw, toolFacts);
-            result = CliBackend.ask(cli, built.prompt, null, built.attachImages, progress);
+            result = CliBackend.ask(cli, built.prompt, null, built.attachImages, progress, playerId);
         }
         if (out != null) {
             out[0] = result.text == null ? "" : result.text;
@@ -362,7 +417,7 @@ public final class AskService {
         LunchtimeAi.LOGGER.warn("[lunchtime-ai] CLI failed: {}", note);
         SessionPrompt.logTurn(session, built, resume == null ? "" : resume, false, compactBefore, resumeFail,
                 result.usageTotal, result.usageSession, session.tokensUsed, note);
-        return note + "\n\n" + KnowledgeBase.localAnswer(question, ctx);
+        return "這次沒有得到模型回答（" + note + "）。我不會用猜的，也不會把原始錯誤或工具輸出貼上來。請稍後再試，或檢查 CLI 是否已登入。";
     }
 
     private static boolean compactNow(CliResolver.Resolved cli, PlayerSession session, String question, GameContext ctx) {
@@ -372,7 +427,7 @@ public final class AskService {
             extra = "焦點物品（請用 get_item / get_recipe 自行查詢，不必等我們重貼全文）："
                     + String.join("、", session.focusIds);
         }
-        CliBackend.Result c = CliBackend.compact(cli, old, extra);
+        CliBackend.Result c = CliBackend.compact(cli, old, extra, session.uuid());
         session.compactCount++;
         session.lastCompactEpochMs = System.currentTimeMillis();
         if (!c.ok()) {
@@ -408,6 +463,7 @@ public final class AskService {
     public static String reset(ServerPlayer p) { return reset(ServerPeer.of(p)); }
     public static String clearConversation(ServerPlayer p) { return p == null ? "找不到玩家。" : clearConversation(ServerPeer.of(p)); }
     public static String undoClear(ServerPlayer p) { return p == null ? "找不到玩家。" : undoClear(ServerPeer.of(p)); }
+    public static String compactConversation(ServerPlayer p) { return p == null ? "找不到玩家。" : compactConversation(ServerPeer.of(p)); }
     public static void pushStatusAndHistory(ServerPlayer p) { if (p != null) pushStatusAndHistory(ServerPeer.of(p)); }
     public static void pushStatus(ServerPlayer p) { if (p != null) pushStatus(ServerPeer.of(p)); }
 

@@ -72,14 +72,59 @@ public final class CliBackend {
             if (looksLoggedOut(lower)) {
                 return loginHint(backendKind);
             }
+            String human = sanitizeError(combined);
             if (exitCode != 0) {
-                return "CLI 結束碼 " + exitCode + "：" + first(combined, 400);
+                return "CLI 結束碼 " + exitCode + (human.isBlank() ? "" : "：" + human);
             }
-            return combined.isBlank() ? "CLI 沒有產出文字。" : first(combined, 400);
+            return human.isBlank() ? "CLI 沒有產出文字。" : human;
         }
     }
 
     private CliBackend() {}
+
+
+    /**
+     * Turn a CLI stdout/stderr dump into a short, player-safe sentence.
+     * Never returns raw JSON (the previous fallback showed tool / error payloads).
+     */
+    public static String sanitizeError(String raw) {
+        if (raw == null) return "";
+        String t = raw.trim();
+        if (t.isEmpty()) return "";
+        // Prefer a JSON "message" / "error" field when the CLI printed a structured error.
+        String json = t;
+        int brace = json.indexOf('{');
+        if (brace >= 0) json = json.substring(brace);
+        if (json.startsWith("{") || json.startsWith("[")) {
+            try {
+                com.google.gson.JsonElement el = com.google.gson.JsonParser.parseString(json);
+                String msg = jsonMessage(el);
+                if (msg != null && !msg.isBlank()) return first(msg, 240);
+            } catch (Exception ignored) {}
+            return "CLI 回傳了無法顯示的結構化錯誤（細節只寫在伺服器日誌）。";
+        }
+        // Drop obvious JSON-looking tails so a banner + payload does not leak.
+        int dumped = t.indexOf("{\"type\"");
+        if (dumped < 0) dumped = t.indexOf("\n{");
+        if (dumped > 0) t = t.substring(0, dumped).trim();
+        return first(t, 240);
+    }
+
+    private static String jsonMessage(com.google.gson.JsonElement el) {
+        if (el == null || el.isJsonNull()) return null;
+        if (el.isJsonPrimitive()) return el.getAsString();
+        if (el.isJsonArray() && !el.getAsJsonArray().isEmpty()) return jsonMessage(el.getAsJsonArray().get(0));
+        if (!el.isJsonObject()) return null;
+        com.google.gson.JsonObject o = el.getAsJsonObject();
+        for (String k : new String[] {"message", "error", "detail", "reason"}) {
+            if (o.has(k) && o.get(k).isJsonPrimitive()) return o.get(k).getAsString();
+            if (o.has(k)) {
+                String inner = jsonMessage(o.get(k));
+                if (inner != null) return inner;
+            }
+        }
+        return null;
+    }
 
     public static boolean looksLoggedOut(String lower) {
         if (lower == null) return false;
@@ -145,10 +190,18 @@ public final class CliBackend {
 
     public static Result ask(CliResolver.Resolved cli, String prompt, String resumeSessionId,
                              List<Pictures.Saved> images, StreamEvents.Progress progress) {
+        return ask(cli, prompt, resumeSessionId, images, progress, null);
+    }
+
+    public static Result ask(CliResolver.Resolved cli, String prompt, String resumeSessionId,
+                             List<Pictures.Saved> images, StreamEvents.Progress progress, java.util.UUID player) {
         if (cli == null || !cli.usable()) {
             return missing();
         }
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
+        if (player != null && CliResident.supported(cli, kind)) {
+            return CliResident.ask(player, cli, kind, prompt, images, progress);
+        }
         return invoke(cli, kind, prompt, resumeSessionId, images, false, progress);
     }
 
@@ -164,13 +217,23 @@ public final class CliBackend {
     }
 
     public static Result compact(CliResolver.Resolved cli, String resumeSessionId, String extraSeed) {
-        if (resumeSessionId == null || resumeSessionId.isBlank()) {
-            return new Result(false, false, 1, "", "沒有 session 可 compact。", "", null, 0, false);
-        }
+        return compact(cli, resumeSessionId, extraSeed, null);
+    }
+
+    public static Result compact(CliResolver.Resolved cli, String resumeSessionId, String extraSeed, java.util.UUID player) {
         if (cli == null || !cli.usable()) {
             return missing();
         }
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
+        if (player != null && CliResident.supported(cli, kind)) {
+            Result live = CliResident.compact(player, cli, kind);
+            if (live.ok() || live.exitCode == 0) return live;
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] resident compact failed: {}", live.problem());
+            // fall through to spawn / 2.5.8 fallback
+        }
+        if (resumeSessionId == null || resumeSessionId.isBlank()) {
+            return new Result(false, false, 1, "", "沒有 session 可 compact。", "", null, 0, false);
+        }
         if (!"codex".equals(kind)) {
             Result slash = invoke(cli, kind, "/compact", resumeSessionId, List.of(), true, null);
             if (slash.ok() || slash.exitCode == 0) {
@@ -322,8 +385,11 @@ public final class CliBackend {
                 c.add(img.path.toAbsolutePath().normalize().toString());
             }
         } else {
+            // Grok 1.0.92: `--resume` cannot be used with `--add-dir`. On a resumed
+            // spawn we only mention the path in the prompt (the preferred path is the
+            // resident ACP process, which accepts image content blocks).
             Path dir = images.get(0).path == null ? null : images.get(0).path.getParent();
-            if (dir != null) {
+            if (dir != null && (resume == null || resume.isBlank())) {
                 c.add("--add-dir");
                 c.add(dir.toAbsolutePath().normalize().toString());
             }
@@ -450,10 +516,14 @@ public final class CliBackend {
         if (images != null && !images.isEmpty()) {
             c.add("--allowedTools");
             c.add("Read");
-            Path dir = images.get(0).path.getParent();
-            if (dir == null) dir = work;
-            c.add("--add-dir");
-            c.add(dir.toAbsolutePath().normalize().toString());
+            // Do not pass --add-dir together with --resume (Grok forbids it; we keep the
+            // same rule so a resumed turn never dies on a mutex the first turn did not hit).
+            if (resume == null || resume.isBlank()) {
+                Path dir = images.get(0).path.getParent();
+                if (dir == null) dir = work;
+                c.add("--add-dir");
+                c.add(dir.toAbsolutePath().normalize().toString());
+            }
         }
         addResume(c, resume);
         addModel(c, "--model");

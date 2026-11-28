@@ -78,6 +78,10 @@ public final class AiDispatch {
             AskService.undoClear(peer);
             return;
         }
+        if (p.kind == AiC2S.COMPACT) {
+            AskService.compactConversation(peer);
+            return;
+        }
         if (p.kind == AiC2S.IMAGE_CHUNK) {
             ImageInbox.Assembly a = ImageInbox.put(
                     peer.uuid(), p.requestId, p.imageSlot,

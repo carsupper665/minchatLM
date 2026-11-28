@@ -75,9 +75,16 @@ public final class ServerEvents {
     }
 
     @SubscribeEvent
+    public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        try { CliResident.end(player.getUUID()); } catch (Exception ignored) {}
+    }
+
+    @SubscribeEvent
     public static void onStopping(ServerStoppingEvent event) {
         SessionStore.save();
         AskService.shutdown();
+        try { CliResident.shutdown(); } catch (Exception ignored) {}
         KbGateway.stop();
         lunchtime.ai.locate.StructureService.clear();
         SERVER = null;

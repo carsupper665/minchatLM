@@ -20,6 +20,7 @@ public final class AiC2S implements CustomPacketPayload {
     public static final byte MODELS = 7;
     public static final byte CLEAR = 8;
     public static final byte UNDO = 9;
+    public static final byte COMPACT = 10;
 
     public static final int MAX_TEXT = 8000;
     public static final int MAX_CHUNK = 28000;
@@ -84,6 +85,10 @@ public final class AiC2S implements CustomPacketPayload {
 
     public static AiC2S undo() {
         return new AiC2S(UNDO, 0, "", 0, 0, 0, "", new byte[0]);
+    }
+
+    public static AiC2S compact() {
+        return new AiC2S(COMPACT, 0, "", 0, 0, 0, "", new byte[0]);
     }
 
     public void write(RegistryFriendlyByteBuf buf) {

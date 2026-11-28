@@ -12,6 +12,8 @@ public final class GrokArgvTest {
     public static void main(String[] args) throws Exception {
         testHelpFlag();
         testImageArgv();
+        testResumeAddDirMutex();
+        testSanitizeError();
         testStreamThinking();
         if (fails > 0) {
             System.err.println("FAILED " + fails);
@@ -77,6 +79,38 @@ public final class GrokArgvTest {
             Files.deleteIfExists(img);
             Files.deleteIfExists(prompt);
         }
+    }
+
+
+    static void testResumeAddDirMutex() throws Exception {
+        CliResolver.Resolved grok = new CliResolver.Resolved(Path.of("/usr/bin/grok"), false, "/usr/bin/grok");
+        Path img = Files.createTempFile("lt-img-", ".png");
+        Path prompt = Files.createTempFile("lt-ask-", ".txt");
+        try {
+            Pictures.Saved saved = new Pictures.Saved(img, "image/png", 22, 64, 128);
+            List<String> resumed = CliBackend.buildGrokAsk(grok, prompt, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", List.of(saved), false);
+            ok("resume + image (no --image flag) must not add --add-dir", !resumed.contains("--add-dir"));
+            ok("resume still present", resumed.contains("--resume"));
+            List<String> first = CliBackend.buildGrokAsk(grok, prompt, null, List.of(saved), false);
+            ok("first turn may use --add-dir", first.contains("--add-dir"));
+            List<String> claude = CliBackend.buildClaude(
+                    new CliResolver.Resolved(Path.of("/usr/bin/claude"), false, "/usr/bin/claude"),
+                    "請看圖", "sid-1", List.of(saved), Path.of("/tmp"));
+            ok("claude resume no --add-dir", !claude.contains("--add-dir"));
+            ok("claude resume flag", claude.contains("--resume"));
+        } finally {
+            Files.deleteIfExists(img);
+            Files.deleteIfExists(prompt);
+        }
+    }
+
+    static void testSanitizeError() {
+        String raw = "{\"type\":\"error\",\"message\":\"'--resume' cannot be used with '--add-dir'\"}";
+        String s = CliBackend.sanitizeError(raw);
+        ok("extracts message", s.contains("--resume") && s.contains("--add-dir"));
+        ok("no raw json wrapper", !s.trim().startsWith("{"));
+        String dumped = CliBackend.sanitizeError("boom\n{\"ok\":true,\"tools\":[{}]}");
+        ok("strips json tail", !dumped.contains("{"));
     }
 
     static void testStreamThinking() {

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Minimal Grok CLI stand-in for lunchtime-ai 2.0 tests.
-Supports: --prompt-file, --output-format json, --resume, --session-id, /compact.
+Supports: --prompt-file, --output-format json, --resume, --session-id, /compact,
+  and `agent --always-approve --no-leader stdio` (ACP). Mirrors Grok 1.0.92:
+  `--resume` cannot be used with `--add-dir` (exit 2).
 Persists session history under the process cwd (config/lunchtime-ai/work/mock-sessions).
 """
 import argparse, json, os, sys, time, uuid
 from pathlib import Path
 
 def parse():
-    p = argparse.ArgumentParser()
+    p = argparse.ArgumentParser(description="Mock Grok CLI. Headless prompts, or agent --always-approve --no-leader stdio (ACP).")
     p.add_argument("--prompt-file")
     p.add_argument("--output-format", default="plain")
     p.add_argument("--permission-mode")
@@ -335,5 +337,125 @@ def main():
         print(reply)
     return 0
 
+
+def acp_stdio():
+    """Minimal ACP (JSON-RPC over NDJSON) compatible with grok agent stdio."""
+    dump_invocation("", 0, {"mode": "agent-stdio"})
+    log("ACP stdio start")
+    session = {"id": "", "messages": [], "compacted": 0, "usage": 0}
+    for raw in sys.stdin:
+        line = raw.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except Exception:
+            continue
+        mid = msg.get("id")
+        method = msg.get("method") or ""
+        params = msg.get("params") or {}
+        def reply(result=None, error=None):
+            if mid is None:
+                return
+            env = {"jsonrpc": "2.0", "id": mid}
+            if error is not None:
+                env["error"] = error
+            else:
+                env["result"] = result if result is not None else {}
+            sys.stdout.write(json.dumps(env, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+        def notify(method, params):
+            sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": method, "params": params}, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+        if method == "initialize":
+            reply({"protocolVersion": 1, "serverInfo": {"name": "mock-grok", "version": "2.6.2"},
+                   "capabilities": {"loadSession": True}})
+        elif method == "session/new":
+            sid = str(uuid.uuid4())
+            session.update({"id": sid, "messages": [], "compacted": 0, "usage": 0})
+            save(session)
+            log(f"ACP session/new {sid}")
+            reply({"sessionId": sid})
+        elif method == "session/load":
+            sid = params.get("sessionId") or ""
+            st = load(sid)
+            if st is None:
+                reply(error={"code": -32000, "message": f"session not found: {sid}"})
+            else:
+                session.clear(); session.update(st)
+                reply({"sessionId": session["id"]})
+        elif method == "x.ai/compact_conversation":
+            session["messages"] = [{"role": "system", "content": "（已 compact 的摘要）"}]
+            session["compacted"] = session.get("compacted", 0) + 1
+            session["usage"] = 200
+            save(session)
+            log(f"ACP compact {session.get('id')} n={session['compacted']}")
+            reply({"ok": True, "text": f"Context compacted: session {session.get('id')} now 200 tokens (compactions={session['compacted']})"})
+        elif method == "session/prompt":
+            blocks = params.get("prompt") or []
+            parts, n_img = [], 0
+            for b in blocks:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "text":
+                    parts.append(b.get("text") or "")
+                elif b.get("type") == "image":
+                    n_img += 1
+            text = "\n".join(parts).strip()
+            compact = text == "/compact" or text.startswith("/compact ")
+            if compact:
+                session["messages"] = [{"role": "system", "content": "（已 compact 的摘要）"}]
+                session["compacted"] = session.get("compacted", 0) + 1
+                session["usage"] = 200
+                reply_text = f"Context compacted: session {session.get('id')} now 200 tokens (compactions={session['compacted']})"
+            else:
+                session["messages"].append({"role": "user", "content": text})
+                prior_raw = [m["content"] for m in session["messages"] if m["role"] == "user"][:-1]
+                prior_q = [user_question(x) or x.strip().splitlines()[-1][:80] for x in prior_raw]
+                this_q = user_question(text) or (text.strip().splitlines()[-1][:120] if text.strip() else "")
+                tools = call_tools(this_q)
+                try:
+                    (Path(os.getcwd()) / "mock-cli-tools.jsonl").open("a", encoding="utf-8").write(
+                        json.dumps({"session": session["id"], "q": this_q, "tools": tools, "acp": True,
+                                    "images": n_img}, ensure_ascii=False) + "\n")
+                except Exception:
+                    pass
+                mem_lines = ["（這是此 session 的第一問）"] if not prior_q else [f"{i}. {q}" for i, q in enumerate(prior_q, 1)]
+                first_q = prior_q[0] if prior_q else this_q
+                reply_text = (
+                    f"【模擬 Grok・session {str(session.get('id',''))[:8]}・第 {len(prior_q)+1} 問】\n"
+                    f"【session 記憶】先前的問題：\n" + "\n".join(mem_lines) + "\n"
+                    f"第一個問題是：「{first_q}」\n"
+                    f"這次的問題：「{this_q}」\n"
+                    + format_tools(tools)
+                    + (f"\n【ACP 附圖】{n_img} 張" if n_img else "")
+                    + "\n我會用同一常駐行程的先前對話來理解「那個」「它」「剛剛」。"
+                    + "\nWrap test: The NeoForge modid lunchtime_ai uses supported_reasoning_levels without mid-word breaks."
+                    + "\n\n遠端圖測試：\n![demo](https://httpbin.org/image/png)\n"
+                )
+                session["messages"].append({"role": "assistant", "content": reply_text})
+                session["usage"] = session.get("usage", 0) + 800
+            save(session)
+            # stream like grok ACP
+            for i in range(0, len(reply_text), 48):
+                chunk = reply_text[i:i+48]
+                notify("session/update", {"sessionId": session["id"],
+                       "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": chunk}}})
+            reply({"stopReason": "end_turn"})
+        else:
+            if mid is not None:
+                reply(error={"code": -32601, "message": f"method not found: {method}"})
+    log("ACP stdio eof")
+    return 0
+
+
 if __name__ == "__main__":
+    argv = sys.argv[1:]
+    if "--resume" in argv and "--add-dir" in argv:
+        err = {"type": "error", "message": "'--resume' cannot be used with '--add-dir'"}
+        sys.stderr.write(json.dumps(err) + "\n")
+        log("MUTEX --resume + --add-dir")
+        sys.exit(2)
+    if "agent" in argv and "stdio" in argv:
+        sys.exit(acp_stdio())
     sys.exit(main())
