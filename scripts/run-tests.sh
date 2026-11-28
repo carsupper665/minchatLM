@@ -79,6 +79,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-client/lunchtime/ai/client/WindowsDib.java" \
     "$ROOT/tests/lunchtime/ai/text/ZhConvTest.java" \
     "$ROOT/tests/lunchtime/ai/TokensTest.java" \
+    "$ROOT/tests/lunchtime/ai/ModVersionTest.java" \
     "$ROOT/tests/lunchtime/ai/KnowledgeIndexTest.java" \
     "$ROOT/tests/lunchtime/ai/TokenizePunctuationReproTest.java" \
     "$ROOT/tests/lunchtime/ai/StreamEventsTest.java" \
@@ -96,12 +97,13 @@ if [ "$PURE" = 1 ]; then
     lunchtime.ai.McpScriptSyncTest \
     lunchtime.ai.ImageFitSelfTest \
     lunchtime.ai.TokensTest \
+    lunchtime.ai.ModVersionTest \
     lunchtime.ai.KnowledgeIndexTest \
     lunchtime.ai.TokenizePunctuationReproTest \
     lunchtime.ai.StreamEventsTest
   do
     echo "======= $c ======="
-    "$JAVA" -cp "$PURE_OUT:$GSON" "$c"
+    "$JAVA" -Dlunchtime.root="$ROOT" -cp "$PURE_OUT:$GSON" "$c"
   done
   echo "pure tests ok"
   exit 0
@@ -146,7 +148,7 @@ echo "Compiling ${#TESTS[@]} test files"
 
 run() {
   echo "======= $* ======="
-  "$JAVA" -cp "$TEST_OUT:${CP#:}" "$@"
+  "$JAVA" -Dlunchtime.root="$ROOT" -cp "$TEST_OUT:${CP#:}" "$@"
 }
 
 run lunchtime.ai.CliParseTest
@@ -161,6 +163,7 @@ run lunchtime.ai.client.SlashCommandsTest
 # 新增行為保護測試（對應 docs/tickets/T-01 ~ T-08）
 run lunchtime.ai.text.ZhConvTest
 run lunchtime.ai.TokensTest
+run lunchtime.ai.ModVersionTest
 run lunchtime.ai.KnowledgeIndexTest
 run lunchtime.ai.StreamEventsTest
 run lunchtime.ai.McpScriptSyncTest
