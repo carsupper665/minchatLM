@@ -7,8 +7,8 @@ import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
@@ -27,10 +27,11 @@ public final class GameContext {
     public final List<String> nearby = new ArrayList<>();
     public final List<String> interestIds = new ArrayList<>();
 
-    public static GameContext capture(ServerPlayer player) {
+    /** Works for a ServerPlayer and, in local mode, for the client's LocalPlayer (client level). */
+    public static GameContext capture(Player player) {
         GameContext ctx = new GameContext();
         if (player == null) return ctx;
-        ServerLevel level = player.serverLevel();
+        Level level = player.level();
         ctx.playerName = player.getGameProfile().getName();
         ctx.pos = player.blockPosition();
         ctx.dimension = level.dimension().location().toString();

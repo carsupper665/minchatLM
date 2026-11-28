@@ -30,7 +30,16 @@ public final class KnowledgeBase {
     public static KnowledgeIndex index() { return INDEX; }
 
     public static void ensureExtracted() {
+        ensureExtracted(null);
+    }
+
+    /**
+     * @param augment optional hook run on the freshly built index before it is published
+     *                (client local mode merges the server-synced recipes here); returns a note for the status line.
+     */
+    public static void ensureExtracted(java.util.function.Function<KnowledgeIndex, String> augment) {
         long t0 = System.currentTimeMillis();
+        READY.set(false);
         try {
             seedFaq();
             Path mods = FMLPaths.GAMEDIR.get().resolve("mods");
@@ -38,10 +47,11 @@ public final class KnowledgeBase {
             Path marker = AiConfig.root().resolve("kb").resolve("fingerprint.txt");
             boolean same = Files.isRegularFile(marker)
                     && fingerprint.equals(Files.readString(marker, StandardCharsets.UTF_8).trim());
-            KnowledgeIndex built = KnowledgeIndex.load(mods, AiConfig.root().resolve("faq"));
+            KnowledgeIndex built = KnowledgeIndex.load(mods, AiConfig.root().resolve("faq"), augment);
+            String extra = built.augmentNote;
             INDEX = built;
             writeFingerprint(marker, fingerprint);
-            status = "完成：" + built.status()
+            status = "完成：" + built.status() + (extra == null || extra.isBlank() ? "" : "；" + extra)
                     + (same ? "（模組指紋相同，仍已重建記憶體索引）" : "（已依目前模組重新抽取）")
                     + "  " + (System.currentTimeMillis() - t0) + " ms";
             built.setStatus(status);

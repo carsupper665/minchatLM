@@ -167,3 +167,32 @@ Minecraft 模組助手裡，做得比較好的專案都把配方當**即時查�
 - 系統提示要求：能確定就只答那一個，否則並列或反問；可用 `c:seeds/rice` 這類標籤說明共通標籤，但不要把不同 id 當成同一物品。
 - 模組中文名優先取 zh_tw（item_group / itemGroup，含 `cookery_main` 這類 `_main` 鍵），zh_cn 只當查詢別名，避免「森羅物語」對不上「森罗物语」。
 - `search_items` 在 token cap 截斷後會把被丟掉的同名衝突候選再加回去。
+
+## 2.6.0 本地模式（伺服器沒提供 AI 就在玩家電腦上跑）
+
+需求：「做個本地模式，server 沒有提供就預設啟動本地」。
+
+偵測（客戶端 `AiMode`，每次登入時跑一次）：
+
+1. NeoForge 1.21.1 的 `optional()` payload：對方沒有這個頻道時，協商會略過（`NetworkComponentNegotiator` 只對非 optional 的缺漏回報失敗），不會斷線。`NetworkRegistry.hasChannel(conn, PLAY, lunchtime_ai:c2s)` 回 false。沒有頻道就直接進本地模式。
+2. 有頻道時送 REFRESH，最多等 5 秒等 STATUS。如果 STATUS 帶 `serverAi=false`（伺服器 `config.json` 的 `serverAiEnabled=false`，或這位玩家不在 AI 白名單裡），或伺服器回 ERROR，就切本地模式。其他 STATUS 一律走伺服器模式，2.6.0 以前沒有這個欄位的舊伺服器也一樣。5 秒內沒回應也切本地模式。
+3. 單人世界與區網主機一律用內建伺服器。那本來就在同一台電腦上，關閉作弊時開檔玩家照樣算管理者。這種情況下選「強制本地」，效果等同內建伺服器模式，因為兩個大腦不能同時佔用同一組靜態狀態。
+4. 狀態有五種：`OFF`／`PROBING`（偵測中）／`SERVER`／`LOCAL`／`UNAVAILABLE`。聊天視窗標題列有徽章（伺服器／本地／偵測中…／無 AI），「狀態」分頁顯示模式、原因與知識庫來源。「設定 → AI 模式（僅此裝置）」有三個選項：自動（預設）、強制本地、強制伺服器，存在 `config/lunchtime-ai/client-display.json` 的 `aiMode`。
+
+本地大腦（`LocalBrain`）：
+
+- 和伺服器跑同一套程式碼。`AiPeer` 抽象出「回覆給誰」：`ServerPeer` 包住線上的 ServerPlayer，本地的 peer 把 S2C 直接送進客戶端 UI。`AiDispatch` 處理 REFRESH、CONFIG_*、MODELS、CLEAR、UNDO、IMAGE_CHUNK、ASK，兩邊共用。所以 CLI（grok/claude/codex）、KB gateway、`lunchtime-kb-mcp`、BM25、session resume、壓縮、同名異模組、清空／復原都一樣。
+- 資料放在 `<gameDir>/config/lunchtime-ai/local/`。第一次會從上一層（單人世界設定）複製 `config.json` 和自訂 FAQ。後端與 CLI 路徑都在設定分頁改，存到本地 config。白名單在本地模式下不適用。
+- 知識庫：掃描客戶端 `mods/` 的 jar，包含 lang、配方、標籤、戰利品、ponder、FAQ。快照與模組指紋寫在 `local/kb/`。記憶體索引每次進服重建，約 1 秒多。
+- 配方：1.21.1 進服時與 `/reload` 後，伺服器仍會用 `ClientboundUpdateRecipesPacket` 同步完整配方表。`RecipesUpdatedEvent` 會抓下快照（`ClientRecipes`），再用 `KnowledgeIndex.mergeSyncedRecipes` 合併：
+  - 兩邊都有的配方：沿用 jar 版本，因為它保留 `#tag` 食材。
+  - 伺服器沒有的配方：移除，例如條件關掉的、資料包或 KubeJS 刪掉的。
+  - 伺服器獨有的配方：加入，例如原版 minecraft jar 的配方、執行期才產生的配方。vanilla 類型排在前面。
+
+  `/reload` 後會重建索引。
+- 誠實降級：
+  - 伺服器端資料包改動的戰利品表、進度、標籤，本地看不到。本地只讀 jar 裡的 JSON。
+  - 同步來的配方，食材如果不是單一標籤，只記第一個符合的物品。
+  - 原版物品沒有 zh_tw 名稱索引：minecraft jar 不在 `mods/`，伺服器模式也是這樣。
+
+伺服器端新增 `serverAiEnabled`（預設 true）：設成 false 時，伺服器對 2.6.0 以上的客戶端回 `serverAi=false`，玩家會自動改用本地。

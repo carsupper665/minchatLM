@@ -53,15 +53,19 @@ public final class SessionStore {
     }
 
     public static synchronized PlayerSession get(ServerPlayer player) {
-        String key = player.getUUID().toString();
+        return get(player.getUUID(), player.getGameProfile().getName());
+    }
+
+    public static synchronized PlayerSession get(UUID uuid, String name) {
+        String key = uuid.toString();
         PlayerSession s = MAP.get(key);
         if (s == null) {
             s = new PlayerSession();
             s.playerUuid = key;
-            s.playerName = player.getGameProfile().getName();
+            s.playerName = name == null ? "" : name;
             MAP.put(key, s);
-        } else {
-            s.playerName = player.getGameProfile().getName();
+        } else if (name != null && !name.isBlank()) {
+            s.playerName = name;
         }
         s.rollDaily(PlayerSession.today(AiConfig.get()));
         return s;

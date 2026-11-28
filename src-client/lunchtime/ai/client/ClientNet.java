@@ -21,22 +21,48 @@ public final class ClientNet {
         return AiChannels.hasPlayChannel(conn, AiC2S.TYPE.id());
     }
 
+    /** true when asks can go somewhere: the local brain, or a server channel in SERVER/PROBING mode. */
+    public static boolean available() {
+        if (AiMode.isLocal()) return LocalBrain.running();
+        AiMode.State st = AiMode.state();
+        if (st == AiMode.State.UNAVAILABLE) return false;
+        return serverHasUiChannel();
+    }
+
+    private static String unavailableText() {
+        String r = AiMode.reason();
+        return r == null || r.isBlank() ? "目前沒有可用的 AI（伺服器沒有 Lunchtime AI，本地模式也未啟動）。" : "目前沒有可用的 AI：" + r;
+    }
+
+    /** Route one request to the local brain or the server. */
+    private static boolean dispatch(AiC2S p) {
+        if (AiMode.isLocal()) {
+            LocalBrain.handle(p);
+            return true;
+        }
+        if (AiMode.state() != AiMode.State.UNAVAILABLE && serverHasUiChannel()) {
+            PacketDistributor.sendToServer(p);
+            return true;
+        }
+        ClientState.lastError = unavailableText();
+        return false;
+    }
+
     public static void refresh() {
-        if (!serverHasUiChannel()) {
-            ClientState.serverHasChannel = false;
-            ClientState.lastError = "這個伺服器沒有 Lunchtime AI，或頻道未協商。你仍可用原版 /ai（若伺服器有裝）。";
-            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] refresh skipped: no play channel");
-            ClientState.ensureSampleIfEmpty();
+        if (AiMode.state() == AiMode.State.OFF && Minecraft.getInstance().getConnection() != null) {
+            AiMode.onLogin(); // first open before the login hook ran (should not happen)
             return;
         }
-        ClientState.serverHasChannel = true;
-        LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] sending refresh");
-        PacketDistributor.sendToServer(AiC2S.refresh());
+        if (AiMode.state() == AiMode.State.PROBING) return; // probe already asked for STATUS
+        ClientState.serverHasChannel = serverHasUiChannel();
+        LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] refresh via {}", AiMode.state());
+        dispatch(AiC2S.refresh());
     }
 
     public static void sendAsk(String text, List<ClientState.Attachment> images) {
-        if (!serverHasUiChannel()) {
-            ClientState.lastError = "沒有與伺服器的 AI 頻道，無法從視窗送出。";
+        if (!available()) {
+            ClientState.lastError = AiMode.state() == AiMode.State.PROBING
+                    ? "正在偵測伺服器 AI，請稍候再送出。" : unavailableText();
             return;
         }
         int req = ClientState.nextRequestId++;
@@ -51,76 +77,67 @@ public final class ClientNet {
                     int to = Math.min(data.length, from + AiC2S.MAX_CHUNK);
                     byte[] part = new byte[to - from];
                     System.arraycopy(data, from, part, 0, part.length);
-                    PacketDistributor.sendToServer(AiC2S.chunk(req, slot, i, total, att.mime, part));
+                    dispatch(AiC2S.chunk(req, slot, i, total, att.mime, part));
                 }
                 LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] sent image slot={} name={} bytes={} chunks={}",
                         slot, att.name, data.length, total);
             }
         }
         byte[] recipeCtx = recipeContextBytes(text);
-        PacketDistributor.sendToServer(new AiC2S(AiC2S.ASK, req, text == null ? "" : text, count, 0, 0, "", recipeCtx));
         ClientState.awaiting = true;
         ClientState.add("user", text + (count > 0 ? "\n（附上 " + count + " 張圖片）" : ""));
+        dispatch(new AiC2S(AiC2S.ASK, req, text == null ? "" : text, count, 0, 0, "", recipeCtx));
     }
 
     public static void requestConfig() {
-        if (!serverHasUiChannel()) {
-            ClientState.lastError = "這個伺服器沒有 Lunchtime AI，無法讀取設定。";
-            return;
-        }
-        PacketDistributor.sendToServer(AiC2S.configGet());
+        if (AiMode.state() == AiMode.State.PROBING) return;
+        dispatch(AiC2S.configGet());
     }
 
-    /** Ask the server to re-read config.json from disk, then push a snapshot. */
+    /** Ask the brain to re-read config.json from disk, then push a snapshot. */
     public static void requestConfigReload() {
-        if (!serverHasUiChannel()) {
-            ClientState.lastError = "這個伺服器沒有 Lunchtime AI，無法讀取設定。";
-            return;
-        }
-        PacketDistributor.sendToServer(AiC2S.configReload());
+        dispatch(AiC2S.configReload());
     }
 
     public static void saveConfig(String json) {
-        if (!serverHasUiChannel()) {
-            ClientState.lastError = "沒有與伺服器的 AI 頻道，無法儲存設定。";
-            return;
-        }
-        PacketDistributor.sendToServer(AiC2S.configSet(json));
+        dispatch(AiC2S.configSet(json));
     }
 
     public static void testConfig() {
-        if (!serverHasUiChannel()) {
-            ClientState.lastError = "沒有與伺服器的 AI 頻道，無法測試連線。";
-            return;
-        }
         ClientState.configTestPending = true;
-        PacketDistributor.sendToServer(AiC2S.configTest());
+        if (!dispatch(AiC2S.configTest())) ClientState.configTestPending = false;
     }
 
     public static void requestModels(String json) {
-        if (!serverHasUiChannel()) return;
-        PacketDistributor.sendToServer(AiC2S.models(json));
+        if (!available()) return;
+        dispatch(AiC2S.models(json));
     }
 
     public static void clearSession() {
-        if (!serverHasUiChannel()) {
-            ClientState.lastError = "沒有與伺服器的 AI 頻道，無法清空對話。";
-            return;
-        }
-        PacketDistributor.sendToServer(AiC2S.clear());
+        dispatch(AiC2S.clear());
     }
 
     public static void undoClear() {
-        if (!serverHasUiChannel()) {
-            ClientState.lastError = "沒有與伺服器的 AI 頻道，無法復原對話。";
-            return;
-        }
-        PacketDistributor.sendToServer(AiC2S.undo());
+        dispatch(AiC2S.undo());
     }
 
+    /** Payload from the server network channel. */
     public static void onS2C(AiS2C payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             ClientState.serverHasChannel = true;
+            if (AiMode.state() == AiMode.State.PROBING) {
+                if (payload.kind == AiS2C.STATUS) AiMode.onProbeStatus(payload.text);
+                else if (payload.kind == AiS2C.ERROR) AiMode.onProbeError(payload.text);
+            }
+            // In local mode (or before a decision) the server is not our AI source.
+            if (AiMode.state() != AiMode.State.SERVER) return;
+            apply(payload);
+        });
+    }
+
+    /** Apply one payload to the UI state (server channel or local brain). Main thread. */
+    public static void apply(AiS2C payload) {
+        {
             switch (payload.kind) {
                 case AiS2C.STATUS -> ClientState.statusJson = payload.text;
                 case AiS2C.HISTORY -> ClientState.applyHistory(payload.text);
@@ -154,7 +171,7 @@ public final class ClientNet {
             if (Minecraft.getInstance().screen instanceof AdvisorScreen screen) {
                 screen.onData();
             }
-        });
+        }
     }
 
     /** Live EMI/recipe-manager dump for how-to questions, or empty. */

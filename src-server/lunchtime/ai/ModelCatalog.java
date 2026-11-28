@@ -49,21 +49,19 @@ public final class ModelCatalog {
     private ModelCatalog() {}
 
     public static void fetchAsync(ServerPlayer player, String queryJson) {
-        if (!ConfigService.canEdit(player)) {
-            AiChannels.send(player, AiS2C.models(GSON.toJson(statusJson("需要管理者權限（OP 或單人世界開檔玩家）才能讀取模型清單。",
+        fetchAsync(ServerPeer.of(player), queryJson);
+    }
+
+    public static void fetchAsync(AiPeer player, String queryJson) {
+        if (!player.canEdit()) {
+            player.send(AiS2C.models(GSON.toJson(statusJson("需要管理者權限（OP 或單人世界開檔玩家）才能讀取模型清單。",
                     "", List.of(), List.of(), false))));
             return;
         }
-        UUID id = player.getUUID();
-        MinecraftServer server = player.server;
         final String q = queryJson == null ? "" : queryJson;
         ConfigService.worker().execute(() -> {
             JsonObject out = fetchNow(q);
-            server.execute(() -> {
-                ServerPlayer online = server.getPlayerList().getPlayer(id);
-                if (online == null) return;
-                AiChannels.send(online, AiS2C.models(GSON.toJson(out)));
-            });
+            player.runMain(() -> player.send(AiS2C.models(GSON.toJson(out))));
         });
     }
 

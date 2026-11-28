@@ -56,6 +56,8 @@ public final class SettingsView {
     String resolvedCli = "";
     boolean canEdit;
     boolean integrated;
+    /** Settings belong to the client-side local brain (2.6.0 本地模式). */
+    boolean local;
     boolean loaded;
     boolean dirty;
     String addName = "";
@@ -193,6 +195,15 @@ public final class SettingsView {
                 focused = "";
                 return "";
             }
+            if (id.startsWith("aimode:")) {
+                String m = id.substring(7);
+                focused = "";
+                if (!m.equals(ClientDisplay.aiMode())) {
+                    ClientDisplay.setAiMode(m);
+                    AiMode.preferenceChanged();
+                }
+                return "aimode";
+            }
             if (id.startsWith("win:")) {
                 ClientDisplay.setWindowScale(Float.parseFloat(id.substring(4)));
                 focused = "";
@@ -308,7 +319,10 @@ public final class SettingsView {
 
     public void load(String json, boolean force) {
         if (!force && dirty) return;
-        if (json == null || json.isBlank()) return;
+        if (json == null || json.isBlank()) {
+            if (force) { loaded = false; canEdit = false; local = false; dirty = false; }
+            return;
+        }
         try {
             JsonObject o = JsonParser.parseString(json).getAsJsonObject();
             canEdit = bool(o, "canEdit", false);
@@ -333,6 +347,7 @@ public final class SettingsView {
             whitelistEnabled = bool(o, "whitelistEnabled", whitelistEnabled);
             resolvedCli = str(o, "resolvedCli", "");
             integrated = bool(o, "integrated", false);
+            local = bool(o, "local", false);
             whitelist.clear();
             if (o.has("whitelist") && o.get("whitelist").isJsonArray()) {
                 JsonArray arr = o.getAsJsonArray("whitelist");
@@ -441,7 +456,13 @@ public final class SettingsView {
         UiPx.scissor(g, x, y, w, Math.max(1, formH));
 
         if (!loaded) {
-            cy = drawWrapped(g, "顯示設定可立即調整。正在向伺服器確認管理者權限…",
+            cy = drawWrapped(g, AiMode.state() == AiMode.State.UNAVAILABLE
+                            ? "目前沒有可用的 AI：" + AiMode.reason()
+                            : "顯示設定可立即調整。正在讀取 AI 設定（" + AiMode.label() + "）…",
+                    cx, cy, cw, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
+            cy += 4;
+        } else if (local) {
+            cy = drawWrapped(g, "本地模式：AI 在你這台電腦上執行（用你自己的 CLI 與登入）。下方 AI 設定存於 config/lunchtime-ai/local/config.json，儲存後立即生效。",
                     cx, cy, cw, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_DIM);
             cy += 4;
         } else if (canEdit && integrated) {
@@ -455,6 +476,13 @@ public final class SettingsView {
         }
 
         cy += 8;
+        cy = section(g, cx, cy, cw, "AI 模式（僅此裝置）");
+        cy = pills(g, cx, cy, cw, "AI 來源", "aimode",
+                ClientDisplay.AI_MODES, ClientDisplay.AI_MODE_LABELS, ClientDisplay.aiMode(), mx, my);
+        cy = drawWrapped(g, "目前：" + AiMode.label() + (AiMode.reason().isBlank() ? "" : "　" + AiMode.reason())
+                        + "。自動＝伺服器有提供就用伺服器，沒有就在本機執行。",
+                cx, cy, cw, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
+        cy += 8;
         cy = section(g, cx, cy, cw, "顯示（僅此裝置，立即生效）");
         cy = pills(g, cx, cy, cw, "視窗大小", "win",
                 toIds(ClientDisplay.WINDOW_SCALES), ClientDisplay.WINDOW_LABELS,
@@ -467,7 +495,7 @@ public final class SettingsView {
                 ClientDisplay.family(), mx, my);
         cy += 8;
 
-        if (!canEdit) {
+        if (!canEdit && loaded) {
             cy = drawWrapped(g, "伺服器 AI 設定僅管理者（OP 等級 2 以上，單人世界開檔玩家視為管理者）可查看與修改。",
                     cx, cy, cw, UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
             cy += 8;
@@ -530,6 +558,7 @@ public final class SettingsView {
         rightBottom = numCell(g, cx + col + 12, rowY, col, "compactMaxTokens", "壓縮門檻（token，0=用%）", compactMaxTokens);
         cy = Math.max(leftBottom, rightBottom);
         cy += 8;
+        if (!local) {
         cy = section(g, cx, cy, cw, "白名單");
         cy = checkbox(g, cx, cy, cw, "whitelistEnabled", "啟用白名單（關閉後所有人可用）", whitelistEnabled, mx, my);
         int addBtnW = Math.max(fieldBoxH() + 8, UiFonts.width("加入", UiFonts.Style.REGULAR, UiTheme.BODY) + 24);
@@ -583,6 +612,7 @@ public final class SettingsView {
             }
         }
         cy += rowGap();
+        } // !local whitelist
         } // canEdit server fields
         if (canEdit && (testing || testOk != null)) {
             cy = section(g, cx, cy, cw, "連線測試");

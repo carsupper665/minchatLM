@@ -38,6 +38,12 @@ public final class ConversationStore {
 
     private ConversationStore() {}
 
+    /** Drop in-memory caches when the storage root changes (integrated server ↔ client local brain). */
+    public static synchronized void resetCache() {
+        MAP.clear();
+        UNDO.clear();
+    }
+
     public static Path dir() {
         return AiConfig.root().resolve("conversations");
     }

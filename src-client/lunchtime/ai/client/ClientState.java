@@ -163,4 +163,18 @@ public final class ClientState {
 
     /** Kept so older call sites compile; does not seed any demo content. */
     public static void ensureSampleIfEmpty() {}
+
+    /** Forget everything that belonged to the previous AI source (server ↔ local switch, disconnect). */
+    public static void resetForNewSource() {
+        history.clear();
+        statusJson = "{}";
+        configJson = "";
+        configSeq++;
+        configTestJson = "";
+        configTestPending = false;
+        modelsJson = "";
+        awaiting = false;
+        lastError = "";
+        undoUntilMs = 0;
+    }
 }

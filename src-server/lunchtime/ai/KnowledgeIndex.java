@@ -188,6 +188,15 @@ public final class KnowledgeIndex {
     public void setStatus(String s) { this.status = s; }
 
     public static KnowledgeIndex load(Path modsDir, Path faqDir) {
+        return load(modsDir, faqDir, null);
+    }
+
+    /** Note returned by the pre-finish hook of {@link #load(Path, Path, java.util.function.Function)}. */
+    public String augmentNote = "";
+
+    /** @param beforeFinish runs after jar/FAQ scan and before maps/facts are finalised. */
+    public static KnowledgeIndex load(Path modsDir, Path faqDir,
+                                      java.util.function.Function<KnowledgeIndex, String> beforeFinish) {
         KnowledgeIndex idx = new KnowledgeIndex();
         idx.addStaticSynonyms();
         if (modsDir != null && Files.isDirectory(modsDir)) {
@@ -196,6 +205,14 @@ public final class KnowledgeIndex {
             } catch (Exception ignored) {}
         }
         if (faqDir != null) idx.indexFaqDir(faqDir);
+        if (beforeFinish != null) {
+            try {
+                String n = beforeFinish.apply(idx);
+                idx.augmentNote = n == null ? "" : n;
+            } catch (Exception e) {
+                idx.augmentNote = "同步配方合併失敗：" + e;
+            }
+        }
         idx.finish();
         return idx;
     }
@@ -206,17 +223,7 @@ public final class KnowledgeIndex {
             if (!info.en.isBlank()) addSyn(info.en, info.id, info.zh);
             addSyn(info.id, info.zh, info.en);
         }
-        recipesByResult.clear();
-        recipesByIngredient.clear();
-        for (RecipeInfo r : recipes) {
-            if (r.result != null && !r.result.isBlank()) {
-                recipesByResult.computeIfAbsent(r.result, k -> new ArrayList<>()).add(r);
-            }
-            for (String ing : r.ingredients) {
-                if (ing == null || ing.isBlank()) continue;
-                recipesByIngredient.computeIfAbsent(ing, k -> new ArrayList<>()).add(r);
-            }
-        }
+        rebuildRecipeMaps();
         chunkDf = new int[chunks.size()];
         Map<String, Integer> df = new HashMap<>();
         for (int i = 0; i < chunks.size(); i++) {
@@ -232,6 +239,90 @@ public final class KnowledgeIndex {
     }
 
     private Map<String, Integer> termDf = new HashMap<>();
+
+    private void rebuildRecipeMaps() {
+        recipesByResult.clear();
+        recipesByIngredient.clear();
+        for (RecipeInfo r : recipes) {
+            if (r.result != null && !r.result.isBlank()) {
+                recipesByResult.computeIfAbsent(r.result, k -> new ArrayList<>()).add(r);
+            }
+            for (String ing : r.ingredients) {
+                if (ing == null || ing.isBlank()) continue;
+                recipesByIngredient.computeIfAbsent(ing, k -> new ArrayList<>()).add(r);
+            }
+        }
+    }
+
+    /** "data/ns/recipe(s)/path.json" → "ns:path"; "" if the source is not a datapack recipe path. */
+    public static String recipeIdOf(String source) {
+        if (source == null) return "";
+        String s = source.replace('\\', '/');
+        int d = s.indexOf("data/");
+        if (d < 0) return "";
+        String rest = s.substring(d + 5);
+        int slash = rest.indexOf('/');
+        if (slash <= 0) return "";
+        String ns = rest.substring(0, slash);
+        String after = rest.substring(slash + 1);
+        String path;
+        if (after.startsWith("recipe/")) path = after.substring(7);
+        else if (after.startsWith("recipes/")) path = after.substring(8);
+        else return "";
+        if (path.endsWith(".json")) path = path.substring(0, path.length() - 5);
+        return ns + ":" + path;
+    }
+
+    /** Result of {@link #mergeSyncedRecipes}. */
+    public static final class MergeStats {
+        public int synced, kept, added, dropped;
+        @Override public String toString() {
+            return "伺服器同步配方 " + synced + "（沿用模組檔 " + kept + "、新增 " + added + "、移除伺服器沒有的 " + dropped + "）";
+        }
+    }
+
+    /**
+     * Client local mode: merge the recipe list the connected server synced to this client
+     * (1.21.1 still sends every recipe on join / reload). Jar recipes keep their richer
+     * ingredient data (tags); recipes the server does not have (disabled by conditions,
+     * removed by datapacks/KubeJS) are dropped; server-only recipes are added.
+     * Call before the index is published (not thread-safe).
+     *
+     * @param synced recipe id → info; ids look like "ns:path"
+     */
+    public MergeStats mergeSyncedRecipes(Map<String, RecipeInfo> synced) {
+        MergeStats st = new MergeStats();
+        if (synced == null || synced.isEmpty()) return st;
+        st.synced = synced.size();
+        Set<String> seen = new HashSet<>();
+        List<RecipeInfo> next = new ArrayList<>(recipes.size() + synced.size());
+        for (RecipeInfo r : recipes) {
+            String id = recipeIdOf(r.source);
+            if (id.isEmpty()) { next.add(r); continue; } // non-datapack sources stay
+            if (synced.containsKey(id)) {
+                if (seen.add(id)) { next.add(r); st.kept++; }
+            } else {
+                st.dropped++;
+            }
+        }
+        // Server-only recipes. Vanilla-type ones (minecraft jar recipes such as smelting a potato,
+        // never present in the mods folder) go first so get_recipe shows the basic way before mod variants.
+        List<RecipeInfo> vanillaFirst = new ArrayList<>();
+        for (Map.Entry<String, RecipeInfo> e : synced.entrySet()) {
+            if (seen.contains(e.getKey())) continue;
+            RecipeInfo r = e.getValue();
+            if (r == null || r.result == null || r.result.isBlank() || r.ingredients.isEmpty()) continue;
+            if (r.type != null && r.type.startsWith("minecraft:")) vanillaFirst.add(r);
+            else next.add(r);
+            st.added++;
+        }
+        next.addAll(0, vanillaFirst);
+        recipes.clear();
+        recipes.addAll(next);
+        rebuildRecipeMaps();
+        status = "物品 " + items.size() + "、配方 " + recipes.size() + "、知識片段 " + chunks.size();
+        return st;
+    }
 
     public void indexJar(Path jar) {
         try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {

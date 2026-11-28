@@ -34,8 +34,20 @@ public final class ClientDisplay {
     public String fontFamily = FAMILY_MINECRAFT;
     /** Recipe column width in GUI pixels. 0 = auto (max of 176 and the open book's widest card). */
     public int recipePanelGuiW = 0;
+    /** 2.6.0 AI 模式：auto（預設：伺服器沒提供就本地）／local（強制本地）／server（強制伺服器）。 */
+    public String aiMode = "auto";
+
+    public static final String[] AI_MODES = {"auto", "local", "server"};
+    public static final String[] AI_MODE_LABELS = {"自動（預設）", "強制本地", "強制伺服器"};
 
     private ClientDisplay() {}
+
+    public static String aiMode() { return INSTANCE.aiMode; }
+
+    public static void setAiMode(String v) {
+        INSTANCE.aiMode = v;
+        save();
+    }
 
     public static ClientDisplay get() { return INSTANCE; }
 
@@ -56,6 +68,7 @@ public final class ClientDisplay {
             if (o.has("fontSize")) INSTANCE.fontSize = o.get("fontSize").getAsInt();
             if (o.has("fontFamily")) INSTANCE.fontFamily = o.get("fontFamily").getAsString();
             if (o.has("recipePanelGuiW")) INSTANCE.recipePanelGuiW = o.get("recipePanelGuiW").getAsInt();
+            if (o.has("aiMode")) INSTANCE.aiMode = o.get("aiMode").getAsString();
             INSTANCE.sanitize();
         } catch (Exception e) {
             LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] display prefs load failed: {}", e.toString());
@@ -72,6 +85,7 @@ public final class ClientDisplay {
             o.addProperty("fontSize", INSTANCE.fontSize);
             o.addProperty("fontFamily", INSTANCE.fontFamily);
             o.addProperty("recipePanelGuiW", INSTANCE.recipePanelGuiW);
+            o.addProperty("aiMode", INSTANCE.aiMode);
             Files.writeString(p, GSON.toJson(o), StandardCharsets.UTF_8);
         } catch (Exception e) {
             LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] display prefs save failed: {}", e.toString());
@@ -99,6 +113,7 @@ public final class ClientDisplay {
         boolean ok = false;
         for (String k : FAMILIES) if (k.equals(f)) { ok = true; break; }
         fontFamily = ok ? f : FAMILY_MINECRAFT;
+        if (aiMode == null || !java.util.Arrays.asList(AI_MODES).contains(aiMode)) aiMode = "auto";
         if (recipePanelGuiW < 0) recipePanelGuiW = 0;
         if (recipePanelGuiW > 0 && recipePanelGuiW < 120) recipePanelGuiW = 120;
         if (recipePanelGuiW > 640) recipePanelGuiW = 640;

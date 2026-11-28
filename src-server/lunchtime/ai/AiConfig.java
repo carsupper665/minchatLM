@@ -69,6 +69,11 @@ public class AiConfig {
     public String dailyCapZone = "Asia/Taipei";
     public int topK = 8;
     public boolean whitelistEnabled = true;
+    /**
+     * Dedicated/LAN server only: false = this server does not provide AI. Clients with
+     * 2.6.0+ then switch to their own local brain (auto mode) instead of asking the server.
+     */
+    public boolean serverAiEnabled = true;
     /** Max compressed image size accepted from a client (bytes). */
     public int maxImageBytes = 1500000;
     /** Longest edge after server-side downscale. */
@@ -89,7 +94,12 @@ public class AiConfig {
     }
 
     public static void load(Path gameDir) {
-        root = gameDir.toAbsolutePath().normalize().resolve("config").resolve("lunchtime-ai");
+        loadAt(gameDir.toAbsolutePath().normalize().resolve("config").resolve("lunchtime-ai"));
+    }
+
+    /** Load (or create) config.json under an explicit root; used by the client-side local brain. */
+    public static synchronized void loadAt(Path rootDir) {
+        root = rootDir.toAbsolutePath().normalize();
         try {
             Files.createDirectories(root);
             Files.createDirectories(root.resolve("faq"));

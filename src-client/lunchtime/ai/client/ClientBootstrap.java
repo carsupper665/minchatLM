@@ -19,6 +19,8 @@ public final class ClientBootstrap {
         modBus.addListener(ClientEvents::onRegisterKeys);
         ClientEvents.init();
         ClientDisplay.load();
+        // An integrated server (singleplayer/LAN) must own the brain statics; stop the local brain first.
+        lunchtime.ai.ServerEvents.beforeServerStart = LocalBrain::stop;
         ModLoadingContext.get().registerExtensionPoint(
                 IConfigScreenFactory.class,
                 () -> (container, parent) -> new AdvisorScreen(parent, 2));

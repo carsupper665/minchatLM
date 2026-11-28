@@ -4,7 +4,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
+import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RecipesUpdatedEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -21,6 +23,30 @@ public final class ClientEvents {
         inited = true;
         NeoForge.EVENT_BUS.addListener(ClientEvents::onTick);
         NeoForge.EVENT_BUS.addListener(ClientEvents::onKey);
+        NeoForge.EVENT_BUS.addListener(ClientEvents::onLoggingIn);
+        NeoForge.EVENT_BUS.addListener(ClientEvents::onLoggingOut);
+        NeoForge.EVENT_BUS.addListener(ClientEvents::onRecipes);
+    }
+
+    public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
+        try { AiMode.onLogin(); } catch (Throwable t) {
+            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] mode detection failed: {}", t.toString());
+        }
+    }
+
+    public static void onLoggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
+        try { AiMode.onLogout(); } catch (Throwable t) {
+            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] local brain stop failed: {}", t.toString());
+        }
+    }
+
+    public static void onRecipes(RecipesUpdatedEvent event) {
+        try {
+            ClientRecipes.capture(event.getRecipeManager());
+            LocalBrain.onRecipesUpdated();
+        } catch (Throwable t) {
+            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] recipe snapshot failed: {}", t.toString());
+        }
     }
 
     public static void onRegisterKeys(RegisterKeyMappingsEvent event) {
@@ -53,6 +79,7 @@ public final class ClientEvents {
         if (OPEN != null) {
             while (OPEN.consumeClick()) { /* ignore */ }
         }
+        AiMode.tick();
     }
 
     private static void toggle(Minecraft mc) {

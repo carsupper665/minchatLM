@@ -299,6 +299,13 @@ public class AdvisorScreen extends Screen {
         if (composerBox != null) syncComposerBox();
     }
 
+    /** AiMode switched source: reload settings from the new brain when that tab is open. */
+    public void onModeChanged() {
+        onData();
+        AiMode.State st = AiMode.state();
+        if (tab == 2 && (st == AiMode.State.SERVER || st == AiMode.State.LOCAL)) ClientNet.requestConfig();
+    }
+
     public void onData() {
         if (seenConfigSeq != ClientState.configSeq) {
             seenConfigSeq = ClientState.configSeq;
@@ -446,6 +453,7 @@ public class AdvisorScreen extends Screen {
         if (showSettingsTab()) {
             drawTab(g, tabSetX, tabY, tabW, tabH, "設定", tab == 2, hover == HIT_TAB_SET);
         }
+        renderModeBadge(g);
         if (tab == 0) renderClearControls(g, mx, my);
 
         if (tab == 0) renderChat(g, mx, my);
@@ -628,19 +636,51 @@ public class AdvisorScreen extends Screen {
         }
     }
 
+    private static String modePrefLabel() {
+        String p = ClientDisplay.aiMode();
+        for (int i = 0; i < ClientDisplay.AI_MODES.length; i++) {
+            if (ClientDisplay.AI_MODES[i].equals(p)) return ClientDisplay.AI_MODE_LABELS[i];
+        }
+        return p;
+    }
+
+    /** Small pill after the tabs: 伺服器 / 本地 / 偵測中… / 無 AI. */
+    private void renderModeBadge(GuiGraphics g) {
+        String text = "● " + AiMode.label();
+        int w = UiFonts.width(text, UiFonts.Style.REGULAR, UiTheme.META) + 18;
+        int h = tabH;
+        int x = (showSettingsTab() ? tabSetX : tabStatX) + tabW + 12;
+        int limit = tab == 0 ? clearBtnX - 8 : px + pw - 16;
+        if (x + w > limit) return; // too narrow; the 狀態 tab still shows the mode
+        int color = switch (AiMode.state()) {
+            case LOCAL -> 0xFF7FC8A9;
+            case SERVER -> 0xFF8AB4F8;
+            case PROBING -> 0xFFE0C068;
+            default -> 0xFFE08080;
+        };
+        UiDraw.rounded(g, x, tabY, w, h, Math.max(8, h / 2), 0xFF2A2C38); // opaque: blend state may be off here
+        int ty = tabY + Math.max(0, (h - UiFonts.lineHeight(UiFonts.Style.REGULAR, UiTheme.META)) / 2);
+        UiFonts.draw(g, text, x + 9, ty, UiFonts.Style.REGULAR, UiTheme.META, color);
+    }
+
     private void renderStatus(GuiGraphics g) {
         UiPx.scissor(g, bodyX, bodyY, bodyW + 10, bodyH);
+        int y = bodyY + 8 - scroll;
+        y = line(g, y, "模式：" + AiMode.label() + "（設定：" + modePrefLabel() + "）", UiFonts.Style.BOLD, UiTheme.ACCENT);
+        if (!AiMode.reason().isBlank()) y = line(g, y, AiMode.reason(), UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
         JsonObject o;
         try {
             o = JsonParser.parseString(ClientState.statusJson).getAsJsonObject();
+            if (!o.has("tokensUsed")) throw new IllegalStateException("no status yet");
         } catch (Exception e) {
-            UiFonts.draw(g, "尚未收到伺服器狀態（開著視窗時會自動刷新）。",
-                    bodyX, bodyY + 12 - scroll, UiFonts.Style.REGULAR, UiTheme.BODY, UiTheme.TEXT_DIM);
+            line(g, y, AiMode.isLocal() ? "本地 AI 啟動中…" : "尚未收到伺服器狀態（開著視窗時會自動刷新）。",
+                    UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
             g.disableScissor();
             maxScroll = 0;
             return;
         }
-        int y = bodyY + 8 - scroll;
+        String kb = s(o, "knowledge");
+        if (!kb.isBlank()) y = line(g, y, "知識庫：" + kb, UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
         String backend = s(o, "backendLabel");
         if (backend.isBlank()) backend = s(o, "backend");
         if (!backend.isBlank()) {
@@ -1491,6 +1531,11 @@ public class AdvisorScreen extends Screen {
         if ("display".equals(action)) {
             relayout(true);
             toast("顯示設定已套用。", 1200);
+            return;
+        }
+        if ("aimode".equals(action)) {
+            relayout(true);
+            toast("AI 模式：" + AiMode.label(), 1600);
             return;
         }
         if ("save".equals(action)) {

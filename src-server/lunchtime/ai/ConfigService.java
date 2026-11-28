@@ -31,13 +31,18 @@ public final class ConfigService {
         return Whitelist.isManager(player);
     }
 
-    public static String snapshotJson(ServerPlayer player) {
+    public static String snapshotJson(ServerPlayer player) { return snapshotJson(ServerPeer.of(player)); }
+    public static String apply(ServerPlayer player, String json) { return apply(ServerPeer.of(player), json); }
+    public static void testAsync(ServerPlayer player) { testAsync(ServerPeer.of(player)); }
+
+    public static String snapshotJson(AiPeer player) {
         AiConfig c = AiConfig.get();
         JsonObject o = new JsonObject();
-        boolean edit = canEdit(player);
+        boolean edit = player.canEdit();
         o.addProperty("canEdit", edit);
-        MinecraftServer server = ServerEvents.server();
-        o.addProperty("integrated", server != null && !server.isDedicatedServer());
+        o.addProperty("local", player.local());
+        MinecraftServer server = player.local() ? null : ServerEvents.server();
+        o.addProperty("integrated", player.integrated());
         if (!edit) {
             return GSON.toJson(o);
         }
@@ -59,9 +64,10 @@ public final class ConfigService {
         o.addProperty("compactRemainderPercent", c.compactRemainderPercent);
         o.addProperty("compactMaxTokens", c.compactMaxTokens);
         o.addProperty("timeoutSeconds", c.timeoutSeconds);
-        o.addProperty("whitelistEnabled", Whitelist.isEnabled());
+        o.addProperty("serverAiEnabled", c.serverAiEnabled);
+        o.addProperty("whitelistEnabled", player.local() ? false : Whitelist.isEnabled());
         JsonArray wl = new JsonArray();
-        for (Whitelist.Entry e : Whitelist.entries()) {
+        for (Whitelist.Entry e : player.local() ? java.util.List.<Whitelist.Entry>of() : Whitelist.entries()) {
             JsonObject row = new JsonObject();
             row.addProperty("name", e.name == null ? "" : e.name);
             row.addProperty("uuid", e.uuid == null ? "" : e.uuid);
@@ -80,8 +86,8 @@ public final class ConfigService {
         return GSON.toJson(o);
     }
 
-    public static String apply(ServerPlayer player, String json) {
-        if (!canEdit(player)) {
+    public static String apply(AiPeer player, String json) {
+        if (!player.canEdit()) {
             return "需要管理者權限（OP 等級 2 以上）才能更改設定。";
         }
         JsonObject o;
@@ -109,16 +115,23 @@ public final class ConfigService {
         if (has(o, "compactRemainderPercent")) c.compactRemainderPercent = num(o, "compactRemainderPercent", c.compactRemainderPercent);
         if (has(o, "compactMaxTokens")) c.compactMaxTokens = num(o, "compactMaxTokens", c.compactMaxTokens);
         if (has(o, "timeoutSeconds")) c.timeoutSeconds = num(o, "timeoutSeconds", c.timeoutSeconds);
+        if (has(o, "serverAiEnabled") && !player.local()) {
+            try { c.serverAiEnabled = o.get("serverAiEnabled").getAsBoolean(); } catch (Exception ignored) {}
+        }
         c.sanitize();
         AiConfig.save();
 
+        if (player.local()) {
+            LunchtimeAi.LOGGER.info("[lunchtime-ai] local config saved backend={} cliPath={}", c.backend, c.cliPath);
+            return "ok";
+        }
+        MinecraftServer server = ServerEvents.server();
         if (has(o, "whitelistEnabled")) {
             Whitelist.setEnabled(o.get("whitelistEnabled").getAsBoolean());
         }
         if (o.has("whitelistAdd") && o.get("whitelistAdd").isJsonPrimitive()) {
             String name = o.get("whitelistAdd").getAsString().trim();
-            if (!name.isBlank()) {
-                MinecraftServer server = player.server;
+            if (!name.isBlank() && server != null) {
                 ServerPlayer online = server.getPlayerList().getPlayerByName(name);
                 UUID uuid = online != null ? online.getUUID() : ServerEvents.offlineUuid(name);
                 String stored = online != null ? online.getGameProfile().getName() : name;
@@ -130,24 +143,18 @@ public final class ConfigService {
             if (!q.isBlank()) Whitelist.remove(q);
         }
         LunchtimeAi.LOGGER.info("[lunchtime-ai] config saved by {} backend={} cliPath={} cooldown={} dailyCap={}",
-                player.getGameProfile().getName(), c.backend, c.cliPath, c.cooldownSeconds, c.dailyCap);
+                player.name(), c.backend, c.cliPath, c.cooldownSeconds, c.dailyCap);
         return "ok";
     }
 
-    public static void testAsync(ServerPlayer player) {
-        if (!canEdit(player)) {
-            AiChannels.send(player, AiS2C.configTest(testJson(false, "需要管理者權限才能測試連線。", "", "")));
+    public static void testAsync(AiPeer player) {
+        if (!player.canEdit()) {
+            player.send(AiS2C.configTest(testJson(false, "需要管理者權限才能測試連線。", "", "")));
             return;
         }
-        UUID id = player.getUUID();
-        MinecraftServer server = player.server;
         TEST_WORKER.execute(() -> {
             CliBackend.Probe probe = CliBackend.probe(CliResolver.resolveEx(AiConfig.get()));
-            server.execute(() -> {
-                ServerPlayer online = server.getPlayerList().getPlayer(id);
-                if (online == null) return;
-                AiChannels.send(online, AiS2C.configTest(testJson(probe.ok, probe.detail, probe.version, probe.login)));
-            });
+            player.runMain(() -> player.send(AiS2C.configTest(testJson(probe.ok, probe.detail, probe.version, probe.login))));
         });
     }
 

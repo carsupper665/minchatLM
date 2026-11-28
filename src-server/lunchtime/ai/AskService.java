@@ -67,41 +67,48 @@ public final class AskService {
     public static void ask(MinecraftServer server, ServerPlayer player, String question,
                            List<Pictures.Saved> images, int requestId, boolean vanillaChat,
                            String recipeContext) {
+        ask(ServerPeer.of(player), question, images, requestId, vanillaChat, recipeContext);
+    }
+
+    /** Core ask path shared by the server (ServerPeer) and the client local brain. */
+    public static void ask(AiPeer player, String question,
+                           List<Pictures.Saved> images, int requestId, boolean vanillaChat,
+                           String recipeContext) {
         if (question == null || question.isBlank()) {
             if (images == null || images.isEmpty()) {
-                fail(server, player, requestId, "請輸入問題。用法：/ai <問題>；/ai status 看用量；/ai reset 開新 session。", vanillaChat);
+                fail(player, requestId, "請輸入問題。用法：/ai <問題>；/ai status 看用量；/ai reset 開新 session。", vanillaChat);
                 return;
             }
             question = "請看我附上的圖片，並用繁體中文說明或回答。";
         }
-        if (!Whitelist.allows(player)) {
-            fail(server, player, requestId, Whitelist.denyMessage(), vanillaChat);
+        if (!player.allowed()) {
+            fail(player, requestId, player.denyMessage(), vanillaChat);
             return;
         }
         AiConfig cfg = AiConfig.get();
         List<Pictures.Saved> imgs = images == null ? List.of() : new ArrayList<>(images);
         if (imgs.size() > cfg.maxImagesPerAsk) {
-            fail(server, player, requestId, "一次最多附上 " + cfg.maxImagesPerAsk + " 張圖片。", vanillaChat);
+            fail(player, requestId, "一次最多附上 " + cfg.maxImagesPerAsk + " 張圖片。", vanillaChat);
             return;
         }
         PlayerSession session;
         synchronized (SessionStore.class) {
-            session = SessionStore.get(player);
+            session = SessionStore.get(player.uuid(), player.name());
             session.rollDaily(PlayerSession.today(cfg));
             long now = System.currentTimeMillis();
             if (cfg.cooldownSeconds > 0 && session.lastAskEpochMs > 0
                     && now - session.lastAskEpochMs < cfg.cooldownSeconds * 1000L) {
                 long wait = (cfg.cooldownSeconds * 1000L - (now - session.lastAskEpochMs) + 999) / 1000;
-                fail(server, player, requestId, "冷卻中，請再等 " + wait + " 秒。", vanillaChat);
+                fail(player, requestId, "冷卻中，請再等 " + wait + " 秒。", vanillaChat);
                 return;
             }
             if (cfg.dailyCap > 0 && session.asksToday >= cfg.dailyCap) {
-                fail(server, player, requestId, "今天的提問次數已用完（" + cfg.dailyCap + " 次，時區 " + cfg.dailyCapZone + "）。", vanillaChat);
+                fail(player, requestId, "今天的提問次數已用完（" + cfg.dailyCap + " 次，時區 " + cfg.dailyCapZone + "）。", vanillaChat);
                 return;
             }
             if (!imgs.isEmpty() && cfg.imagesPerDay > 0
                     && session.imagesToday + imgs.size() > cfg.imagesPerDay) {
-                fail(server, player, requestId, "今天的圖片次數已用完（" + session.imagesToday + " / " + cfg.imagesPerDay + "）。", vanillaChat);
+                fail(player, requestId, "今天的圖片次數已用完（" + session.imagesToday + " / " + cfg.imagesPerDay + "）。", vanillaChat);
                 return;
             }
             session.lastAskEpochMs = now;
@@ -109,18 +116,18 @@ public final class AskService {
             session.imagesToday += imgs.size();
             SessionStore.save();
         }
-        final GameContext ctx = GameContext.capture(player);
+        final GameContext ctx = player.capture();
         final String q = question.trim();
         final String recipeCtx = recipeContext == null ? "" : recipeContext;
-        final UUID id = player.getUUID();
+        final UUID id = player.uuid();
         List<String> imageNames = new ArrayList<>();
         for (Pictures.Saved s : imgs) imageNames.add(s.path.getFileName().toString());
         ConversationStore.add(id, "user", q, imageNames);
         int ahead = QUEUE.get();
         String thinking = "正在思考：「" + shorten(q, 40) + "」…"
                 + (imgs.isEmpty() ? "" : "（" + imgs.size() + " 張圖片）")
-                + (ahead > 0 ? "（前面還有 " + ahead + " 則在佇列）" : "（伺服器背景執行，不會卡 TPS）");
-        if (vanillaChat) Chat.info(server, id, thinking);
+                + (ahead > 0 ? "（前面還有 " + ahead + " 則在佇列）" : "（" + (player.local() ? "本機背景執行（本地模式）" : "伺服器背景執行") + "，不會卡 TPS）");
+        if (vanillaChat) player.chatInfo(thinking);
         else pushProgress(player, requestId, "stage", thinking);
         pushStatus(player);
         QUEUE.incrementAndGet();
@@ -130,20 +137,16 @@ public final class AskService {
         worker().execute(() -> {
             try {
                 String[] out = new String[] {"", ""}; // answer, thinking
-                String answer = run(q, ctx, id, imgsFinal, req, out, recipeCtx);
+                String answer = run(q, ctx, player, imgsFinal, req, out, recipeCtx);
                 LunchtimeAi.LOGGER.info("[lunchtime-ai] answer for {} ({} chars): {}", id, answer.length(), shorten(answer, 240));
                 ConversationStore.add(id, "assistant", answer, List.of(), out[1]);
-                if (echoChat) Chat.answer(server, id, answer);
-                ServerPlayer online = server.getPlayerList().getPlayer(id);
-                if (online != null) {
-                    push(online, AiS2C.reply(req, answer));
-                    pushStatus(online);
-                }
+                if (echoChat) player.chatAnswer(answer);
+                push(player, AiS2C.reply(req, answer));
+                pushStatus(player);
             } catch (Exception e) {
                 LunchtimeAi.LOGGER.warn("[lunchtime-ai] ask failed", e);
-                if (echoChat) Chat.error(server, id, "詢問失敗：" + e.getMessage());
-                ServerPlayer online = server.getPlayerList().getPlayer(id);
-                if (online != null) push(online, AiS2C.error(req, "詢問失敗：" + e.getMessage()));
+                if (echoChat) player.chatError("詢問失敗：" + e.getMessage());
+                push(player, AiS2C.error(req, "詢問失敗：" + e.getMessage()));
             } finally {
                 QUEUE.decrementAndGet();
                 SessionStore.save();
@@ -151,8 +154,8 @@ public final class AskService {
         });
     }
 
-    public static String statusOf(ServerPlayer player) {
-        PlayerSession s = SessionStore.get(player);
+    public static String statusOf(AiPeer player) {
+        PlayerSession s = SessionStore.get(player.uuid(), player.name());
         CliResolver.Resolved cli = CliResolver.resolveEx(AiConfig.get());
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
         return s.statusLine(AiConfig.get())
@@ -163,12 +166,12 @@ public final class AskService {
                 + "\n今日圖片：" + s.imagesToday + (AiConfig.get().imagesPerDay > 0 ? " / " + AiConfig.get().imagesPerDay : "");
     }
 
-    public static String reset(ServerPlayer player) {
-        PlayerSession s = SessionStore.get(player);
+    public static String reset(AiPeer player) {
+        PlayerSession s = SessionStore.get(player.uuid(), player.name());
         String old = s.hasGrokSession() ? s.grokSessionId : "無";
         s.resetCliSession();
         SessionStore.save();
-        ConversationStore.add(player.getUUID(), "system", "已重置 CLI session（舊的 " + old + " 不再續用）。", List.of());
+        ConversationStore.add(player.uuid(), "system", "已重置 CLI session（舊的 " + old + " 不再續用）。", List.of());
         String msg = "已為你開一個新的 CLI session（舊的 " + old + " 不再續用）。下一次 /ai 會當成新對話。";
         pushStatus(player);
         return msg;
@@ -179,67 +182,68 @@ public final class AskService {
      * next prompt, and their CLI resume id. Does not touch other players or the KB.
      * A 60s in-memory snapshot can be restored with {@link #undoClear}.
      */
-    public static String clearConversation(ServerPlayer player) {
+    public static String clearConversation(AiPeer player) {
         if (player == null) return "找不到玩家。";
-        ConversationStore.snapshot(player.getUUID());
-        ConversationStore.clear(player.getUUID());
-        PlayerSession s = SessionStore.get(player);
+        ConversationStore.snapshot(player.uuid());
+        ConversationStore.clear(player.uuid());
+        PlayerSession s = SessionStore.get(player.uuid(), player.name());
         String old = s.hasGrokSession() ? s.grokSessionId : "無";
         s.resetCliSession();
         SessionStore.save();
-        String msg = "已清空你目前的對話與 CLI session（舊的 " + old + " 已丟棄，不影響其他玩家或知識庫）。60 秒內可按「復原」或輸入 /ai undo。";
+        String msg = "已清空你目前的對話與 CLI session（舊的 " + old + " 已丟棄，不影響其他玩家或知識庫）。60 秒內可按「復原」" + (player.local() ? "。" : "或輸入 /ai undo。");
         push(player, AiS2C.history("[]"));
         pushStatus(player);
         push(player, AiS2C.info(0, msg));
         return msg;
     }
 
-    public static String undoClear(ServerPlayer player) {
+    public static String undoClear(AiPeer player) {
         if (player == null) return "找不到玩家。";
-        if (!ConversationStore.restoreSnapshot(player.getUUID())) {
+        if (!ConversationStore.restoreSnapshot(player.uuid())) {
             return "沒有可復原的對話（可能已超過 60 秒，或尚未清空）。";
         }
         String msg = "已復原你剛才清空的對話。CLI session 仍會從新的一輪開始。";
-        push(player, AiS2C.history(ConversationStore.historyJson(player.getUUID())));
+        push(player, AiS2C.history(ConversationStore.historyJson(player.uuid())));
         pushStatus(player);
         push(player, AiS2C.info(0, msg));
         return msg;
     }
 
-    public static void pushStatusAndHistory(ServerPlayer player) {
-        if (!Whitelist.allows(player)) {
-            push(player, AiS2C.error(0, Whitelist.denyMessage()));
+    public static void pushStatusAndHistory(AiPeer player) {
+        if (!player.allowed()) {
+            push(player, AiS2C.error(0, player.denyMessage()));
             return;
         }
-        push(player, AiS2C.history(ConversationStore.historyJson(player.getUUID())));
+        push(player, AiS2C.history(ConversationStore.historyJson(player.uuid())));
         pushStatus(player);
     }
 
-    public static void pushStatus(ServerPlayer player) {
+    public static void pushStatus(AiPeer player) {
         if (player == null) return;
         push(player, AiS2C.status(StatusJson.of(player)));
     }
 
-    private static void pushProgress(ServerPlayer player, int requestId, String op, String text) {
+    private static void pushProgress(AiPeer player, int requestId, String op, String text) {
         JsonObject o = new JsonObject();
         o.addProperty("op", op == null ? "" : op);
         o.addProperty("text", text == null ? "" : text);
         push(player, AiS2C.progress(requestId, o.toString()));
     }
 
-    private static void push(ServerPlayer player, AiS2C payload) {
+    private static void push(AiPeer player, AiS2C payload) {
         if (player == null) return;
-        AiChannels.send(player, payload);
+        player.send(payload);
     }
 
-    private static void fail(MinecraftServer server, ServerPlayer player, int requestId, String msg, boolean vanillaChat) {
-        if (vanillaChat) Chat.error(server, player.getUUID(), msg);
+    private static void fail(AiPeer player, int requestId, String msg, boolean vanillaChat) {
+        if (vanillaChat) player.chatError(msg);
         push(player, AiS2C.error(requestId, msg));
-        if (Whitelist.allows(player)) pushStatus(player);
+        if (player.allowed()) pushStatus(player);
     }
 
-    private static String run(String question, GameContext ctx, UUID playerId, List<Pictures.Saved> images,
+    private static String run(String question, GameContext ctx, AiPeer peer, List<Pictures.Saved> images,
                                 int requestId, String[] out, String recipeContext) {
+        UUID playerId = peer.uuid();
         waitForKb(20000);
         AiConfig cfg = AiConfig.get();
         PlayerSession session = SessionStore.get(playerId);
@@ -265,10 +269,7 @@ public final class AskService {
         StringBuilder thinkingBuf = new StringBuilder();
         StreamEvents.Progress progress = new StreamEvents.Progress() {
             private void send(String op, String text) {
-                MinecraftServer srv = playerServer();
-                if (srv == null) return;
-                ServerPlayer online = srv.getPlayerList().getPlayer(playerId);
-                if (online != null) pushProgress(online, requestId, op, text);
+                pushProgress(peer, requestId, op, text);
             }
             @Override public void stage(String stage) { send("stage", stage); }
             @Override public void think(String delta) {
@@ -395,9 +396,13 @@ public final class AskService {
         return true;
     }
 
-    private static MinecraftServer playerServer() {
-        return ServerEvents.server();
-    }
+    // ServerPlayer entry points kept for /ai commands and the network handler.
+    public static String statusOf(ServerPlayer p) { return statusOf(ServerPeer.of(p)); }
+    public static String reset(ServerPlayer p) { return reset(ServerPeer.of(p)); }
+    public static String clearConversation(ServerPlayer p) { return p == null ? "找不到玩家。" : clearConversation(ServerPeer.of(p)); }
+    public static String undoClear(ServerPlayer p) { return p == null ? "找不到玩家。" : undoClear(ServerPeer.of(p)); }
+    public static void pushStatusAndHistory(ServerPlayer p) { if (p != null) pushStatusAndHistory(ServerPeer.of(p)); }
+    public static void pushStatus(ServerPlayer p) { if (p != null) pushStatus(ServerPeer.of(p)); }
 
     private static void waitForKb(long timeoutMs) {
         long end = System.currentTimeMillis() + timeoutMs;

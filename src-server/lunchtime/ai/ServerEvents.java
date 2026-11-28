@@ -24,10 +24,18 @@ public final class ServerEvents {
         return SERVER;
     }
 
+    /** Set by the physical client: stops its local brain before an integrated server takes over the statics. */
+    public static volatile Runnable beforeServerStart;
+
     @SubscribeEvent
     public static void onStarting(ServerStartingEvent event) {
+        Runnable hook = beforeServerStart;
+        if (hook != null) {
+            try { hook.run(); } catch (Exception e) { LunchtimeAi.LOGGER.warn("[lunchtime-ai] local brain stop failed: {}", e.toString()); }
+        }
         SERVER = event.getServer();
         AiConfig.load(event.getServer().getServerDirectory());
+        ConversationStore.resetCache();
         Whitelist.loadOrCreate();
         SessionStore.load();
         AskService.start();

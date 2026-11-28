@@ -12,8 +12,21 @@ public final class StatusJson {
     private StatusJson() {}
 
     public static String of(ServerPlayer player) {
+        return of(ServerPeer.of(player));
+    }
+
+    /** Minimal status telling a 2.6.0+ client that this server does not provide AI to it. */
+    public static String notProvided(String reason) {
+        JsonObject o = new JsonObject();
+        o.addProperty("serverAi", false);
+        o.addProperty("serverAiReason", reason == null ? "" : reason);
+        o.addProperty("mode", "server");
+        return GSON.toJson(o);
+    }
+
+    public static String of(AiPeer player) {
         AiConfig cfg = AiConfig.get();
-        PlayerSession s = SessionStore.get(player);
+        PlayerSession s = SessionStore.get(player.uuid(), player.name());
         s.rollDaily(PlayerSession.today(cfg));
         int window = cfg.modelContextWindow;
         int used = s.tokensUsed;
@@ -65,7 +78,10 @@ public final class StatusJson {
         o.addProperty("cliPath", cli == null ? "" : cli.toString());
         o.addProperty("knowledge", KnowledgeBase.status());
         o.addProperty("playerName", s.playerName);
-        o.addProperty("canEditSettings", ConfigService.canEdit(player));
+        o.addProperty("canEditSettings", player.canEdit());
+        o.addProperty("serverAi", true);
+        o.addProperty("mode", player.local() ? "local" : "server");
+        o.addProperty("modVersion", LunchtimeAi.VERSION);
         return GSON.toJson(o);
     }
 }
