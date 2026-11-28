@@ -1,17 +1,8 @@
 package lunchtime.ai.client;
 
-import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import javax.imageio.IIOImage;
-import javax.imageio.ImageIO;
-import javax.imageio.ImageWriteParam;
-import javax.imageio.ImageWriter;
-import javax.imageio.stream.ImageOutputStream;
 
 public final class ClientImages {
     /** 2.6.3: originals are sent as-is; see {@link lunchtime.ai.net.ImageFit} for how the limit was measured. */
@@ -64,30 +55,6 @@ public final class ClientImages {
             LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] {} ({} -> {} bytes)", a.note, r.originalBytes, r.data.length);
         }
         return a;
-    }
-
-    static byte[] jpeg(BufferedImage img, float q) throws Exception {
-        if (img.getType() != BufferedImage.TYPE_INT_RGB) {
-            BufferedImage rgb = new BufferedImage(img.getWidth(), img.getHeight(), BufferedImage.TYPE_INT_RGB);
-            Graphics2D g = rgb.createGraphics();
-            g.setColor(Color.WHITE);
-            g.fillRect(0, 0, img.getWidth(), img.getHeight());
-            g.drawImage(img, 0, 0, null);
-            g.dispose();
-            img = rgb;
-        }
-        ImageWriter writer = ImageIO.getImageWritersByFormatName("jpeg").next();
-        ImageWriteParam param = writer.getDefaultWriteParam();
-        param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
-        param.setCompressionQuality(q);
-        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-        try (ImageOutputStream ios = ImageIO.createImageOutputStream(bos)) {
-            writer.setOutput(ios);
-            writer.write(null, new IIOImage(img, null, null), param);
-        } finally {
-            writer.dispose();
-        }
-        return bos.toByteArray();
     }
 
     public static Path latestScreenshot(Path gameDir) {

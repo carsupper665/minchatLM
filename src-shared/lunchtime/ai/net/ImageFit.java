@@ -20,7 +20,7 @@ import javax.imageio.stream.ImageOutputStream;
  *
  * <p>Limit = min(transport cap, what grok ACP accepts):
  * <ul>
- *   <li>Transport: an image travels as at most 256 chunks of {@link AiC2S#MAX_CHUNK} (ImageInbox rejects
+ *   <li>Transport: an image travels as at most 256 chunks of {@link #MAX_CHUNK} (ImageInbox rejects
  *       total &gt; 256), i.e. 256 × 28 000 = <b>7 168 000 bytes</b>.</li>
  *   <li>grok ACP, measured 2026-11-29 with grok 1.0.92 + a mock model API (ACP driver, raw
  *       stdio): session/prompt image blocks of 6.4 MB, 8.0 MB, 11.0 MB, 16.0 MB and
@@ -31,7 +31,8 @@ import javax.imageio.stream.ImageOutputStream;
  * {@code maxImageBytes}; callers pass the effective limit.
  */
 public final class ImageFit {
-    public static final int MAX_BYTES = 256 * AiC2S.MAX_CHUNK;
+    public static final int MAX_CHUNK = 28000;
+    public static final int MAX_BYTES = 256 * MAX_CHUNK;
 
     public static final class Result {
         public final byte[] data;

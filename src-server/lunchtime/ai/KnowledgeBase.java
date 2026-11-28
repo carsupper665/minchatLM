@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import net.neoforged.fml.loading.FMLPaths;
 
 /**
@@ -15,13 +17,11 @@ import net.neoforged.fml.loading.FMLPaths;
  * Re-extracts when the mods folder fingerprint changes; never overwrites existing FAQ files.
  */
 public final class KnowledgeBase {
-    public static final class ItemInfo {
-        // Kept as a compile-compatible name for older call sites if any; prefer KnowledgeIndex.ItemInfo.
-    }
-
     private static volatile KnowledgeIndex INDEX = new KnowledgeIndex();
     private static final AtomicBoolean READY = new AtomicBoolean(false);
     private static volatile String status = "尚未建立";
+    /** One extract at a time so a local-brain rebuild cannot overwrite a server rebuild. */
+    private static final Object EXTRACT_LOCK = new Object();
 
     private KnowledgeBase() {}
 
@@ -37,60 +37,64 @@ public final class KnowledgeBase {
      * @param augment optional hook run on the freshly built index before it is published
      *                (client local mode merges the server-synced recipes here); returns a note for the status line.
      */
-    public static void ensureExtracted(java.util.function.Function<KnowledgeIndex, String> augment) {
-        long t0 = System.currentTimeMillis();
-        READY.set(false);
-        try {
-            seedFaq();
-            Path mods = FMLPaths.GAMEDIR.get().resolve("mods");
-            String fingerprint = fingerprint(mods);
-            Path marker = AiConfig.root().resolve("kb").resolve("fingerprint.txt");
-            boolean same = Files.isRegularFile(marker)
-                    && fingerprint.equals(Files.readString(marker, StandardCharsets.UTF_8).trim());
-            KnowledgeIndex built = KnowledgeIndex.load(mods, AiConfig.root().resolve("faq"), augment);
-            String extra = built.augmentNote;
-            INDEX = built;
-            writeFingerprint(marker, fingerprint);
-            status = "完成：" + built.status() + (extra == null || extra.isBlank() ? "" : "；" + extra)
-                    + (same ? "（模組指紋相同，仍已重建記憶體索引）" : "（已依目前模組重新抽取）")
-                    + "  " + (System.currentTimeMillis() - t0) + " ms";
-            built.setStatus(status);
-            LunchtimeAi.LOGGER.info("[lunchtime-ai] KB {}", status);
+    public static void ensureExtracted(Function<KnowledgeIndex, String> augment) {
+        ensureExtracted(augment, null);
+    }
+
+    /**
+     * @param cancelled when it returns true the caller has been superseded (local brain stopped
+     *                  or a newer rebuild started). The index, snapshot, and gateway are left untouched.
+     */
+    public static void ensureExtracted(Function<KnowledgeIndex, String> augment, BooleanSupplier cancelled) {
+        synchronized (EXTRACT_LOCK) {
+            if (cancelled != null && cancelled.getAsBoolean()) return;
+            long t0 = System.currentTimeMillis();
+            boolean publish = true;
+            READY.set(false);
             try {
-                KbTools.writeSnapshot(AiConfig.root().resolve("kb").resolve("snapshot"));
-                KbGateway.start();
-            } catch (Exception hook) {
-                LunchtimeAi.LOGGER.warn("[lunchtime-ai] KB snapshot/gateway hook: {}", hook.toString());
+                seedFaq();
+                Path mods = FMLPaths.GAMEDIR.get().resolve("mods");
+                String fingerprint = fingerprint(mods);
+                Path marker = AiConfig.root().resolve("kb").resolve("fingerprint.txt");
+                boolean same = Files.isRegularFile(marker)
+                        && fingerprint.equals(Files.readString(marker, StandardCharsets.UTF_8).trim());
+                KnowledgeIndex built = KnowledgeIndex.load(mods, AiConfig.root().resolve("faq"), augment);
+                if (cancelled != null && cancelled.getAsBoolean()) {
+                    publish = false;
+                    return;
+                }
+                String extra = built.augmentNote;
+                INDEX = built;
+                writeFingerprint(marker, fingerprint);
+                status = "完成：" + built.status() + (extra == null || extra.isBlank() ? "" : "；" + extra)
+                        + (same ? "（模組指紋相同，仍已重建記憶體索引）" : "（已依目前模組重新抽取）")
+                        + "  " + (System.currentTimeMillis() - t0) + " ms";
+                built.setStatus(status);
+                LunchtimeAi.LOGGER.info("[lunchtime-ai] KB {}", status);
+                if (cancelled != null && cancelled.getAsBoolean()) {
+                    publish = false;
+                    return;
+                }
+                try {
+                    KbTools.writeSnapshot(AiConfig.root().resolve("kb").resolve("snapshot"));
+                    KbGateway.start();
+                } catch (Exception hook) {
+                    LunchtimeAi.LOGGER.warn("[lunchtime-ai] KB snapshot/gateway hook: {}", hook.toString());
+                }
+            } catch (Exception e) {
+                if (cancelled != null && cancelled.getAsBoolean()) {
+                    publish = false;
+                } else {
+                    status = "抽取失敗：" + e;
+                    LunchtimeAi.LOGGER.warn("[lunchtime-ai] KB extract failed", e);
+                }
+            } finally {
+                if (publish && (cancelled == null || !cancelled.getAsBoolean())) READY.set(true);
             }
-        } catch (Exception e) {
-            status = "抽取失敗：" + e;
-            LunchtimeAi.LOGGER.warn("[lunchtime-ai] KB extract failed", e);
-        } finally {
-            READY.set(true);
         }
     }
 
     public static String displayName(String id) { return INDEX.displayName(id); }
-
-    public static String retrieve(String question, List<String> extraIds, int topK) {
-        int cap = KnowledgeIndex.DEFAULT_TOKEN_CAP;
-        KnowledgeIndex.RetrieveResult r = INDEX.retrieve(question, extraIds, topK, cap);
-        LunchtimeAi.LOGGER.info("[lunchtime-ai] KB retrieve q='{}' hits={} bytes={} ~{} tokens (cap {})",
-                shorten(question, 40), r.hits, r.bytes, r.tokens, cap);
-        return r.text;
-    }
-
-    public static KnowledgeIndex.RetrieveResult retrieveMeasured(String question, List<String> extraIds, int topK) {
-        return INDEX.retrieve(question, extraIds, topK, KnowledgeIndex.DEFAULT_TOKEN_CAP);
-    }
-
-    public static KnowledgeIndex.RetrieveResult retrieveDelta(String question, List<String> extraIds, int topK,
-                                                              int tokenCap, java.util.Collection<String> alreadySent) {
-        KnowledgeIndex.RetrieveResult r = INDEX.retrieveDelta(question, extraIds, topK, tokenCap, alreadySent);
-        LunchtimeAi.LOGGER.info("[lunchtime-ai] KB delta q='{}' new={} skip={} bytes={} ~{} tokens (cap {})",
-                shorten(question, 40), r.hits, r.skipped.size(), r.bytes, r.tokens, tokenCap);
-        return r;
-    }
 
     public static void setIndexForTests(KnowledgeIndex idx) {
         INDEX = idx == null ? new KnowledgeIndex() : idx;
@@ -106,10 +110,6 @@ public final class KnowledgeBase {
         sb.append(facts);
         sb.append("\n索引：").append(status);
         return sb.toString().trim();
-    }
-
-    static List<String> tokenize(String question) {
-        return KnowledgeIndex.tokenize(question);
     }
 
     private static void seedFaq() {
@@ -157,11 +157,5 @@ public final class KnowledgeBase {
             Files.createDirectories(marker.getParent());
             Files.writeString(marker, fp + "\n", StandardCharsets.UTF_8);
         } catch (Exception ignored) {}
-    }
-
-    private static String shorten(String s, int max) {
-        if (s == null) return "";
-        String one = s.replace('\n', ' ').trim();
-        return one.length() <= max ? one : one.substring(0, max) + "…";
     }
 }

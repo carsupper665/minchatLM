@@ -193,8 +193,7 @@ public final class ItemNames {
     }
 
     public static boolean isCjk(int cp) {
-        return (cp >= 0x3400 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF)
-                || (cp >= 0x20000 && cp <= 0x2FA1F);
+        return lunchtime.ai.text.ZhConv.isCjkIdeograph(cp);
     }
 
     public static Pattern howToPattern() { return HOW_TO; }

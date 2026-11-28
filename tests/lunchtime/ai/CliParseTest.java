@@ -171,13 +171,6 @@ public final class CliParseTest {
                 ok("grok-file has --prompt-file", fileCmd.contains("--prompt-file"));
                 ok("grok-file path not prompt", !fileCmd.contains(prompt));
 
-                String json = "{\"prompt\":" + jsonStr(prompt) + "}";
-                var jsonCmd = CliBackend.buildGrokJson(grok, json, null);
-                assertDashSafe("grok-json " + prompt, jsonCmd, prompt, false);
-                ok("grok-json flag", jsonCmd.contains("--prompt-json"));
-                int ji = jsonCmd.indexOf("--prompt-json");
-                ok("grok-json value starts {", ji >= 0 && ji + 1 < jsonCmd.size() && jsonCmd.get(ji + 1).startsWith("{"));
-
                 var claudeCmd = CliBackend.buildClaude(claude, prompt, null, java.util.List.of(), Path.of("/tmp"));
                 assertDashSafe("claude " + prompt, claudeCmd, prompt, true);
                 int dd = claudeCmd.indexOf("--");

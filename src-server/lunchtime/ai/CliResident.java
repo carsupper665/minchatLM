@@ -70,8 +70,6 @@ public final class CliResident {
 
     private static final Map<UUID, Slot> SLOTS = new ConcurrentHashMap<>();
     private static final AtomicBoolean REAPER = new AtomicBoolean(false);
-    private static final ConcurrentHashMap<String, Boolean> SUPPORT = new ConcurrentHashMap<>();
-
     private CliResident() {}
 
     private static final ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<Boolean>> PROBES = new ConcurrentHashMap<>();
@@ -126,31 +124,12 @@ public final class CliResident {
                 return t;
             });
 
-    /** {@code cli --help} with a hard deadline: output is slurped on its own thread. */
+    /** {@code cli --help} with a hard deadline. Output is drained off-thread, then waitFor. */
     static String runHelp(String[] argv, long timeoutMs) {
-        Process p = null;
-        try {
-            ProcessBuilder pb = new ProcessBuilder(argv);
-            pb.redirectErrorStream(true);
-            pb.redirectInput(ProcessBuilder.Redirect.from(nullFile()));
-            p = pb.start();
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            Process proc = p;
-            Thread slurp = new Thread(() -> {
-                try (InputStream in = proc.getInputStream()) { in.transferTo(buf); } catch (Exception ignored) {}
-            }, "lunchtime-ai-help");
-            slurp.setDaemon(true);
-            slurp.start();
-            if (!p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
-                p.destroyForcibly();
-                return "";
-            }
-            slurp.join(1000);
-            synchronized (buf) { return buf.toString(java.nio.charset.StandardCharsets.UTF_8); }
-        } catch (Exception e) {
-            if (p != null) p.destroyForcibly();
-            return "";
-        }
+        CliExec.Out out = CliExec.run(java.util.Arrays.asList(argv), null, timeoutMs, true, pb -> {
+            try { WslSupport.enrichPath(pb, null, AiConfig.get()); } catch (Exception ignored) {}
+        });
+        return out.stdout;
     }
 
     private static java.io.File nullFile() {

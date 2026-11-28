@@ -14,13 +14,6 @@ public final class CliResolver {
      * New session: omit resume. Existing session: {@code --resume <uuid>}.
      * JSON includes {@code sessionId} and {@code usage}.
      */
-    public static final String DEFAULT_ASK =
-            "{cli} --prompt-file {prompt_file} --output-format json --permission-mode dontAsk --no-plan --disable-web-search {resume_flag}";
-
-    /** Headless slash command: a prompt that is exactly {@code /compact} compresses that session. */
-    public static final String DEFAULT_COMPACT =
-            "{cli} --prompt-file {prompt_file} --output-format json --permission-mode dontAsk --no-plan --disable-web-search {resume_flag}";
-
     public static final class Resolved {
         /** Path as seen by the JVM. May not exist on a Windows host when {@link #viaWsl} is true. */
         public final Path path;
@@ -45,11 +38,6 @@ public final class CliResolver {
             if (!usable()) return "(missing)";
             return viaWsl ? ("wsl:" + invoke) : path.toString();
         }
-    }
-
-    public static Path resolve(AiConfig config) {
-        Resolved r = resolveEx(config);
-        return r == null || !r.usable() || r.viaWsl ? (r == null ? null : r.path) : r.path;
     }
 
     /* 2.6.3: resolveEx may spawn bash/wsl ("which"), so game main threads use cached(). */
@@ -234,39 +222,7 @@ public final class CliResolver {
     }
 
     public static Path findOnPath(String name) {
-        List<Path> candidates = new ArrayList<>();
-        String pathEnv = System.getenv("PATH");
-        String sep = isWindows() ? ";" : ":";
-        if (pathEnv != null) {
-            for (String dir : pathEnv.split(sep)) {
-                if (dir.isBlank()) continue;
-                candidates.add(Path.of(dir, name));
-                if (isWindows()) {
-                    candidates.add(Path.of(dir, name + ".exe"));
-                    candidates.add(Path.of(dir, name + ".cmd"));
-                    candidates.add(Path.of(dir, name + ".bat"));
-                }
-            }
-        }
-        String home = System.getProperty("user.home", "");
-        if (!home.isBlank()) {
-            Path h = Path.of(home);
-            candidates.add(h.resolve(".local/bin").resolve(name));
-            candidates.add(h.resolve(".grok/bin").resolve(name));
-            candidates.add(h.resolve(".npm-global/bin").resolve(name));
-            candidates.add(h.resolve(".nvm/current/bin").resolve(name));
-        }
-        candidates.add(Path.of("/usr/local/bin", name));
-        candidates.add(Path.of("/usr/bin", name));
-        for (Path candidate : candidates) {
-            try {
-                if (Files.isRegularFile(candidate) && (Files.isExecutable(candidate) || isWindows())) {
-                    return candidate.toAbsolutePath().normalize();
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return null;
+        return WslSupport.whichOnPath(name);
     }
 
     public static boolean isWindows() {

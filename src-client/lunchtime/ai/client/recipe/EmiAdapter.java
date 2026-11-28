@@ -61,11 +61,7 @@ public final class EmiAdapter implements RecipeAdapter {
 
     @Override
     public UnifiedRecipeBook lookup(ItemStack stack, boolean usages) {
-        UnifiedRecipeBook book = new UnifiedRecipeBook();
-        book.viewerId = "emi";
-        book.viewerVersion = viewerVersion();
-        book.usages = usages;
-        book.focus = Stacks.fromItem(stack);
+        UnifiedRecipeBook book = UnifiedRecipeBook.create("emi", viewerVersion(), stack, usages);
         if (stack == null || stack.isEmpty()) {
             book.warnings.add("沒有有效的物品焦點。");
             return book;
@@ -92,10 +88,7 @@ public final class EmiAdapter implements RecipeAdapter {
                 n++;
             }
             book.categories.addAll(orderCategories(mgr, cats));
-            if (!book.categories.isEmpty()) {
-                book.preferredCategoryId = book.categories.get(0).id;
-            }
-            if (book.recipes.isEmpty()) book.warnings.add(usages ? "沒有找到用途。" : "沒有找到配方。");
+            book.finishLookup();
         } catch (Throwable t) {
             book.warnings.add("讀取 EMI 配方時發生錯誤：" + shortErr(t));
         }
@@ -452,48 +445,6 @@ public final class EmiAdapter implements RecipeAdapter {
         }
     }
 
-    private UnifiedRecipeBook.UnifiedSlot fromSlotWidget(SlotWidget slot, EmiRecipe recipe) {
-        UnifiedRecipeBook.UnifiedSlot s = new UnifiedRecipeBook.UnifiedSlot();
-        Bounds b = slot.getBounds();
-        if (b != null) {
-            s.x = b.x();
-            s.y = b.y();
-            s.width = Math.max(8, b.width());
-            s.height = Math.max(8, b.height());
-            s.hasPos = true;
-        }
-        boolean catalyst = boolField(slot, "catalyst");
-        boolean output = boolField(slot, "output");
-        if (slot instanceof TankWidget) s.role = output ? "output" : "input";
-        else if (catalyst) s.role = "catalyst";
-        else if (output) s.role = "output";
-        else s.role = "input";
-        // Confirm against recipe IO lists when the flag is unset.
-        if (!catalyst && !output) {
-            EmiIngredient st = slot.getStack();
-            if (containsIng(recipe.getCatalysts(), st)) s.role = "catalyst";
-            else if (containsStack(recipe.getOutputs(), st)) s.role = "output";
-        }
-        fillFromIngredient(s, slot.getStack(), s.role);
-        return s;
-    }
-
-    private static boolean containsIng(List<EmiIngredient> list, EmiIngredient ing) {
-        if (list == null || ing == null) return false;
-        for (EmiIngredient x : list) {
-            if (x == ing || EmiIngredient.areEqual(x, ing)) return true;
-        }
-        return false;
-    }
-
-    private static boolean containsStack(List<EmiStack> list, EmiIngredient ing) {
-        if (list == null || ing == null) return false;
-        for (EmiStack x : list) {
-            if (x == ing || EmiIngredient.areEqual(x, ing)) return true;
-        }
-        return false;
-    }
-
     private void fillFromIngredient(UnifiedRecipeBook.UnifiedSlot slot, EmiIngredient ing, String role) {
         slot.role = role;
         if (ing == null) return;
@@ -521,9 +472,6 @@ public final class EmiAdapter implements RecipeAdapter {
             slot.alternatives.add(fromEmiStack(stacks.get(i)));
         }
         slot.cycle = slot.alternatives.size() > 1;
-        if (slot.tag.isEmpty() && ing instanceof ListEmiIngredient) {
-            // keep tag empty; alternatives already filled
-        }
     }
 
     static UnifiedRecipeBook.UnifiedStack fromEmiStack(EmiStack es) {
@@ -554,55 +502,6 @@ public final class EmiAdapter implements RecipeAdapter {
             s.type = "custom";
         }
         return s;
-    }
-
-    private static String textOf(Widget w) {
-        try {
-            for (Field f : w.getClass().getDeclaredFields()) {
-                f.setAccessible(true);
-                Object v = f.get(w);
-                if (v instanceof Component c) return c.getString();
-                if (v instanceof net.minecraft.util.FormattedCharSequence) {
-                    StringBuilder sb = new StringBuilder();
-                    ((net.minecraft.util.FormattedCharSequence) v).accept((i, style, cp) -> {
-                        sb.appendCodePoint(cp);
-                        return true;
-                    });
-                    return sb.toString();
-                }
-            }
-        } catch (Throwable ignored) {}
-        return null;
-    }
-
-    private static boolean boolField(Object o, String name) {
-        try {
-            Field f = findField(o.getClass(), name);
-            if (f == null) return false;
-            f.setAccessible(true);
-            return f.getBoolean(o);
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    private static Integer intField(Object o, String name) {
-        try {
-            Field f = findField(o.getClass(), name);
-            if (f == null) return null;
-            f.setAccessible(true);
-            return f.getInt(o);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private static Field findField(Class<?> c, String name) {
-        while (c != null && c != Object.class) {
-            try { return c.getDeclaredField(name); }
-            catch (NoSuchFieldException e) { c = c.getSuperclass(); }
-        }
-        return null;
     }
 
     private static String shortErr(Throwable t) {

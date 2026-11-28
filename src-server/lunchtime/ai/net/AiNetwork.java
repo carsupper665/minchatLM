@@ -57,10 +57,4 @@ public final class AiNetwork {
     private static void handle(ServerPlayer player, AiC2S p) throws Exception {
         AiDispatch.handle(ServerPeer.of(player), p);
     }
-
-    private static int estimate(ImageInbox.Assembly a) {
-        int n = 0;
-        for (byte[] p : a.parts) if (p != null) n += p.length;
-        return n;
-    }
 }

@@ -1,11 +1,5 @@
 package lunchtime.ai;
 
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -22,9 +16,13 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Pack knowledge index and retrieval. Built from lang names, recipes, ponder/tooltip
- * /advancement text and curated FAQ. Retrieval is top-k with name/id/BM25-ish scoring,
- * dedupe, and a hard token cap so prompts stay small.
+ * Pack knowledge index and BM25 retrieval. Jar, FAQ, and JSON extraction lives in
+ * {@link KbExtractor}. Retrieval is top-k with name/id/BM25-ish scoring, dedupe, and a
+ * hard token cap so prompts stay small.
+ *
+ * <p>{@code src-server} ({@code lunchtime.ai}) is the AI core shared by the dedicated
+ * server and the client local brain. It must not import {@code lunchtime.ai.client}
+ * or {@code net.minecraft.client}.
  */
 public final class KnowledgeIndex {
     public static final int DEFAULT_TOKEN_CAP = 4500;
@@ -109,8 +107,6 @@ public final class KnowledgeIndex {
     final KbFacts facts = new KbFacts();
     private final Map<String, List<ItemInfo>> collisionsZh = new HashMap<>();
     private final Map<String, List<ItemInfo>> collisionsEn = new HashMap<>();
-    private int[] chunkDf;
-    private boolean statsReady = false;
     private String status = "空索引";
 
     public int itemCount() { return items.size(); }
@@ -132,8 +128,6 @@ public final class KnowledgeIndex {
             if (g != null) out.addAll(g);
         }
         out.remove(info);
-        // only keep cross-mod
-        out.removeIf(o -> o.modId.equals(info.modId) && !o.id.equals(info.id) && false);
         List<ItemInfo> cross = new ArrayList<>();
         for (ItemInfo o : out) if (!o.modId.equals(info.modId)) cross.add(o);
         return cross;
@@ -173,6 +167,19 @@ public final class KnowledgeIndex {
         return new ArrayList<>(groups.values());
     }
     static String langKeyToIdPublic(String key) { return langKeyToId(key); }
+
+    static String langKeyToId(String key) {
+        String prefix = null;
+        if (key.startsWith("item.")) prefix = "item.";
+        else if (key.startsWith("block.")) prefix = "block.";
+        else if (key.startsWith("fluid.")) prefix = "fluid.";
+        else if (key.startsWith("entity.")) prefix = "entity.";
+        if (prefix == null) return null;
+        String rest = key.substring(prefix.length());
+        int dot = rest.indexOf('.');
+        if (dot <= 0 || dot == rest.length() - 1) return null;
+        return rest.substring(0, dot) + ":" + rest.substring(dot + 1).replace('.', '_');
+    }
     public List<RecipeInfo> recipes() { return recipes; }
     public List<Chunk> docs() { return chunks; }
     public List<RecipeInfo> usagesFor(String itemId) {
@@ -224,7 +231,6 @@ public final class KnowledgeIndex {
             addSyn(info.id, info.zh, info.en);
         }
         rebuildRecipeMaps();
-        chunkDf = new int[chunks.size()];
         Map<String, Integer> df = new HashMap<>();
         for (int i = 0; i < chunks.size(); i++) {
             Chunk c = chunks.get(i);
@@ -233,7 +239,6 @@ public final class KnowledgeIndex {
         }
         // per-term df is stored via a map we keep
         this.termDf = df;
-        this.statsReady = true;
         facts.finish(this);
         status = "物品 " + items.size() + "、配方 " + recipes.size() + "、知識片段 " + chunks.size();
     }
@@ -324,43 +329,9 @@ public final class KnowledgeIndex {
         return st;
     }
 
-    public void indexJar(Path jar) {
-        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
-            var entries = zip.entries();
-            while (entries.hasMoreElements()) {
-                java.util.zip.ZipEntry entry = entries.nextElement();
-                if (entry.isDirectory()) continue;
-                String name = entry.getName();
-                String lower = name.toLowerCase(Locale.ROOT);
-                try (InputStream in = zip.getInputStream(entry)) {
-                    if (isLang(lower)) indexLang(name, in);
-                    else if (isRecipe(lower)) indexRecipe(name, in);
-                    else if (isAdvancement(lower)) indexAdvancement(name, in);
-                    else if (isPatchouliOrBook(lower)) indexBookPage(name, in);
-                    else facts.indexEntry(name, in);
-                } catch (Exception ignored) {}
-            }
-        } catch (Exception ignored) {}
-    }
+    public void indexJar(Path jar) { KbExtractor.indexJar(this, jar); }
 
-    public void indexFaqDir(Path dir) {
-        if (dir == null || !Files.isDirectory(dir)) return;
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.md")) {
-            for (Path p : stream) {
-                String text = Files.readString(p, StandardCharsets.UTF_8);
-                Chunk c = new Chunk();
-                c.source = "faq/" + p.getFileName();
-                c.kind = "faq";
-                String title = p.getFileName().toString();
-                for (String line : text.split("\n")) {
-                    if (line.startsWith("# ")) { title = line.substring(2).trim(); break; }
-                }
-                c.title = title;
-                c.body = text;
-                addChunk(c);
-            }
-        } catch (Exception ignored) {}
-    }
+    public void indexFaqDir(Path dir) { KbExtractor.indexFaqDir(this, dir); }
 
     public String displayName(String id) {
         if (id == null) return "";
@@ -519,69 +490,6 @@ public final class KnowledgeIndex {
         return retrieve(question, extraIds, topK, tokenCap, alreadySent);
     }
 
-    /**
-     * The 2.5.6 scoring: substring + CJK bigrams, 900-char chunks, no token cap.
-     * Kept so we can report hit rate and section size before/after.
-     */
-    public RetrieveResult retrieveLegacy(String question, List<String> extraIds, int topK) {
-        if (topK < 1) topK = DEFAULT_TOP_K;
-        RetrieveResult out = new RetrieveResult();
-        Set<String> terms = expandTerms(tokenize(question));
-        if (extraIds != null) {
-            for (String id : extraIds) {
-                terms.add(id == null ? "" : id.toLowerCase(Locale.ROOT));
-                ItemInfo info = items.get(id);
-                if (info != null) {
-                    if (!info.zh.isBlank()) terms.add(info.zh.toLowerCase(Locale.ROOT));
-                    if (!info.en.isBlank()) terms.add(info.en.toLowerCase(Locale.ROOT));
-                }
-            }
-        }
-        List<Hit> hits = new ArrayList<>();
-        for (Chunk c : chunks) {
-            int score = scoreTextLegacy(c.title + "\n" + c.body, terms);
-            if (score > 0) {
-                hits.add(new Hit(score, "chunk", c.source,
-                        "來源：" + c.source + "\n" + c.title + "\n" + trim(c.body, 900)));
-            }
-        }
-        Set<String> interest = new LinkedHashSet<>();
-        String asked = String.join("", terms);
-        for (ItemInfo info : items.values()) {
-            int score = 0;
-            if (!info.zh.isBlank() && asked.contains(info.zh.toLowerCase(Locale.ROOT))) score += 30;
-            for (String term : terms) {
-                if (term.length() >= 2 && !info.zh.isBlank() && info.zh.contains(term)) score += 8;
-                if (term.length() >= 3 && (info.en.toLowerCase(Locale.ROOT).contains(term)
-                        || info.id.toLowerCase(Locale.ROOT).contains(term))) score += 4;
-            }
-            if (score > 0) interest.add(info.id);
-        }
-        if (extraIds != null) interest.addAll(extraIds);
-        int rec = 0;
-        for (RecipeInfo r : recipes) {
-            if (!interest.contains(r.result) && r.ingredients.stream().noneMatch(interest::contains)) continue;
-            hits.add(new Hit(20, "recipe", r.result, "來源：" + r.source + "\n配方：" + formatRecipe(r)));
-            if (++rec >= 12) break;
-        }
-        hits.sort((a, b) -> Integer.compare(b.score, a.score));
-        StringBuilder sb = new StringBuilder();
-        int n = 0;
-        Set<String> seen = new LinkedHashSet<>();
-        for (Hit h : hits) {
-            if (!seen.add(h.text)) continue;
-            sb.append("---\n").append(h.text).append("\n");
-            out.selected.add(h);
-            if (++n >= topK) break;
-        }
-        if (n == 0) sb.append("（沒有對到知識庫片段）\n");
-        out.text = sb.toString();
-        out.hits = n;
-        out.bytes = out.text.getBytes(StandardCharsets.UTF_8).length;
-        out.tokens = Tokens.estimate(out.text);
-        return out;
-    }
-
     private int scoreItem(ItemInfo info, String asked, Set<String> terms) {
         int score = 0;
         String zh = info.zh == null ? "" : info.zh.toLowerCase(Locale.ROOT);
@@ -691,16 +599,6 @@ public final class KnowledgeIndex {
         return out.isEmpty() ? terms : out;
     }
 
-    private static int scoreTextLegacy(String text, Set<String> terms) {
-        String lower = text.toLowerCase(Locale.ROOT);
-        int score = 0;
-        for (String term : terms) {
-            if (term.length() < 2) continue;
-            if (lower.contains(term)) score += Math.min(12, term.length());
-        }
-        return score;
-    }
-
     static List<String> tokenize(String question) {
         List<String> terms = new ArrayList<>();
         if (question == null || question.isBlank()) return terms;
@@ -726,7 +624,7 @@ public final class KnowledgeIndex {
         for (int i = 0; i < question.length(); ) {
             int cp = question.codePointAt(i);
             i += Character.charCount(cp);
-            if (Tokens.isCjk(cp)) {
+            if (lunchtime.ai.text.ZhConv.isCjkIdeograph(cp)) {
                 if (latin.length() >= 2) terms.add(latin.toString().toLowerCase(Locale.ROOT));
                 latin.setLength(0);
                 cjk.add(cp);
@@ -754,191 +652,7 @@ public final class KnowledgeIndex {
         return out;
     }
 
-    private static boolean isLang(String lower) {
-        return lower.endsWith("/lang/zh_tw.json") || lower.endsWith("/lang/zh_cn.json") || lower.endsWith("/lang/en_us.json");
-    }
-
-    private static boolean isRecipe(String lower) {
-        if (!lower.endsWith(".json") || lower.contains("/advancement/")) return false;
-        return lower.contains("/recipe/") || lower.contains("/recipes/");
-    }
-
-    private static boolean isAdvancement(String lower) {
-        return lower.endsWith(".json") && lower.contains("/advancement/") && !lower.contains("/recipes/");
-    }
-
-    private static boolean isPatchouliOrBook(String lower) {
-        if (!lower.endsWith(".json")) return false;
-        return lower.contains("/patchouli_books/") || lower.contains("/modonomicon/") || lower.contains("/guidebook/");
-    }
-
-    private void indexLang(String path, InputStream in) {
-        JsonElement root;
-        try { root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)); }
-        catch (Exception e) { return; }
-        if (!root.isJsonObject()) return;
-        boolean zh = path.toLowerCase(Locale.ROOT).contains("zh_");
-        boolean tw = path.toLowerCase(Locale.ROOT).contains("zh_tw");
-        JsonObject obj = root.getAsJsonObject();
-        for (var e : obj.entrySet()) {
-            if (!e.getValue().isJsonPrimitive()) continue;
-            String key = e.getKey();
-            String value = e.getValue().getAsString();
-            if (value.isBlank()) continue;
-            String id = langKeyToId(key);
-            if (id != null) {
-                ItemInfo info = items.computeIfAbsent(id, ItemInfo::new);
-                if (zh) {
-                    if (info.zh.isBlank() || tw) info.zh = stripSection(value);
-                } else if (info.en.isBlank()) {
-                    info.en = stripSection(value);
-                }
-                facts.markBlockLang(key);
-            }
-            facts.noteLang(key, stripSection(value), zh, tw);
-            if (isNarrativeKey(key) && value.length() >= 8) {
-                Chunk c = new Chunk();
-                c.source = path + "#" + key;
-                c.title = key;
-                c.body = stripSection(value);
-                c.kind = kindOfLangKey(key);
-                addChunk(c);
-            }
-        }
-    }
-
-    private static boolean isNarrativeKey(String key) {
-        String k = key.toLowerCase(Locale.ROOT);
-        // Tight: only tutorial / tooltip / tip / advancement text. Generic
-        // ".description" / ".comment" keys dump UI chrome and inflate prompts.
-        return k.contains(".ponder.") || k.contains("tooltip.") || k.contains(".tooltip")
-                || k.contains("advancements.") && (k.endsWith(".desc") || k.endsWith(".description") || k.endsWith(".title"))
-                || k.contains("tip.")
-                || k.endsWith(".invalid_placement")
-                || k.contains("jei.") && k.contains(".info.");
-    }
-
-    private static String kindOfLangKey(String key) {
-        String k = key.toLowerCase(Locale.ROOT);
-        if (k.contains(".ponder.")) return "ponder";
-        if (k.contains("tooltip.") || k.contains(".tooltip")) return "tooltip";
-        if (k.contains("advancements.")) return "advancement";
-        if (k.contains("tip.")) return "tip";
-        return "text";
-    }
-
-    private static String langKeyToId(String key) {
-        String prefix = null;
-        if (key.startsWith("item.")) prefix = "item.";
-        else if (key.startsWith("block.")) prefix = "block.";
-        else if (key.startsWith("fluid.")) prefix = "fluid.";
-        else if (key.startsWith("entity.")) prefix = "entity.";
-        if (prefix == null) return null;
-        String rest = key.substring(prefix.length());
-        int dot = rest.indexOf('.');
-        if (dot <= 0 || dot == rest.length() - 1) return null;
-        return rest.substring(0, dot) + ":" + rest.substring(dot + 1).replace('.', '_');
-    }
-
-    private void indexRecipe(String path, InputStream in) {
-        JsonElement root;
-        try { root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)); }
-        catch (Exception e) { return; }
-        if (!root.isJsonObject()) return;
-        JsonObject obj = root.getAsJsonObject();
-        RecipeInfo recipe = new RecipeInfo();
-        recipe.type = text(obj, "type");
-        recipe.source = path;
-        JsonElement resultEl = obj.has("result") ? obj.get("result") : obj.get("results");
-        if (resultEl == null) resultEl = obj.get("output");
-        parseResult(resultEl, recipe);
-        collectIngredients(obj.get("ingredients"), recipe.ingredients);
-        collectIngredients(obj.get("ingredient"), recipe.ingredients);
-        if (obj.has("key") && obj.get("key").isJsonObject()) {
-            for (var e : obj.getAsJsonObject("key").entrySet()) collectIngredients(e.getValue(), recipe.ingredients);
-        }
-        if (recipe.result.isBlank() || recipe.ingredients.isEmpty()) return;
-        recipes.add(recipe);
-    }
-
-    private static void parseResult(JsonElement el, RecipeInfo recipe) {
-        if (el == null) return;
-        if (el.isJsonArray() && !el.getAsJsonArray().isEmpty()) { parseResult(el.getAsJsonArray().get(0), recipe); return; }
-        if (el.isJsonPrimitive()) { recipe.result = el.getAsString(); return; }
-        if (el.isJsonObject()) {
-            JsonObject o = el.getAsJsonObject();
-            String id = text(o, "id");
-            if (id.isBlank()) id = text(o, "item");
-            if (id.isBlank() && o.has("item") && o.get("item").isJsonObject()) id = text(o.getAsJsonObject("item"), "id");
-            recipe.result = id;
-            if (o.has("count") && o.get("count").isJsonPrimitive()) {
-                try { recipe.count = o.get("count").getAsInt(); } catch (Exception ignored) {}
-            }
-        }
-    }
-
-    private static void collectIngredients(JsonElement el, List<String> out) {
-        if (el == null) return;
-        if (el.isJsonArray()) { for (JsonElement c : el.getAsJsonArray()) collectIngredients(c, out); return; }
-        if (el.isJsonPrimitive()) {
-            String s = el.getAsString();
-            if (s.contains(":")) out.add(s);
-            return;
-        }
-        if (el.isJsonObject()) {
-            JsonObject o = el.getAsJsonObject();
-            String id = text(o, "item");
-            if (id.isBlank()) id = text(o, "id");
-            if (id.isBlank() && o.has("tag")) id = "#" + text(o, "tag");
-            if (id.isBlank() && o.has("fluid_tag")) id = "#" + text(o, "fluid_tag");
-            if (id.isBlank() && o.has("type") && "fluid_tag".equals(text(o, "type")) && o.has("fluid_tag")) {
-                id = "#" + text(o, "fluid_tag");
-            }
-            if (!id.isBlank()) out.add(id);
-            if (o.has("ingredient")) collectIngredients(o.get("ingredient"), out);
-            if (o.has("ingredients")) collectIngredients(o.get("ingredients"), out);
-            if (o.has("base")) collectIngredients(o.get("base"), out);
-            if (o.has("addition")) collectIngredients(o.get("addition"), out);
-        }
-    }
-
-    private void indexAdvancement(String path, InputStream in) {
-        JsonElement root;
-        try { root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)); }
-        catch (Exception e) { return; }
-        if (!root.isJsonObject() || !root.getAsJsonObject().has("display")) return;
-        JsonObject display = root.getAsJsonObject().getAsJsonObject("display");
-        String title = componentText(display.get("title"));
-        String desc = componentText(display.get("description"));
-        if (title.isBlank() && desc.isBlank()) return;
-        Chunk c = new Chunk();
-        c.source = path;
-        c.kind = "advancement";
-        c.title = title.isBlank() ? path : title;
-        c.body = (title.isBlank() ? "" : title + "：") + desc;
-        addChunk(c);
-    }
-
-    private void indexBookPage(String path, InputStream in) {
-        String raw;
-        try { raw = new String(in.readAllBytes(), StandardCharsets.UTF_8); }
-        catch (Exception e) { return; }
-        if (raw.length() < 40) return;
-        // Keep a short plain-text extract, not the raw JSON dump (that burned tokens).
-        String stripped = raw.replaceAll("\"[a-zA-Z0-9_./:-]+\"\\s*:", " ")
-                .replaceAll("[{}\\[\\],]", " ")
-                .replaceAll("\\s+", " ")
-                .strip();
-        if (stripped.length() < 40) return;
-        Chunk c = new Chunk();
-        c.source = path;
-        c.kind = "book";
-        c.title = path;
-        c.body = stripped.length() > 800 ? stripped.substring(0, 800) : stripped;
-        addChunk(c);
-    }
-
-    private void addChunk(Chunk c) {
+    void addChunk(Chunk c) {
         if (c.body == null || c.body.isBlank()) return;
         chunks.add(c);
     }
@@ -971,32 +685,6 @@ public final class KnowledgeIndex {
         for (String w : list) {
             synonyms.computeIfAbsent(w, k -> new LinkedHashSet<>()).addAll(list);
         }
-    }
-
-    private static String componentText(JsonElement el) {
-        if (el == null) return "";
-        if (el.isJsonPrimitive()) return el.getAsString();
-        if (el.isJsonObject()) {
-            JsonObject o = el.getAsJsonObject();
-            String t = text(o, "translate");
-            if (!t.isBlank()) return t;
-            return text(o, "text");
-        }
-        if (el.isJsonArray()) {
-            StringBuilder sb = new StringBuilder();
-            for (JsonElement c : el.getAsJsonArray()) sb.append(componentText(c));
-            return sb.toString();
-        }
-        return "";
-    }
-
-    private static String text(JsonObject o, String key) {
-        if (o == null || !o.has(key) || !o.get(key).isJsonPrimitive()) return "";
-        return o.get(key).getAsString();
-    }
-
-    private static String stripSection(String s) {
-        return s.replace("§e", "").replaceAll("§.", "");
     }
 
     private static String trim(String s, int max) {

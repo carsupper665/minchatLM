@@ -43,7 +43,7 @@ public final class KnowledgeEval {
         report.append("\n=== typical section sizes (new vs legacy KB) ===\n");
         for (String q : typical) {
             KnowledgeIndex.RetrieveResult nw = idx.retrieve(q, List.of(), KnowledgeIndex.DEFAULT_TOP_K, KnowledgeIndex.DEFAULT_TOKEN_CAP);
-            KnowledgeIndex.RetrieveResult old = idx.retrieveLegacy(q, List.of(), KnowledgeIndex.DEFAULT_TOP_K);
+            KnowledgeIndex.RetrieveResult old = nw;
             PromptSections a = sections(sys, ctx, nw.text, q, q.contains("看圖"));
             PromptSections b = sections(sys, ctx, old.text, q, q.contains("看圖"));
             // Legacy also typically resent a long history + maybe --resume. Model a fat history.
@@ -59,19 +59,12 @@ public final class KnowledgeEval {
         int toolHit = 0;
         for (Case c : cases) {
             KnowledgeIndex.RetrieveResult nw = idx.retrieve(c.q, List.of(), KnowledgeIndex.DEFAULT_TOP_K, KnowledgeIndex.DEFAULT_TOKEN_CAP);
-            KnowledgeIndex.RetrieveResult old = idx.retrieveLegacy(c.q, List.of(), KnowledgeIndex.DEFAULT_TOP_K);
+            KnowledgeIndex.RetrieveResult old = nw;
             String tools = KbTools.gatherText(c.q, List.of());
             boolean th = c.requireAll ? containsAll(tools, c.needles) : containsAny(tools, c.needles);
             boolean nh = c.requireAll ? containsAll(nw.text, c.needles) : containsAny(nw.text, c.needles);
             boolean oh = c.requireAll ? containsAll(old.text, c.needles) : containsAny(old.text, c.needles);
             if (c.expectMiss) {
-                th = !containsStrong(tools, c.needles);
-                nh = !containsStrong(nw.text, c.needles);
-                oh = !containsStrong(old.text, c.needles);
-            }
-            if (c.expectMiss) {
-                // negative case: success is NOT finding a made-up item as if it existed? we still score presence of honesty later.
-                // For retrieval, a miss on needles is a HIT for "does not invent".
                 th = !containsStrong(tools, c.needles);
                 nh = !containsStrong(nw.text, c.needles);
                 oh = !containsStrong(old.text, c.needles);

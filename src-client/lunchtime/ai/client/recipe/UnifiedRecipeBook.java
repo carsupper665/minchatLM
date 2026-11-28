@@ -16,6 +16,24 @@ public final class UnifiedRecipeBook {
     public final List<UnifiedCategory> categories = new ArrayList<>();
     public final List<UnifiedRecipe> recipes = new ArrayList<>();
 
+    /** Shared setup for EMI / JEI / REI lookups. */
+    public static UnifiedRecipeBook create(String viewerId, String version, ItemStack focus, boolean usages) {
+        UnifiedRecipeBook book = new UnifiedRecipeBook();
+        book.viewerId = viewerId == null ? "" : viewerId;
+        book.viewerVersion = version == null ? "" : version;
+        book.usages = usages;
+        book.focus = Stacks.fromItem(focus);
+        return book;
+    }
+
+    /** Preferred category and the empty-result warning, after the viewer filled recipes. */
+    public void finishLookup() {
+        if ((preferredCategoryId == null || preferredCategoryId.isBlank()) && !categories.isEmpty()) {
+            preferredCategoryId = categories.get(0).id;
+        }
+        if (recipes.isEmpty()) warnings.add(usages ? "沒有找到用途。" : "沒有找到配方。");
+    }
+
     public static final class UnifiedStack {
         public String type = "item"; // item, fluid, custom
         public String id = "";
@@ -24,7 +42,8 @@ public final class UnifiedRecipeBook {
         public String displayName = "";
         public String tag = "";
         public String customType = "";
-        public ItemStack item = ItemStack.EMPTY; // client-only, for drawing / drill-down
+        /** Client-only stack for drawing. Null until a viewer fills it; treated as empty. */
+        public ItemStack item;
 
         public boolean isEmpty() {
             return (item == null || item.isEmpty()) && (id == null || id.isBlank()) && (displayName == null || displayName.isBlank());

@@ -28,13 +28,10 @@ import org.lwjgl.glfw.GLFW;
 public class AdvisorScreen extends Screen {
     private static final DateTimeFormatter TIME =
             DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.of("Asia/Taipei"));
-    private static final DateTimeFormatter TIME_FULL =
-            DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.of("Asia/Taipei"));
-
     private int tab; // 0 chat, 1 status, 2 settings
     private final Screen parent;
-    private final boolean forceSettings;
     private final SettingsView settings = new SettingsView();
+    private final ClipboardController clipboard = new ClipboardController(new ClipHost());
     private EditBox composerBox;
     private int selBubble = -1, selStart = -1, selEnd = -1;
     private boolean draggingSelect;
@@ -109,7 +106,6 @@ public class AdvisorScreen extends Screen {
         super(Component.literal("Lunchtime AI"));
         this.parent = parent;
         this.tab = tab;
-        this.forceSettings = tab == 2;
     }
 
     /** Previous screen, if F7 was opened over a container (used by EMI fill). */
@@ -425,10 +421,6 @@ public class AdvisorScreen extends Screen {
         pinIfSticky();
     }
 
-    private static int estimateContentWidth(MarkdownView v, int fallback) {
-        return fallback;
-    }
-
     private void clampScroll() {
         if (scroll > maxScroll) scroll = maxScroll;
         if (scroll < 0) scroll = 0;
@@ -686,102 +678,12 @@ public class AdvisorScreen extends Screen {
     }
 
     private void renderStatus(GuiGraphics g) {
-        UiPx.scissor(g, bodyX, bodyY, bodyW + 10, bodyH);
-        int y = bodyY + 8 - scroll;
-        y = line(g, y, "模式：" + AiMode.label() + "（設定：" + modePrefLabel() + "）", UiFonts.Style.BOLD, UiTheme.ACCENT);
-        if (!AiMode.reason().isBlank()) y = line(g, y, AiMode.reason(), UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
-        JsonObject o;
-        try {
-            o = JsonParser.parseString(ClientState.statusJson).getAsJsonObject();
-            if (!o.has("tokensUsed")) throw new IllegalStateException("no status yet");
-        } catch (Exception e) {
-            line(g, y, AiMode.isLocal() ? "本地 AI 啟動中…" : "尚未收到伺服器狀態（開著視窗時會自動刷新）。",
-                    UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
-            g.disableScissor();
-            maxScroll = 0;
-            return;
-        }
-        String kb = s(o, "knowledge");
-        if (!kb.isBlank()) y = line(g, y, "知識庫：" + kb, UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
-        String st = s(o, "structures");
-        if (!st.isBlank()) y = line(g, y, "結構搜尋：" + st, UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
-        String backend = s(o, "backendLabel");
-        if (backend.isBlank()) backend = s(o, "backend");
-        if (!backend.isBlank()) {
-            String extra = "";
-            if (o.has("wslVia") && o.get("wslVia").getAsBoolean()) extra = "（經 WSL）";
-            else if (o.has("wslJvm") && o.get("wslJvm").getAsBoolean()) extra = "（WSL 內的伺服器）";
-            y = line(g, y, "後端：" + backend + extra, UiFonts.Style.BOLD, UiTheme.ACCENT);
-        }
-        int used = i(o, "tokensUsed");
-        int window = Math.max(1, i(o, "window"));
-        int pct = i(o, "usedPercent");
-        int thresh = i(o, "compactThresholdTokens");
-        int until = i(o, "tokensUntilCompact");
-        y = line(g, y, "權杖用量（我們自己追蹤）", UiFonts.Style.BOLD, UiTheme.ACCENT);
-        y = bar(g, y, used, window, thresh);
-        y = line(g, y, used + " / " + window + "（" + pct + "%，視窗 " + (window / 1000) + "k）",
-                UiFonts.Style.REGULAR, UiTheme.TEXT);
-        y = line(g, y, "Compact 門檻：" + i(o, "compactThresholdPercent") + "%  = " + thresh
-                + "　距門檻還有 " + until, UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
-        String compact = "已 compact：" + i(o, "compactCount") + " 次" + compactTime(o);
-        y = line(g, y, compact, UiFonts.Style.REGULAR, UiTheme.TEXT);
-        String sid = s(o, "sessionIdShort");
-        y = line(g, y, "Session：" + (sid.isBlank() ? "（尚未建立）" : sid), UiFonts.Style.REGULAR, UiTheme.TEXT);
-        int cap = i(o, "dailyCap");
-        int asks = i(o, "asksToday");
-        y = line(g, y, "今日提問：" + asks + (cap > 0 ? " / " + cap + "（剩 " + i(o, "asksRemaining") + "）" : "（無上限）"),
-                UiFonts.Style.REGULAR, UiTheme.TEXT);
-        int cool = i(o, "cooldownRemainingSec");
-        y = line(g, y, "冷卻剩餘：" + (cool > 0 ? cool + " 秒" : "無") + "　（設定 " + i(o, "cooldownSeconds") + " 秒）",
-                UiFonts.Style.REGULAR, UiTheme.TEXT);
-        int imgCap = i(o, "imageDailyCap");
-        int imgs = i(o, "imagesToday");
-        y = line(g, y, "今日圖片：" + imgs + (imgCap > 0 ? " / " + imgCap + "（剩 " + i(o, "imagesRemaining") + "）" : "（無上限）")
-                + "　單張上限 " + (i(o, "maxImageBytes") / 1024) + " KB", UiFonts.Style.REGULAR, UiTheme.TEXT);
-        y = line(g, y, "佇列：" + i(o, "queue")
-                + (o.has("fallback") && o.get("fallback").getAsBoolean() ? "　最近一次走本地知識庫" : ""),
-                UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
-        String note = s(o, "lastCompactNote");
-        if (!note.isBlank()) {
-            y = line(g, y, "最近 compact：" + note, UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
-        }
-        maxScroll = Math.max(0, (y + scroll) - (bodyY + bodyH) + 12);
-        g.disableScissor();
-    }
-
-    private int line(GuiGraphics g, int y, String text, UiFonts.Style st, int color) {
-        int lh = UiFonts.lineHeight(st, UiTheme.BODY);
-        for (String row : UiFonts.wrapLines(text, st, UiTheme.BODY, Math.max(8, bodyW))) {
-            UiFonts.draw(g, row, bodyX, y, st, UiTheme.BODY, color);
-            y += lh + 4;
-        }
-        return y;
-    }
-
-    private int bar(GuiGraphics g, int y, int used, int window, int thresh) {
-        int bw = bodyW;
-        int bh = 12;
-        UiDraw.rounded(g, bodyX, y, bw, bh, 6, UiTheme.BAR_TRACK);
-        int fill = (int) Math.round(bw * Math.min(1.0, used / (double) window));
-        if (fill > 0) UiDraw.rounded(g, bodyX, y, Math.max(6, fill), bh, 6, UiTheme.BAR_FILL);
-        if (thresh > 0 && window > 0) {
-            int tx = bodyX + (int) Math.round(bw * (thresh / (double) window));
-            g.fill(tx, y - 2, tx + 2, y + bh + 2, UiTheme.ACCENT);
-        }
-        return y + 22;
-    }
-
-    private String compactTime(JsonObject o) {
-        long ms = o.has("lastCompactEpochMs") ? o.get("lastCompactEpochMs").getAsLong() : 0;
-        if (ms <= 0) return "";
-        return "　上次 " + TIME_FULL.format(Instant.ofEpochMilli(ms)) + "（台北時間）";
+        maxScroll = StatusView.render(g, bodyX, bodyY, bodyW, bodyH, scroll, modePrefLabel());
     }
 
     // Compact chat-app tiles above the composer: square preview + corner ×.
     private static final int CHIP_H = 56;
     private static final int CHIP_W = 56;
-    private static final int CHIP_THUMB = 52;
     private static final int CHIP_CLOSE = 16;
     private static final int CHIP_GAP = 8;
     private static final int CHIP_RADIUS = 12;
@@ -796,10 +698,10 @@ public class AdvisorScreen extends Screen {
     }
 
     /** Off-thread decode; failures are remembered so nothing is retried every frame. */
-    private static void prepareThumb(ClientState.Attachment a) {
+    private void prepareThumb(ClientState.Attachment a) {
         if (a.thumbDone) return;
         a.thumbDone = true;
-        CLIP.execute(() -> a.thumb = UiDraw.roundedArgb(a.data, CHIP_W, CHIP_RADIUS));
+        clipboard.execute(() -> a.thumb = UiDraw.roundedArgb(a.data, CHIP_W, CHIP_RADIUS));
     }
 
     private void pruneThumbs() {
@@ -1055,11 +957,6 @@ public class AdvisorScreen extends Screen {
         return new int[] { copyX, copyY, cw, copyH };
     }
 
-    private ItemStack hoveredChatItem(int mx, int my) {
-        MarkdownView.Hit hit = hoveredChatHit(mx, my);
-        return hit == null || hit.item == null ? ItemStack.EMPTY : hit.item;
-    }
-
     private MarkdownView.Hit hoveredChatHit(int mx, int my) {
         if (tab != 0) return null;
         for (Bubble b : bubbles) {
@@ -1092,7 +989,7 @@ public class AdvisorScreen extends Screen {
     public boolean mouseScrolled(double mx, double my, double sx, double sy) {
         int fmx = UiPx.toFb(mx), fmy = UiPx.toFb(my);
         if (recipes.mouseScrolled(fmx, fmy, sy)) return true;
-        if (in(fmx, fmy, px, py, pw, ph) && tab != 3) {
+        if (in(fmx, fmy, px, py, pw, ph)) {
             int step = Math.max(36, UiFonts.lineHeight(UiFonts.Style.REGULAR, UiTheme.BODY) + 8);
             scroll -= (int) Math.round(sy * step);
             noteUserScroll();
@@ -1252,28 +1149,6 @@ public class AdvisorScreen extends Screen {
             }
             return true;
         }
-        if (id == HIT_TAB_CHAT) {
-            tab = 0;
-            stickToBottom = true;
-            relayout(true);
-            scroll = maxScroll;
-            setImeFocus(true);
-            return true;
-        }
-        if (id == HIT_TAB_STAT) {
-            tab = 1;
-            setImeFocus(false);
-            ClientNet.refresh();
-            relayout(true);
-            return true;
-        }
-        if (id == HIT_TAB_SET) {
-            tab = 2;
-            setImeFocus(false);
-            if (!settings.dirty) ClientNet.requestConfig();
-            relayout(true);
-            return true;
-        }
         if (tab == 2) {
             handleSettings(settings.click(fmx, fmy));
             return true;
@@ -1384,21 +1259,6 @@ public class AdvisorScreen extends Screen {
         caret = composerBox.getCursorPosition();
     }
 
-
-    private static boolean isClearCommand(String q) {
-        if (q == null) return false;
-        String t = q.trim();
-        return "/清空".equals(t) || "/clear".equalsIgnoreCase(t)
-                || "/ai 清空".equals(t) || "/ai clear".equalsIgnoreCase(t);
-    }
-
-    private static boolean isUndoCommand(String q) {
-        if (q == null) return false;
-        String t = q.trim();
-        return "/復原".equals(t) || "/undo".equalsIgnoreCase(t)
-                || "/ai 復原".equals(t) || "/ai undo".equalsIgnoreCase(t);
-    }
-
     private void renderClearControls(GuiGraphics g, int mx, int my) {
         int meta = UiTheme.META;
         int lh = UiFonts.lineHeight(UiFonts.Style.REGULAR, meta);
@@ -1442,21 +1302,7 @@ public class AdvisorScreen extends Screen {
         toast("已複製。", 1200);
     }
 
-    private void setClipboard(String text) {
-        if (text == null) return;
-        boolean ok = false;
-        try {
-            long win = minecraft.getWindow().getWindow();
-            org.lwjgl.glfw.GLFW.glfwSetClipboardString(win, text);
-            ok = true;
-        } catch (Exception e) {
-            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] glfw clipboard failed: {}", e.toString());
-        }
-        // Dual-write: GLFW and AWT do not always share X11 contents.
-        if (ClipboardImages.setText(text)) ok = true;
-        if (!ok) toast("無法寫入剪貼簿。", 2000);
-        else LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] copied {} chars to clipboard", text.length());
-    }
+    private void setClipboard(String text) { clipboard.setClipboard(text); }
 
     private String selectedText() {
         if (selBubble < 0 || selBubble >= bubbles.size() || selStart == selEnd) return "";
@@ -1551,94 +1397,8 @@ public class AdvisorScreen extends Screen {
         return true;
     }
 
-    /** One daemon thread for clipboard reads, compression and thumbnail decode (never the Render thread). */
-    private static final java.util.concurrent.ExecutorService CLIP =
-            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "lunchtime-ai-clipboard");
-                t.setDaemon(true);
-                return t;
-            });
-    private static final java.util.concurrent.atomic.AtomicBoolean PASTING = new java.util.concurrent.atomic.AtomicBoolean();
-    /** Bumped when a Ctrl+V is served while an earlier read is still pending, so the stale read skips its text fallback. */
-    private static final java.util.concurrent.atomic.AtomicInteger PASTE_GEN = new java.util.concurrent.atomic.AtomicInteger();
-
-    /**
-     * @param fromButton "+" button: may use the PowerShell fallback (bounded 10 s, off-thread) and toasts on a miss.
-     * @param textFallback Ctrl+V: paste clipboard text when there is no image.
-     */
     private void pasteImageAsync(boolean fromButton, boolean textFallback) {
-        if (!PASTING.compareAndSet(false, true)) {
-            if (textFallback && (WindowsClipboard.isWindows() || !ClipboardImages.awtSafe())) {
-                // An earlier read is still waiting on the clipboard owner: don't drop this Ctrl+V,
-                // paste text now via GLFW (vanilla path) and tell the stale read not to paste text again.
-                PASTE_GEN.incrementAndGet();
-                pasteClipboardText(null);
-            } else {
-                toast("正在讀取剪貼簿…", 1500);
-            }
-            return;
-        }
-        final int gen = PASTE_GEN.get();
-        if (fromButton) toast("正在讀取剪貼簿圖片…", 1500);
-        CLIP.execute(() -> {
-            List<ClientState.Attachment> incoming = List.of();
-            String bgText = null;
-            boolean awtFinal = false;
-            long t0 = System.nanoTime();
-            try {
-                incoming = ClipboardImages.asAttachments("clipboard.png", fromButton);
-                // Win32 / AWT text read also off the Render thread (AWT X11 can wait 10 s for the owner).
-                // Text is read here too. On X11, GLFW's glfwGetClipboardString can spin forever on the
-                // Render thread when the owner offers image/png but no text (seen in the 2.6.3 in-game
-                // run: Render thread RUNNABLE in nglfwGetClipboardString for minutes), so when AWT works
-                // its answer is final and GLFW is only used where AWT is unavailable (macOS / headless).
-                if (incoming.isEmpty() && textFallback) {
-                    bgText = ClipboardImages.getText();
-                    awtFinal = !WindowsClipboard.isWindows() && ClipboardImages.awtSafe();
-                }
-                for (ClientState.Attachment a : incoming) {
-                    a.thumb = UiDraw.roundedArgb(a.data, CHIP_W, CHIP_RADIUS);
-                    a.thumbDone = true;
-                }
-            } catch (Throwable t) {
-                LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] clipboard read failed: {}", t.toString());
-            }
-            long tookMs = (System.nanoTime() - t0) / 1_000_000L;
-            if (tookMs > 200) LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] clipboard read took {} ms off the Render thread (images={})", tookMs, incoming.size());
-            List<ClientState.Attachment> got = incoming;
-            String text = bgText;
-            boolean noGlfw = awtFinal;
-            net.minecraft.client.Minecraft.getInstance().execute(() -> {
-                PASTING.set(false);
-                if (net.minecraft.client.Minecraft.getInstance().screen != this) return;
-                if (!got.isEmpty()) {
-                    addAttachments(got);
-                } else if (textFallback && gen == PASTE_GEN.get()) {
-                    pasteClipboardText(text, noGlfw);
-                } else {
-                    toast("剪貼簿裡沒有圖片。可先複製一張圖再 Ctrl+V。", 2500);
-                }
-            });
-        });
-    }
-
-    private void pasteClipboardText(String fromBackground) { pasteClipboardText(fromBackground, false); }
-
-    private void pasteClipboardText(String fromBackground, boolean skipGlfw) {
-        String clip = fromBackground;
-        if ((clip == null || clip.isEmpty()) && !skipGlfw) {
-            // GLFW must be called on the Render thread; it is the fast path everywhere.
-            try {
-                if (minecraft != null && minecraft.keyboardHandler != null) clip = minecraft.keyboardHandler.getClipboard();
-            } catch (Throwable ignored) {}
-        }
-        if (clip != null && !clip.isEmpty() && inputFocused) {
-            if (inputText.length() + clip.length() > 500) clip = clip.substring(0, Math.max(0, 500 - inputText.length()));
-            inputText = inputText.substring(0, caret) + clip + inputText.substring(caret);
-            caret += clip.length();
-            return;
-        }
-        toast("剪貼簿裡沒有可貼上的文字或圖片。", 2500);
+        clipboard.pasteImageAsync(fromButton, textFallback);
     }
 
     private void addAttachments(List<ClientState.Attachment> incoming) {
@@ -1659,34 +1419,13 @@ public class AdvisorScreen extends Screen {
 
     private int maxAttachments() {
         try {
-            return Math.max(1, Math.min(8, Integer.parseInt(settings.maxImagesPerAsk.trim())));
+            return Math.max(1, Math.min(8, Integer.parseInt(settings.field("maxImagesPerAsk").trim())));
         } catch (Exception e) {
             return 3;
         }
     }
 
-    private void attachShot() {
-        Path dir = minecraft.gameDirectory.toPath();
-        if (ClientState.attachments.size() >= maxAttachments()) {
-            toast("一次最多附上 " + maxAttachments() + " 張圖片。", 2500);
-            return;
-        }
-        // 2.6.3: directory scan + file read (+ re-encode only when over the limit) off the Render thread.
-        CLIP.execute(() -> {
-            Path latest = ClientImages.latestScreenshot(dir);
-            ClientState.Attachment att = latest == null ? null : ClientImages.fromFile(latest);
-            if (att != null) {
-                att.thumb = UiDraw.roundedArgb(att.data, CHIP_W, CHIP_RADIUS);
-                att.thumbDone = true;
-            }
-            net.minecraft.client.Minecraft.getInstance().execute(() -> {
-                if (net.minecraft.client.Minecraft.getInstance().screen != this) return;
-                if (latest == null) toast("找不到 F2 截圖（saves 旁的 screenshots/）。", 2500);
-                else if (att == null) toast("讀取截圖失敗：" + latest.getFileName(), 2500);
-                else addAttachments(List.of(att));
-            });
-        });
-    }
+    private void attachShot() { clipboard.attachShot(); }
 
     private void send() {
         String q = inputText == null ? "" : inputText.trim();
@@ -1812,9 +1551,9 @@ public class AdvisorScreen extends Screen {
         }
         if ("add".equals(action)) {
             if (!settings.canEdit) { toast("需要管理者權限才能更改白名單。", 2500); return; }
-            if (settings.addName.isBlank()) { toast("請先輸入玩家名稱。", 2000); return; }
+            if (settings.field("addName").isBlank()) { toast("請先輸入玩家名稱。", 2000); return; }
             ClientNet.saveConfig(settings.addPayload());
-            settings.addName = "";
+            settings.setField("addName", "");
             toast("正在加入白名單…", 1200);
             return;
         }
@@ -1827,25 +1566,23 @@ public class AdvisorScreen extends Screen {
 
 
 
-    /** Render thread: GLFW first, then Win32 (fast). Never AWT here (X11 owner waits up to 10 s). */
-    private String clipboardText() {
-        try {
-            if (minecraft != null && minecraft.keyboardHandler != null) {
-                String t = minecraft.keyboardHandler.getClipboard();
-                if (t != null && !t.isEmpty()) return t;
-            }
-        } catch (Throwable ignored) {}
-        try {
-            if (minecraft != null) {
-                String t = GLFW.glfwGetClipboardString(minecraft.getWindow().getWindow());
-                if (t != null && !t.isEmpty()) return t;
-            }
-        } catch (Throwable ignored) {}
-        try {
-            String t = WindowsClipboard.getText();
-            if (t != null && !t.isEmpty()) return t;
-        } catch (Throwable ignored) {}
-        return "";
+    private String clipboardText() { return clipboard.clipboardText(); }
+
+    private final class ClipHost implements ClipboardController.Host {
+        public boolean isShowing() { return net.minecraft.client.Minecraft.getInstance().screen == AdvisorScreen.this; }
+        public void toast(String msg, long ms) { AdvisorScreen.this.toast(msg, ms); }
+        public void addAttachments(List<ClientState.Attachment> incoming) { AdvisorScreen.this.addAttachments(incoming); }
+        public boolean inputFocused() { return AdvisorScreen.this.inputFocused; }
+        public void insertAtCaret(String clip) {
+            if (inputText.length() + clip.length() > 500) clip = clip.substring(0, Math.max(0, 500 - inputText.length()));
+            inputText = inputText.substring(0, caret) + clip + inputText.substring(caret);
+            caret += clip.length();
+        }
+        public net.minecraft.client.Minecraft minecraft() { return minecraft; }
+        public int chipW() { return CHIP_W; }
+        public int chipRadius() { return CHIP_RADIUS; }
+        public int maxAttachments() { return AdvisorScreen.this.maxAttachments(); }
+        public Path gameDir() { return minecraft.gameDirectory.toPath(); }
     }
 
     private void drawDivider(GuiGraphics g, int mx, int my) {
@@ -1986,13 +1723,6 @@ public class AdvisorScreen extends Screen {
     private void toast(String msg, long ms) {
         toast = msg;
         toastUntil = System.currentTimeMillis() + ms;
-    }
-
-    private static int i(JsonObject o, String k) {
-        try { return o.has(k) ? o.get(k).getAsInt() : 0; } catch (Exception e) { return 0; }
-    }
-    private static String s(JsonObject o, String k) {
-        try { return o.has(k) ? o.get(k).getAsString() : ""; } catch (Exception e) { return ""; }
     }
 
     @Override

@@ -32,24 +32,34 @@ public final class SettingsView {
         String uuid = "";
     }
 
-    String backend = "auto";
-    String cliPath = "";
-    String useWsl = "auto";
-    String wslDistro = "";
-    String extraPath = "";
-    String model = "";
-    String reasoningEffort = "";
-    String cooldownSeconds = "8";
-    String dailyCap = "40";
-    String imagesPerDay = "20";
-    String maxImagesPerAsk = "3";
-    String maxImageBytes = String.valueOf(lunchtime.ai.net.ImageFit.MAX_BYTES);
-    String maxImageDimension = "1600";
-    String modelContextWindow = "128000";
-    String compactThresholdPercent = "60";
-    String compactRemainderPercent = "20";
-    String compactMaxTokens = "0";
-    String timeoutSeconds = "180";
+    private final java.util.Map<String, String> values = new java.util.LinkedHashMap<>();
+    private static final java.util.Set<String> NUMERIC_FIELDS = java.util.Set.of(
+            "cooldownSeconds", "dailyCap", "imagesPerDay", "maxImagesPerAsk", "maxImageBytes",
+            "maxImageDimension", "modelContextWindow", "compactThresholdPercent",
+            "compactRemainderPercent", "compactMaxTokens", "timeoutSeconds");
+    {
+        values.put("backend", "auto");
+        values.put("cliPath", "");
+        values.put("useWsl", "auto");
+        values.put("wslDistro", "");
+        values.put("extraPath", "");
+        values.put("model", "");
+        values.put("reasoningEffort", "");
+        values.put("cooldownSeconds", "10");
+        values.put("dailyCap", "40");
+        values.put("imagesPerDay", "20");
+        values.put("maxImagesPerAsk", "3");
+        values.put("maxImageBytes", String.valueOf(lunchtime.ai.net.ImageFit.MAX_BYTES));
+        values.put("maxImageDimension", "1280");
+        values.put("modelContextWindow", "128000");
+        values.put("compactThresholdPercent", "60");
+        values.put("compactRemainderPercent", "20");
+        values.put("compactMaxTokens", "0");
+        values.put("timeoutSeconds", "120");
+        values.put("addName", "");
+    }
+
+
     boolean whitelistEnabled = true;
     final List<WlRow> whitelist = new ArrayList<>();
     final List<String> online = new ArrayList<>();
@@ -60,7 +70,6 @@ public final class SettingsView {
     boolean local;
     boolean loaded;
     boolean dirty;
-    String addName = "";
     String focused = "";
     int caret;
     boolean backendOpen;
@@ -112,7 +121,7 @@ public final class SettingsView {
         if (backendOpen || modelOpen || effortOpen) {
             for (Hit h : hits) {
                 if (h.id.startsWith("backendPick:") && h.contains(mx, my)) {
-                    backend = h.id.substring("backendPick:".length());
+                    setField("backend", h.id.substring("backendPick:".length()));
                     dirty = true;
                     backendOpen = false;
                     modelOpen = false;
@@ -123,14 +132,14 @@ public final class SettingsView {
                     return "models";
                 }
                 if (h.id.startsWith("modelPick:") && h.contains(mx, my)) {
-                    model = h.id.substring("modelPick:".length());
+                    setField("model", h.id.substring("modelPick:".length()));
                     dirty = true;
                     modelOpen = false;
                     applyEffortsForModel();
                     return "";
                 }
                 if (h.id.startsWith("effortPick:") && h.contains(mx, my)) {
-                    reasoningEffort = h.id.substring("effortPick:".length());
+                    setField("reasoningEffort", h.id.substring("effortPick:".length()));
                     dirty = true;
                     effortOpen = false;
                     return "";
@@ -189,7 +198,7 @@ public final class SettingsView {
             }
             if (id.startsWith("wsl:")) {
                 if (canEdit) {
-                    useWsl = id.substring(4);
+                    setField("useWsl", id.substring(4));
                     dirty = true;
                 }
                 focused = "";
@@ -236,8 +245,8 @@ public final class SettingsView {
                 return id;
             }
             if (id.startsWith("online:")) {
-                addName = id.substring(7);
-                caret = addName.length();
+                setField("addName", id.substring(7));
+                caret = field("addName").length();
                 focused = "addName";
                 return "";
             }
@@ -314,7 +323,7 @@ public final class SettingsView {
     }
 
     public boolean enterMeansAdd() {
-        return "addName".equals(focused) && !addName.isBlank();
+        return "addName".equals(focused) && !field("addName").isBlank();
     }
 
     public void load(String json, boolean force) {
@@ -326,24 +335,24 @@ public final class SettingsView {
         try {
             JsonObject o = JsonParser.parseString(json).getAsJsonObject();
             canEdit = bool(o, "canEdit", false);
-            backend = normBackend(str(o, "backend", backend));
-            cliPath = str(o, "cliPath", cliPath);
-            useWsl = normWsl(str(o, "useWsl", useWsl));
-            wslDistro = str(o, "wslDistro", wslDistro);
-            extraPath = str(o, "extraPath", extraPath);
-            model = str(o, "model", model);
-            reasoningEffort = str(o, "reasoningEffort", reasoningEffort);
-            cooldownSeconds = num(o, "cooldownSeconds", cooldownSeconds);
-            dailyCap = num(o, "dailyCap", dailyCap);
-            imagesPerDay = num(o, "imagesPerDay", imagesPerDay);
-            maxImagesPerAsk = num(o, "maxImagesPerAsk", maxImagesPerAsk);
-            maxImageBytes = num(o, "maxImageBytes", maxImageBytes);
-            maxImageDimension = num(o, "maxImageDimension", maxImageDimension);
-            modelContextWindow = num(o, "modelContextWindow", modelContextWindow);
-            compactThresholdPercent = num(o, "compactThresholdPercent", compactThresholdPercent);
-            compactRemainderPercent = num(o, "compactRemainderPercent", compactRemainderPercent);
-            compactMaxTokens = num(o, "compactMaxTokens", compactMaxTokens);
-            timeoutSeconds = num(o, "timeoutSeconds", timeoutSeconds);
+            setField("backend", normBackend(str(o, "backend", field("backend"))));
+            setField("cliPath", str(o, "cliPath", field("cliPath")));
+            setField("useWsl", normWsl(str(o, "useWsl", field("useWsl"))));
+            setField("wslDistro", str(o, "wslDistro", field("wslDistro")));
+            setField("extraPath", str(o, "extraPath", field("extraPath")));
+            setField("model", str(o, "model", field("model")));
+            setField("reasoningEffort", str(o, "reasoningEffort", field("reasoningEffort")));
+            setField("cooldownSeconds", num(o, "cooldownSeconds", field("cooldownSeconds")));
+            setField("dailyCap", num(o, "dailyCap", field("dailyCap")));
+            setField("imagesPerDay", num(o, "imagesPerDay", field("imagesPerDay")));
+            setField("maxImagesPerAsk", num(o, "maxImagesPerAsk", field("maxImagesPerAsk")));
+            setField("maxImageBytes", num(o, "maxImageBytes", field("maxImageBytes")));
+            setField("maxImageDimension", num(o, "maxImageDimension", field("maxImageDimension")));
+            setField("modelContextWindow", num(o, "modelContextWindow", field("modelContextWindow")));
+            setField("compactThresholdPercent", num(o, "compactThresholdPercent", field("compactThresholdPercent")));
+            setField("compactRemainderPercent", num(o, "compactRemainderPercent", field("compactRemainderPercent")));
+            setField("compactMaxTokens", num(o, "compactMaxTokens", field("compactMaxTokens")));
+            setField("timeoutSeconds", num(o, "timeoutSeconds", field("timeoutSeconds")));
             whitelistEnabled = bool(o, "whitelistEnabled", whitelistEnabled);
             resolvedCli = str(o, "resolvedCli", "");
             integrated = bool(o, "integrated", false);
@@ -391,31 +400,31 @@ public final class SettingsView {
 
     public String toSaveJson() {
         JsonObject o = new JsonObject();
-        o.addProperty("backend", backend);
-        o.addProperty("cliPath", cliPath.trim());
-        o.addProperty("useWsl", useWsl);
-        o.addProperty("wslDistro", wslDistro.trim());
-        o.addProperty("extraPath", extraPath.trim());
-        o.addProperty("model", model.trim());
-        o.addProperty("reasoningEffort", reasoningEffort.trim());
-        o.addProperty("cooldownSeconds", parseInt(cooldownSeconds, 8));
-        o.addProperty("dailyCap", parseInt(dailyCap, 40));
-        o.addProperty("imagesPerDay", parseInt(imagesPerDay, 20));
-        o.addProperty("maxImagesPerAsk", parseInt(maxImagesPerAsk, 3));
-        o.addProperty("maxImageBytes", parseInt(maxImageBytes, lunchtime.ai.net.ImageFit.MAX_BYTES));
-        o.addProperty("maxImageDimension", parseInt(maxImageDimension, 1600));
-        o.addProperty("modelContextWindow", parseInt(modelContextWindow, 128000));
-        o.addProperty("compactThresholdPercent", parseInt(compactThresholdPercent, 60));
-        o.addProperty("compactRemainderPercent", parseInt(compactRemainderPercent, 20));
-        o.addProperty("compactMaxTokens", parseInt(compactMaxTokens, 0));
-        o.addProperty("timeoutSeconds", parseInt(timeoutSeconds, 180));
+        o.addProperty("backend", field("backend"));
+        o.addProperty("cliPath", field("cliPath").trim());
+        o.addProperty("useWsl", field("useWsl"));
+        o.addProperty("wslDistro", field("wslDistro").trim());
+        o.addProperty("extraPath", field("extraPath").trim());
+        o.addProperty("model", field("model").trim());
+        o.addProperty("reasoningEffort", field("reasoningEffort").trim());
+        o.addProperty("cooldownSeconds", parseInt(field("cooldownSeconds"), 10));
+        o.addProperty("dailyCap", parseInt(field("dailyCap"), 40));
+        o.addProperty("imagesPerDay", parseInt(field("imagesPerDay"), 20));
+        o.addProperty("maxImagesPerAsk", parseInt(field("maxImagesPerAsk"), 3));
+        o.addProperty("maxImageBytes", parseInt(field("maxImageBytes"), lunchtime.ai.net.ImageFit.MAX_BYTES));
+        o.addProperty("maxImageDimension", parseInt(field("maxImageDimension"), 1280));
+        o.addProperty("modelContextWindow", parseInt(field("modelContextWindow"), 128000));
+        o.addProperty("compactThresholdPercent", parseInt(field("compactThresholdPercent"), 60));
+        o.addProperty("compactRemainderPercent", parseInt(field("compactRemainderPercent"), 20));
+        o.addProperty("compactMaxTokens", parseInt(field("compactMaxTokens"), 0));
+        o.addProperty("timeoutSeconds", parseInt(field("timeoutSeconds"), 120));
         o.addProperty("whitelistEnabled", whitelistEnabled);
         return GSON.toJson(o);
     }
 
     public String addPayload() {
         JsonObject o = new JsonObject();
-        o.addProperty("whitelistAdd", addName.trim());
+        o.addProperty("whitelistAdd", field("addName").trim());
         return GSON.toJson(o);
     }
 
@@ -503,9 +512,9 @@ public final class SettingsView {
 
         if (canEdit) {
         cy = section(g, cx, cy, cw, "後端");
-        cy = dropdown(g, cx, cy, cw, "backend", "AI 後端", backendLabel(backend), mx, my);
+        cy = dropdown(g, cx, cy, cw, "backend", "AI 後端", backendLabel(field("backend")), mx, my);
         cy = comboRow(g, cx, cy, cw, "model", "modelMenu", "模型（空白＝CLI 預設；可手動輸入）",
-                model.isBlank() ? "（CLI 預設）" : model, mx, my);
+                field("model").isBlank() ? "（CLI 預設）" : field("model"), mx, my);
         String st = modelsPending ? "正在讀取模型清單…" : (modelsStatus == null || modelsStatus.isBlank()
                 ? "切換後端或 CLI 後會自動讀取模型與思考力。" : modelsStatus);
         List<String> stLines = wrapHint(st, cw);
@@ -518,15 +527,15 @@ public final class SettingsView {
         int btnW = Math.max(110, UiFonts.width(modelsPending ? "讀取中…" : "重新整理", UiFonts.Style.REGULAR, UiTheme.BODY) + 24);
         button(g, cx, cy, btnW, btnH, "modelsRefresh", modelsPending ? "讀取中…" : "重新整理", mx, my, canEdit && !modelsPending);
         cy += btnH + 8;
-        String effortShown = reasoningEffort.isBlank() ? "（CLI 預設）" : reasoningEffort;
+        String effortShown = field("reasoningEffort").isBlank() ? "（CLI 預設）" : field("reasoningEffort");
         cy = comboRow(g, cx, cy, cw, "reasoningEffort", "effortMenu", "思考力 / 推理程度",
                 effortShown, mx, my);
         cy += 10;
         cy = section(g, cx, cy, cw, "CLI 位置");
-        cy = pills(g, cx, cy, cw, "執行位置", "wsl", WSL_MODES, WSL_LABELS, useWsl, mx, my);
-        cy = fieldRow(g, cx, cy, cw, "cliPath", "CLI 路徑（例如 grok、wsl:grok 或完整路徑）", cliPath, false);
-        cy = fieldRow(g, cx, cy, cw, "wslDistro", "WSL 發行版（空白＝預設）", wslDistro, false);
-        cy = fieldRow(g, cx, cy, cw, "extraPath", "額外 PATH", extraPath, false);
+        cy = pills(g, cx, cy, cw, "執行位置", "wsl", WSL_MODES, WSL_LABELS, field("useWsl"), mx, my);
+        cy = fieldRow(g, cx, cy, cw, "cliPath", "CLI 路徑（例如 grok、wsl:grok 或完整路徑）", field("cliPath"), false);
+        cy = fieldRow(g, cx, cy, cw, "wslDistro", "WSL 發行版（空白＝預設）", field("wslDistro"), false);
+        cy = fieldRow(g, cx, cy, cw, "extraPath", "額外 PATH", field("extraPath"), false);
         if (!resolvedCli.isBlank()) {
             cy = drawWrapped(g, "目前解析到：" + resolvedCli, cx, cy, cw,
                     UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
@@ -535,27 +544,25 @@ public final class SettingsView {
         cy = section(g, cx, cy, cw, "用量限制");
         int col = (cw - 12) / 2;
         int rowY = cy;
-        int leftBottom = numCell(g, cx, rowY, col, "cooldownSeconds", "冷卻（秒）", cooldownSeconds);
-        int rightBottom = numCell(g, cx + col + 12, rowY, col, "dailyCap", "每日次數上限", dailyCap);
+        int leftBottom = numCell(g, cx, rowY, col, "cooldownSeconds", "冷卻（秒）", field("cooldownSeconds"));
+        int rightBottom = numCell(g, cx + col + 12, rowY, col, "dailyCap", "每日次數上限", field("dailyCap"));
         cy = Math.max(leftBottom, rightBottom);
         rowY = cy;
-        leftBottom = numCell(g, cx, rowY, col, "timeoutSeconds", "逾時（秒）", timeoutSeconds);
-        rightBottom = numCell(g, cx + col + 12, rowY, col, "imagesPerDay", "每日圖片上限", imagesPerDay);
+        leftBottom = numCell(g, cx, rowY, col, "timeoutSeconds", "逾時（秒）", field("timeoutSeconds"));
+        rightBottom = numCell(g, cx + col + 12, rowY, col, "imagesPerDay", "每日圖片上限", field("imagesPerDay"));
         cy = Math.max(leftBottom, rightBottom);
         rowY = cy;
-        leftBottom = numCell(g, cx, rowY, col, "maxImagesPerAsk", "每次最多圖片", maxImagesPerAsk);
-        rightBottom = numCell(g, cx + col + 12, rowY, col, "maxImageDimension", "圖片最長邊（2.6.3 起停用）", maxImageDimension);
-        cy = Math.max(leftBottom, rightBottom);
-        cy = fieldRow(g, cx, cy, cw, "maxImageBytes", "單張圖片上限（超過才壓縮）", maxImageBytes, true);
+        cy = numCell(g, cx, rowY, col, "maxImagesPerAsk", "每次最多圖片", field("maxImagesPerAsk"));
+        cy = fieldRow(g, cx, cy, cw, "maxImageBytes", "單張圖片上限（超過才壓縮）", field("maxImageBytes"), true);
         cy += 8;
         cy = section(g, cx, cy, cw, "上下文與壓縮");
         rowY = cy;
-        leftBottom = numCell(g, cx, rowY, col, "modelContextWindow", "上下文視窗（token）", modelContextWindow);
-        rightBottom = numCell(g, cx + col + 12, rowY, col, "compactThresholdPercent", "壓縮門檻（%）", compactThresholdPercent);
+        leftBottom = numCell(g, cx, rowY, col, "modelContextWindow", "上下文視窗（token）", field("modelContextWindow"));
+        rightBottom = numCell(g, cx + col + 12, rowY, col, "compactThresholdPercent", "壓縮門檻（%）", field("compactThresholdPercent"));
         cy = Math.max(leftBottom, rightBottom);
         rowY = cy;
-        leftBottom = numCell(g, cx, rowY, col, "compactRemainderPercent", "壓縮後保留（%）", compactRemainderPercent);
-        rightBottom = numCell(g, cx + col + 12, rowY, col, "compactMaxTokens", "壓縮門檻（token，0=用%）", compactMaxTokens);
+        leftBottom = numCell(g, cx, rowY, col, "compactRemainderPercent", "壓縮後保留（%）", field("compactRemainderPercent"));
+        rightBottom = numCell(g, cx + col + 12, rowY, col, "compactMaxTokens", "壓縮門檻（token，0=用%）", field("compactMaxTokens"));
         cy = Math.max(leftBottom, rightBottom);
         cy += 8;
         if (!local) {
@@ -564,9 +571,9 @@ public final class SettingsView {
         int addBtnW = Math.max(fieldBoxH() + 8, UiFonts.width("加入", UiFonts.Style.REGULAR, UiTheme.BODY) + 24);
         int addBoxH = fieldBoxH();
         int addFieldW = Math.max(40, cw - addBtnW - 8);
-        cy = fieldRow(g, cx, cy, addFieldW, "addName", "加入玩家（名稱）", addName, false);
+        cy = fieldRow(g, cx, cy, addFieldW, "addName", "加入玩家（名稱）", field("addName"), false);
         int addY = cy - rowGap() - addBoxH;
-        button(g, cx + addFieldW + 8, addY, addBtnW, addBoxH, "add", "加入", mx, my, canEdit && !addName.isBlank());
+        button(g, cx + addFieldW + 8, addY, addBtnW, addBoxH, "add", "加入", mx, my, canEdit && !field("addName").isBlank());
         if (!online.isEmpty()) {
             cy = drawWrapped(g, "線上玩家（點一下填入）", cx, cy, cw,
                     UiFonts.Style.REGULAR, UiTheme.META, UiTheme.TEXT_MUTED);
@@ -664,8 +671,8 @@ public final class SettingsView {
         }
 
         if (backendOpen) redrawBackendMenu(g, mx, my);
-        if (modelOpen) redrawStringMenu(g, mx, my, "modelMenu", "modelPick:", modelMenuItems(), model);
-        if (effortOpen) redrawStringMenu(g, mx, my, "effortMenu", "effortPick:", effortMenuItems(), reasoningEffort);
+        if (modelOpen) redrawStringMenu(g, mx, my, "modelMenu", "modelPick:", modelMenuItems(), field("model"));
+        if (effortOpen) redrawStringMenu(g, mx, my, "effortMenu", "effortPick:", effortMenuItems(), field("reasoningEffort"));
     }
 
     private void redrawBackendMenu(GuiGraphics g, int mx, int my) {
@@ -679,7 +686,7 @@ public final class SettingsView {
             // drop previous pick hits then re-add at overlay coords
             hits.removeIf(x -> x.id.startsWith("backendPick:"));
             for (int i = 0; i < BACKENDS.length; i++) {
-                boolean on = BACKENDS[i].equals(backend);
+                boolean on = BACKENDS[i].equals(field("backend"));
                 boolean hot = mx >= h.x && mx < h.x + h.w && my >= iy && my < iy + itemH;
                 if (on || hot) UiDraw.rounded(g, h.x + 4, iy, h.w - 8, itemH - 2, 8, on ? 0xFF2C3348 : UiTheme.CHIP_BG);
                 int ty = iy + Math.max(2, (itemH - lh(UiTheme.BODY)) / 2);
@@ -762,10 +769,6 @@ public final class SettingsView {
 
     private void redrawStringMenu(GuiGraphics g, int mx, int my, String anchorId, String prefix, List<String> items, String current) {
         if (items == null || items.isEmpty()) return;
-        for (Hit h : new ArrayList<>(hits)) {
-            if (!h.id.equals(anchorId) && !h.id.equals(anchorId.replace("Menu", ""))) continue;
-            // Prefer the chevron hit (menu id)
-        }
         Hit anchor = null;
         for (Hit h : hits) if (h.id.equals(anchorId)) { anchor = h; break; }
         if (anchor == null) {
@@ -836,29 +839,29 @@ public final class SettingsView {
 
     private List<String> currentEfforts() {
         for (ModelOpt m : modelOptions) {
-            if (m.id.equals(model) && !m.efforts.isEmpty()) return m.efforts;
+            if (m.id.equals(field("model")) && !m.efforts.isEmpty()) return m.efforts;
         }
         return effortOptions;
     }
 
     private void applyEffortsForModel() {
-        // Copy first: when the model field is blank, currentEfforts() returns
+        // Copy first: when the field("model") field is blank, currentEfforts() returns
         // effortOptions itself, so clear() would wipe the list we are about to add.
         List<String> ids = new ArrayList<>(currentEfforts());
         effortOptions.clear();
         effortOptions.addAll(ids);
-        if (!reasoningEffort.isBlank() && !ids.isEmpty() && !ids.contains(reasoningEffort)) {
+        if (!field("reasoningEffort").isBlank() && !ids.isEmpty() && !ids.contains(field("reasoningEffort"))) {
             // keep the typed value; user may still save it
         }
     }
 
     public String modelsQueryJson() {
         JsonObject o = new JsonObject();
-        o.addProperty("backend", backend);
-        o.addProperty("cliPath", cliPath == null ? "" : cliPath.trim());
-        o.addProperty("useWsl", useWsl);
-        o.addProperty("wslDistro", wslDistro == null ? "" : wslDistro.trim());
-        o.addProperty("extraPath", extraPath == null ? "" : extraPath.trim());
+        o.addProperty("backend", field("backend"));
+        o.addProperty("cliPath", field("cliPath") == null ? "" : field("cliPath").trim());
+        o.addProperty("useWsl", field("useWsl"));
+        o.addProperty("wslDistro", field("wslDistro") == null ? "" : field("wslDistro").trim());
+        o.addProperty("extraPath", field("extraPath") == null ? "" : field("extraPath").trim());
         return GSON.toJson(o);
     }
 
@@ -1023,57 +1026,16 @@ public final class SettingsView {
         return y + h >= by && y <= by + bh;
     }
 
-    private String field(String id) {
-        return switch (id) {
-            case "cliPath" -> cliPath;
-            case "wslDistro" -> wslDistro;
-            case "extraPath" -> extraPath;
-            case "model" -> model;
-            case "reasoningEffort" -> reasoningEffort;
-            case "cooldownSeconds" -> cooldownSeconds;
-            case "dailyCap" -> dailyCap;
-            case "imagesPerDay" -> imagesPerDay;
-            case "maxImagesPerAsk" -> maxImagesPerAsk;
-            case "maxImageBytes" -> maxImageBytes;
-            case "maxImageDimension" -> maxImageDimension;
-            case "modelContextWindow" -> modelContextWindow;
-            case "compactThresholdPercent" -> compactThresholdPercent;
-            case "compactRemainderPercent" -> compactRemainderPercent;
-            case "compactMaxTokens" -> compactMaxTokens;
-            case "timeoutSeconds" -> timeoutSeconds;
-            case "addName" -> addName;
-            default -> "";
-        };
+    String field(String id) {
+        return values.getOrDefault(id, "");
     }
 
-    private void setField(String id, String v) {
-        switch (id) {
-            case "cliPath" -> cliPath = v;
-            case "wslDistro" -> wslDistro = v;
-            case "extraPath" -> extraPath = v;
-            case "model" -> model = v;
-            case "reasoningEffort" -> reasoningEffort = v;
-            case "cooldownSeconds" -> cooldownSeconds = v;
-            case "dailyCap" -> dailyCap = v;
-            case "imagesPerDay" -> imagesPerDay = v;
-            case "maxImagesPerAsk" -> maxImagesPerAsk = v;
-            case "maxImageBytes" -> maxImageBytes = v;
-            case "maxImageDimension" -> maxImageDimension = v;
-            case "modelContextWindow" -> modelContextWindow = v;
-            case "compactThresholdPercent" -> compactThresholdPercent = v;
-            case "compactRemainderPercent" -> compactRemainderPercent = v;
-            case "compactMaxTokens" -> compactMaxTokens = v;
-            case "timeoutSeconds" -> timeoutSeconds = v;
-            case "addName" -> addName = v;
-            default -> {}
-        }
+    void setField(String id, String v) {
+        values.put(id, v == null ? "" : v);
     }
 
     private static boolean isNumeric(String id) {
-        return id.equals("cooldownSeconds") || id.equals("dailyCap") || id.equals("imagesPerDay")
-                || id.equals("maxImagesPerAsk") || id.equals("maxImageBytes") || id.equals("maxImageDimension")
-                || id.equals("modelContextWindow") || id.equals("compactThresholdPercent")
-                || id.equals("compactRemainderPercent") || id.equals("compactMaxTokens") || id.equals("timeoutSeconds");
+        return NUMERIC_FIELDS.contains(id);
     }
 
     private static String backendLabel(String v) {
@@ -1143,10 +1105,6 @@ public final class SettingsView {
             if (Math.abs(s - v) < 0.01f) return Float.toString(s);
         }
         return "1.0";
-    }
-
-    private static List<String> wrap(String text, int width, int size) {
-        return UiFonts.wrapLines(text == null ? "" : text, UiFonts.Style.REGULAR, size, width);
     }
 
 }

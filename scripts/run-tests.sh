@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export LUNCHTIME_OUT="${LUNCHTIME_OUT:-$ROOT/out}"
 export LUNCHTIME_SCRIPTS="${LUNCHTIME_SCRIPTS:-$ROOT/scripts}"
+PURE=0
+if [ "${1:-}" = "--pure" ]; then PURE=1; fi
 
 # Reuse compile.sh to produce classes + populate the same environment.
 # If the jar is already built, still require testenv for the classpath.
@@ -24,8 +26,8 @@ if [ -z "$TESTENV" ]; then
     fi
   done
 fi
-if [ -z "${TESTENV:-}" ]; then
-  echo "error: set LUNCHTIME_TESTENV (see docs/TESTING.md)" >&2
+if [ -z "${TESTENV:-}" ] && [ "$PURE" != 1 ]; then
+  echo "error: set LUNCHTIME_TESTENV (see docs/TESTING.md). Pure Java tests: $0 --pure" >&2
   exit 1
 fi
 
@@ -48,6 +50,62 @@ else
 fi
 JAVAC="${JAVAC:-$(command -v javac)}"
 JAVA="${JAVA:-$(command -v java)}"
+
+if [ "$PURE" = 1 ]; then
+  GSON=""
+  if [ -n "${TESTENV:-}" ]; then
+    GSON="$(find "$TESTENV" -name 'gson-2.10.1.jar' 2>/dev/null | head -1 || true)"
+  fi
+  if [ -z "${GSON:-}" ] || [ ! -f "$GSON" ]; then
+    GSON="${GSON:-/tmp/gson-2.10.1.jar}"
+    if [ ! -s "$GSON" ]; then
+      curl -fsSL -o "$GSON" https://repo1.maven.org/maven2/com/google/code/gson/gson/2.10.1/gson-2.10.1.jar
+    fi
+  fi
+  PURE_OUT="$ROOT/out-pure"
+  rm -rf "$PURE_OUT"
+  mkdir -p "$PURE_OUT"
+  "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$GSON" -d "$PURE_OUT" \
+    "$ROOT/src-shared/lunchtime/ai/text/ZhConv.java" \
+    "$ROOT/src-shared/lunchtime/ai/net/ImageFit.java" \
+    "$ROOT/src-shared/lunchtime/ai/util/JsonUtil.java" \
+    "$ROOT/src-server/lunchtime/ai/Tokens.java" \
+    "$ROOT/src-server/lunchtime/ai/KbFacts.java" \
+    "$ROOT/src-server/lunchtime/ai/KnowledgeIndex.java" \
+    "$ROOT/src-server/lunchtime/ai/KbExtractor.java" \
+    "$ROOT/src-server/lunchtime/ai/StreamEvents.java" \
+    "$ROOT/src-client/lunchtime/ai/client/ItemNames.java" \
+    "$ROOT/src-client/lunchtime/ai/client/SlashCommands.java" \
+    "$ROOT/src-client/lunchtime/ai/client/WindowsDib.java" \
+    "$ROOT/tests/lunchtime/ai/text/ZhConvTest.java" \
+    "$ROOT/tests/lunchtime/ai/TokensTest.java" \
+    "$ROOT/tests/lunchtime/ai/KnowledgeIndexTest.java" \
+    "$ROOT/tests/lunchtime/ai/TokenizePunctuationReproTest.java" \
+    "$ROOT/tests/lunchtime/ai/StreamEventsTest.java" \
+    "$ROOT/tests/lunchtime/ai/McpScriptSyncTest.java" \
+    "$ROOT/tests/lunchtime/ai/ImageFitSelfTest.java" \
+    "$ROOT/tests/lunchtime/ai/client/ItemNamesTest.java" \
+    "$ROOT/tests/lunchtime/ai/client/SlashCommandsTest.java" \
+    "$ROOT/tests/lunchtime/ai/client/WindowsDibTest.java"
+  export LUNCHTIME_ROOT="$ROOT"
+  for c in \
+    lunchtime.ai.text.ZhConvTest \
+    lunchtime.ai.client.ItemNamesTest \
+    lunchtime.ai.client.SlashCommandsTest \
+    lunchtime.ai.client.WindowsDibTest \
+    lunchtime.ai.McpScriptSyncTest \
+    lunchtime.ai.ImageFitSelfTest \
+    lunchtime.ai.TokensTest \
+    lunchtime.ai.KnowledgeIndexTest \
+    lunchtime.ai.TokenizePunctuationReproTest \
+    lunchtime.ai.StreamEventsTest
+  do
+    echo "======= $c ======="
+    "$JAVA" -cp "$PURE_OUT:$GSON" "$c"
+  done
+  echo "pure tests ok"
+  exit 0
+fi
 
 LIB="$TESTENV/dedicated/libraries"
 CLIB="$TESTENV/client/libraries"
@@ -95,4 +153,25 @@ run lunchtime.ai.CliParseTest
 run lunchtime.ai.GrokArgvTest
 run lunchtime.ai.client.WindowsDibTest
 run lunchtime.ai.CliInvokeTest
+# REV-13 補齊既有漏跑測試
+run lunchtime.ai.ImageFitTest
+run lunchtime.ai.CliResidentTest
+run lunchtime.ai.client.ItemNamesTest
+run lunchtime.ai.client.SlashCommandsTest
+# 新增行為保護測試（對應 docs/tickets/T-01 ~ T-08）
+run lunchtime.ai.text.ZhConvTest
+run lunchtime.ai.TokensTest
+run lunchtime.ai.KnowledgeIndexTest
+run lunchtime.ai.StreamEventsTest
+run lunchtime.ai.McpScriptSyncTest
+run lunchtime.ai.ImageFitSelfTest
+run lunchtime.ai.AiConfigAndWslTest
+run lunchtime.ai.locate.StructureLogicTest
+run lunchtime.ai.client.recipe.UnifiedRecipeBookTest
+run lunchtime.ai.client.AdvisorScreenThinkTest
+# 問題重現測試：T-01 / T-02 / T-06 修正後納入必跑。
+run lunchtime.ai.AskQuotaReproTest
+run lunchtime.ai.KbGatewayTest
+run lunchtime.ai.TokenizePunctuationReproTest
+run lunchtime.ai.CliExecTimeoutTest
 echo "all tests ok"

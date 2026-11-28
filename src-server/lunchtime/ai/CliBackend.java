@@ -416,35 +416,13 @@ public final class CliBackend {
         if (cached != null) return cached;
         boolean ok = false;
         try {
-            ProcessBuilder pb = new ProcessBuilder(cli.invoke, "--help");
-            pb.redirectErrorStream(true);
-            Process p = pb.start();
-            String help = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
-            ok = grokHelpListsImageFlag(help);
+            CliExec.Out help = CliExec.runResolved(cli, AiConfig.get(), java.util.List.of("--help"), 5_000, true);
+            ok = grokHelpListsImageFlag(help.stdout);
         } catch (Exception ignored) {
             ok = false;
         }
         GROK_IMAGE_FLAG.put(cli.invoke, ok);
         return ok;
-    }
-
-    /** @deprecated Do not use on the live path: inline JSON on argv breaks Windows quoting. */
-    static List<String> buildGrokJson(CliResolver.Resolved cli, String json, String resume) {
-        List<String> c = new ArrayList<>();
-        c.add(cli.invoke);
-        c.add("--prompt-json");
-        c.add(json);
-        c.add("--output-format");
-        c.add("streaming-json");
-        c.add("--permission-mode");
-        c.add("dontAsk");
-        c.add("--no-plan");
-        c.add("--disable-web-search");
-        addResume(c, resume);
-        addModel(c, "-m");
-        addEffort(c, "grok");
-        return c;
     }
 
     /**
@@ -667,21 +645,9 @@ public final class CliBackend {
     static Result parseFor(String kind, int exit, String stdout, String stderr, String fallbackSession) {
         String k = kind == null ? "" : kind.toLowerCase(Locale.ROOT);
         Result streamed = parseFromStream(k, exit, stdout, stderr, fallbackSession);
-        if (streamed != null && !streamed.text.isBlank()) {
-            return streamed;
-        }
-        Result r;
-        if ("codex".equals(k)) {
-            r = parseCodexJsonl(exit, stdout, stderr, fallbackSession);
-        } else if ("claude".equals(k)) {
-            r = parseClaude(exit, stdout, stderr, fallbackSession);
-        } else {
-            r = parseGrok(exit, stdout, stderr, fallbackSession);
-        }
-        if (streamed != null && r.text.isBlank() && !streamed.text.isBlank()) r = streamed;
-        return new Result(r.missing, r.timedOut, r.exitCode, r.stdout, r.stderr, r.text,
-                r.sessionId, r.usageTotal, r.json, k, r.usedCompactFallback)
-                .withSessionUsage(r.usageSession);
+        if (streamed != null) return streamed;
+        String text = stdout == null ? "" : stdout.strip();
+        return new Result(false, false, exit, stdout, stderr, text, fallbackSession, 0, false, k, false);
     }
 
     /** Backward-compatible entry used by tests: auto-detect format. */
@@ -705,6 +671,13 @@ public final class CliBackend {
                 StreamEvents.applyLine(kind, line, acc, null);
             }
         }
+        if ((acc.answer.length() == 0 && !acc.sawJson) && stdout != null) {
+            int objStart = stdout.indexOf('{');
+            int objEnd = stdout.lastIndexOf('}');
+            if (objStart >= 0 && objEnd > objStart) {
+                StreamEvents.applyLine(kind, stdout.substring(objStart, objEnd + 1), acc, null);
+            }
+        }
         String session = acc.session != null && !acc.session.isBlank() ? acc.session : fallbackSession;
         String text = acc.answer.toString();
         int code = exit;
@@ -720,147 +693,6 @@ public final class CliBackend {
                     .withSessionUsage(acc.sessionUsage);
         }
         return null;
-    }
-
-    static Result parseGrok(int exit, String stdout, String stderr, String fallbackSession) {
-        String trimmed = stdout == null ? "" : stdout.strip();
-        String session = fallbackSession;
-        int usage = 0;
-        int sessionUsage = 0;
-        String text = trimmed;
-        boolean json = false;
-        int objStart = trimmed.indexOf('{');
-        int objEnd = trimmed.lastIndexOf('}');
-        if (objStart >= 0 && objEnd > objStart) {
-            try {
-                JsonObject obj = JsonParser.parseString(trimmed.substring(objStart, objEnd + 1)).getAsJsonObject();
-                json = true;
-                if (obj.has("type") && obj.get("type").isJsonPrimitive()
-                        && "error".equalsIgnoreCase(obj.get("type").getAsString())) {
-                    String msg = prim(obj, "message", trimmed);
-                    int code = exit == 0 ? 1 : exit;
-                    return new Result(false, false, code, stdout, stderr + "\n" + msg, "", fallbackSession, 0, true, "grok", false);
-                }
-                if (obj.has("sessionId") && obj.get("sessionId").isJsonPrimitive()) {
-                    session = obj.get("sessionId").getAsString();
-                }
-                usage = Tokens.parseUsageTotal(obj);
-                sessionUsage = Tokens.parseSessionTokens(obj);
-                if (obj.has("text") && obj.get("text").isJsonPrimitive()) {
-                    text = obj.get("text").getAsString();
-                }
-            } catch (Exception ignored) {
-                json = false;
-            }
-        }
-        return new Result(false, false, exit, stdout, stderr, text, session, usage, json, "grok", false)
-                .withSessionUsage(sessionUsage);
-    }
-
-    /**
-     * Codex exec --json is JSONL. Verified shape from official docs plus an unsigned
-     * box run of 0.172.0 (thread.started then turn.failed / error).
-     */
-    static Result parseCodexJsonl(int exit, String stdout, String stderr, String fallbackSession) {
-        String session = fallbackSession;
-        String text = "";
-        int usage = 0;
-        int sessionUsage = 0;
-        boolean json = false;
-        String error = "";
-        boolean failed = false;
-        String src = stdout == null ? "" : stdout;
-        for (String line : src.split("\n")) {
-            String t = line.strip();
-            if (t.isEmpty() || t.charAt(0) != '{') continue;
-            try {
-                JsonObject obj = JsonParser.parseString(t).getAsJsonObject();
-                json = true;
-                String type = prim(obj, "type", "");
-                if ("thread.started".equals(type) && obj.has("thread_id") && obj.get("thread_id").isJsonPrimitive()) {
-                    session = obj.get("thread_id").getAsString();
-                }
-                if ("item.completed".equals(type) && obj.has("item") && obj.get("item").isJsonObject()) {
-                    JsonObject item = obj.getAsJsonObject("item");
-                    String itype = prim(item, "type", "");
-                    if ("agent_message".equals(itype) || "message".equals(itype) || itype.isEmpty()) {
-                        String body = prim(item, "text", "");
-                        if (!body.isBlank()) text = body;
-                    }
-                }
-                if ("turn.completed".equals(type)) {
-                    usage = Tokens.parseUsageTotal(obj);
-                    int s = Tokens.parseSessionTokens(obj);
-                    if (s > 0) sessionUsage = s;
-                }
-                if ("error".equals(type)) {
-                    error = prim(obj, "message", t);
-                    failed = true;
-                }
-                if ("turn.failed".equals(type)) {
-                    failed = true;
-                    if (obj.has("error") && obj.get("error").isJsonObject()) {
-                        String m = prim(obj.getAsJsonObject("error"), "message", "");
-                        if (!m.isBlank()) error = m;
-                    }
-                    if (error.isBlank()) error = prim(obj, "message", t);
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        int code = exit;
-        if (failed && code == 0) code = 1;
-        if (failed) {
-            return new Result(false, false, code, stdout, stderr + (error.isBlank() ? "" : "\n" + error),
-                    error, session, usage, json, "codex", false).withSessionUsage(sessionUsage);
-        }
-        return new Result(false, false, code, stdout, stderr, text, session, usage, json, "codex", false)
-                .withSessionUsage(sessionUsage);
-    }
-
-    /**
-     * Claude -p --output-format json: a single object. Verified against official
-     * headless docs and an unsigned 2.1.332 run ({@code type:result}, {@code session_id},
-     * {@code result}, {@code usage}, {@code is_error}).
-     */
-    static Result parseClaude(int exit, String stdout, String stderr, String fallbackSession) {
-        String trimmed = stdout == null ? "" : stdout.strip();
-        String session = fallbackSession;
-        int usage = 0;
-        int sessionUsage = 0;
-        String text = trimmed;
-        boolean json = false;
-        boolean isError = false;
-        int objStart = trimmed.indexOf('{');
-        int objEnd = trimmed.lastIndexOf('}');
-        if (objStart >= 0 && objEnd > objStart) {
-            try {
-                JsonObject obj = JsonParser.parseString(trimmed.substring(objStart, objEnd + 1)).getAsJsonObject();
-                json = true;
-                if (obj.has("session_id") && obj.get("session_id").isJsonPrimitive()) {
-                    session = obj.get("session_id").getAsString();
-                } else if (obj.has("sessionId") && obj.get("sessionId").isJsonPrimitive()) {
-                    session = obj.get("sessionId").getAsString();
-                }
-                usage = Tokens.parseUsageTotal(obj);
-                sessionUsage = Tokens.parseSessionTokens(obj);
-                if (obj.has("result") && obj.get("result").isJsonPrimitive()) {
-                    text = obj.get("result").getAsString();
-                } else if (obj.has("text") && obj.get("text").isJsonPrimitive()) {
-                    text = obj.get("text").getAsString();
-                }
-                if (obj.has("is_error") && obj.get("is_error").isJsonPrimitive()
-                        && obj.get("is_error").getAsBoolean()) {
-                    isError = true;
-                }
-            } catch (Exception ignored) {
-                json = false;
-            }
-        }
-        int code = exit;
-        if (isError && code == 0) code = 1;
-        return new Result(false, false, code, stdout, stderr, text, session, usage, json, "claude", false)
-                .withSessionUsage(sessionUsage);
     }
 
     static List<String> expand(String template, Path cli, Path promptFile, String resumeSessionId) {
