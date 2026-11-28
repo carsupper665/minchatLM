@@ -1,4 +1,4 @@
-package lunchtime.ai.client;
+package lunchtime.ai.text;
 
 /**
  * Compact OpenCC-style simplified/traditional mapping for item-name matching.

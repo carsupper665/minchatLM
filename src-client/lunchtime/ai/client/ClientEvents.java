@@ -26,6 +26,7 @@ public final class ClientEvents {
         NeoForge.EVENT_BUS.addListener(ClientEvents::onLoggingIn);
         NeoForge.EVENT_BUS.addListener(ClientEvents::onLoggingOut);
         NeoForge.EVENT_BUS.addListener(ClientEvents::onRecipes);
+        NeoForge.EVENT_BUS.addListener(LocalStructures::register);
     }
 
     public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
@@ -80,6 +81,9 @@ public final class ClientEvents {
             while (OPEN.consumeClick()) { /* ignore */ }
         }
         AiMode.tick();
+        try { LocalStructures.tick(); } catch (Throwable t) {
+            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] structure tick failed: {}", t.toString());
+        }
     }
 
     private static void toggle(Minecraft mc) {

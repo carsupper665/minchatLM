@@ -1,0 +1,376 @@
+{
+ "_note": "zh_tw display names + aliases for vanilla structures (1.21.1 ships no structure.* lang keys). zh_src=lang:<key> means the term is the official zh_tw string of that key; curated = hand-written.",
+ "structures": [
+  {
+   "id": "minecraft:village_plains",
+   "zh": "平原村莊",
+   "aliases": [
+    "plains village",
+    "平原村"
+   ],
+   "zh_src": "lang:filled_map.village_plains",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:village_desert",
+   "zh": "沙漠村莊",
+   "aliases": [
+    "desert village",
+    "沙漠村"
+   ],
+   "zh_src": "lang:filled_map.village_desert",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:village_savanna",
+   "zh": "莽原村莊",
+   "aliases": [
+    "savanna village",
+    "草原村莊",
+    "熱帶草原村莊"
+   ],
+   "zh_src": "lang:filled_map.village_savanna",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:village_snowy",
+   "zh": "雪原村莊",
+   "aliases": [
+    "snowy village",
+    "雪地村莊"
+   ],
+   "zh_src": "lang:filled_map.village_snowy",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:village_taiga",
+   "zh": "針葉林村莊",
+   "aliases": [
+    "taiga village",
+    "針葉村莊"
+   ],
+   "zh_src": "lang:filled_map.village_taiga",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:swamp_hut",
+   "zh": "沼澤小屋",
+   "aliases": [
+    "女巫小屋",
+    "女巫塔",
+    "女巫屋",
+    "witch hut",
+    "swamp hut",
+    "witch"
+   ],
+   "zh_src": "lang:item.minecraft.swamp_hut_map",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:jungle_pyramid",
+   "zh": "叢林遺跡",
+   "aliases": [
+    "叢林神廟",
+    "叢林神殿",
+    "叢林寺廟",
+    "jungle temple",
+    "jungle pyramid"
+   ],
+   "zh_src": "lang:item.minecraft.jungle_pyramid_map",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:desert_pyramid",
+   "zh": "沙漠神殿",
+   "aliases": [
+    "沙漠金字塔",
+    "沙漠神廟",
+    "desert temple",
+    "desert pyramid"
+   ],
+   "zh_src": "lang:item.minecraft.desert_pyramid_map",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:igloo",
+   "zh": "冰屋",
+   "aliases": [
+    "雪屋",
+    "igloo"
+   ],
+   "zh_src": "curated",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:monument",
+   "zh": "海底遺跡",
+   "aliases": [
+    "海底神殿",
+    "海洋神殿",
+    "海底遺址",
+    "守衛者神殿",
+    "ocean monument",
+    "monument"
+   ],
+   "zh_src": "lang:item.minecraft.ocean_monument_map",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:mansion",
+   "zh": "林地府邸",
+   "aliases": [
+    "綠林府邸",
+    "林地宅邸",
+    "森林府邸",
+    "林地莊園",
+    "woodland mansion",
+    "mansion"
+   ],
+   "zh_src": "lang:item.minecraft.woodland_mansion_map",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:pillager_outpost",
+   "zh": "掠奪者前哨站",
+   "aliases": [
+    "前哨站",
+    "掠奪者據點",
+    "pillager outpost",
+    "outpost"
+   ],
+   "zh_src": "curated",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:stronghold",
+   "zh": "要塞",
+   "aliases": [
+    "終界要塞",
+    "末地要塞",
+    "終界傳送門",
+    "末地傳送門",
+    "stronghold",
+    "end portal"
+   ],
+   "zh_src": "curated",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:fortress",
+   "zh": "地獄要塞",
+   "aliases": [
+    "下界要塞",
+    "地獄堡壘",
+    "地域堡壘",
+    "地獄堡垒",
+    "nether fortress",
+    "fortress",
+    "烈焰使者要塞"
+   ],
+   "zh_src": "lang:advancements.nether.find_fortress.description",
+   "dim": "the_nether"
+  },
+  {
+   "id": "minecraft:bastion_remnant",
+   "zh": "堡壘遺蹟",
+   "aliases": [
+    "堡壘遺跡",
+    "豬布林堡壘",
+    "豬布林要塞",
+    "bastion remnant",
+    "bastion"
+   ],
+   "zh_src": "lang:advancements.nether.find_bastion.description",
+   "dim": "the_nether"
+  },
+  {
+   "id": "minecraft:nether_fossil",
+   "zh": "地獄化石",
+   "aliases": [
+    "下界化石",
+    "nether fossil"
+   ],
+   "zh_src": "curated",
+   "dim": "the_nether"
+  },
+  {
+   "id": "minecraft:ruined_portal",
+   "zh": "廢棄傳送門",
+   "aliases": [
+    "破損傳送門",
+    "ruined portal"
+   ],
+   "zh_src": "curated",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:ruined_portal_nether",
+   "zh": "廢棄傳送門（地獄）",
+   "aliases": [],
+   "zh_src": "curated",
+   "dim": "the_nether"
+  },
+  {
+   "id": "minecraft:ancient_city",
+   "zh": "遠古城市",
+   "aliases": [
+    "古城",
+    "幽匿古城",
+    "深暗之域古城",
+    "遠古城",
+    "ancient city"
+   ],
+   "zh_src": "lang:item.minecraft.ancient_city_map",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:trial_chambers",
+   "zh": "試煉密室",
+   "aliases": [
+    "試煉間",
+    "試煉場",
+    "trial chambers",
+    "trial chamber"
+   ],
+   "zh_src": "lang:filled_map.trial_chambers",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:trail_ruins",
+   "zh": "古蹟廢墟",
+   "aliases": [
+    "古道遺跡",
+    "足跡遺跡",
+    "考古遺跡",
+    "trail ruins"
+   ],
+   "zh_src": "curated",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:buried_treasure",
+   "zh": "埋藏的寶藏",
+   "aliases": [
+    "藏寶圖",
+    "海盜寶藏",
+    "寶藏",
+    "buried treasure"
+   ],
+   "zh_src": "lang:item.minecraft.buried_treasure_map",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:shipwreck",
+   "zh": "沉船",
+   "aliases": [
+    "shipwreck"
+   ],
+   "zh_src": "curated",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:shipwreck_beached",
+   "zh": "擱淺的沉船",
+   "aliases": [
+    "beached shipwreck"
+   ],
+   "zh_src": "curated",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:ocean_ruin_cold",
+   "zh": "冷水海底廢墟",
+   "aliases": [
+    "海底廢墟",
+    "ocean ruin"
+   ],
+   "zh_src": "curated",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:ocean_ruin_warm",
+   "zh": "暖水海底廢墟",
+   "aliases": [
+    "海底廢墟",
+    "ocean ruin"
+   ],
+   "zh_src": "curated",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:mineshaft",
+   "zh": "廢棄礦坑",
+   "aliases": [
+    "礦坑",
+    "mineshaft"
+   ],
+   "zh_src": "lang:item.minecraft.mineshaft_map",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:mineshaft_mesa",
+   "zh": "惡地廢棄礦坑",
+   "aliases": [
+    "惡地礦坑",
+    "mesa mineshaft"
+   ],
+   "zh_src": "curated",
+   "dim": "overworld"
+  },
+  {
+   "id": "minecraft:end_city",
+   "zh": "終界城",
+   "aliases": [
+    "終界城市",
+    "末地城",
+    "終界船",
+    "end city"
+   ],
+   "zh_src": "curated",
+   "dim": "the_end"
+  }
+ ],
+ "groups": [
+  {
+   "tag": "minecraft:village",
+   "zh": "村莊",
+   "aliases": [
+    "village",
+    "villages",
+    "村子",
+    "村"
+   ]
+  },
+  {
+   "tag": "minecraft:mineshaft",
+   "zh": "廢棄礦坑",
+   "aliases": [
+    "礦坑",
+    "mineshaft"
+   ]
+  },
+  {
+   "tag": "minecraft:shipwreck",
+   "zh": "沉船",
+   "aliases": [
+    "shipwreck"
+   ]
+  },
+  {
+   "tag": "minecraft:ocean_ruin",
+   "zh": "海底廢墟",
+   "aliases": [
+    "ocean ruin",
+    "海底遺址"
+   ]
+  },
+  {
+   "tag": "minecraft:ruined_portal",
+   "zh": "廢棄傳送門",
+   "aliases": [
+    "ruined portal",
+    "破損傳送門"
+   ]
+  }
+ ]
+}

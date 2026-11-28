@@ -81,8 +81,8 @@ def mcp_script():
     cands = []
     if env:
         cands.append(Path(env) / "lunchtime-kb-mcp")
+    cands.append(Path(os.getcwd()) / "lunchtime-kb-mcp")  # same file the real CLI is configured with
     cands.append(Path(__file__).resolve().parent / "lunchtime-kb-mcp")
-    cands.append(Path(os.getcwd()) / "lunchtime-kb-mcp")
     for c in cands:
         if c.is_file():
             return c
@@ -98,7 +98,7 @@ def call_tools(question):
         try:
             proc = subprocess.run(
                 [os.environ.get("PYTHON", "python3"), str(script), "--call", *args],
-                capture_output=True, text=True, timeout=12,
+                capture_output=True, text=True, timeout=30,
                 env=os.environ.copy(),
             )
             raw = proc.stdout or ""
@@ -110,6 +110,16 @@ def call_tools(question):
         except Exception as e:
             rec["calls"].append({"args": args, "error": str(e)})
             return {"ok": False, "error": str(e)}
+    sq = structure_query(question)
+    if sq:
+        # 2.6.1: structure questions go to locate_structure WITHOUT coordinates (the gateway must
+        # know the asking player). Also records whether LUNCHTIME_ASK_ID reached this process.
+        rec["ask_env"] = bool(os.environ.get("LUNCHTIME_ASK_ID"))
+        args = {"query": sq["query"]}
+        if sq.get("count"):
+            args["count"] = sq["count"]
+        rec["locate_structure"] = run(["locate_structure", "--json", json.dumps(args, ensure_ascii=False)])
+        return rec
     rec["search_items"] = run(["search_items", "--query", question, "--limit", "5"])
     items = (rec["search_items"] or {}).get("items") or []
     if items and items[0].get("id"):
@@ -119,7 +129,47 @@ def call_tools(question):
     rec["search_docs"] = run(["search_docs", "--query", question, "--limit", "3"])
     return rec
 
+STRUCT_WORDS = ("村莊", "村子", "女巫", "沼澤小屋", "堡壘", "要塞", "府邸", "神殿", "神廟", "遺跡", "遺蹟", "古城", "遠古城市",
+                "前哨站", "沉船", "廢墟", "傳送門", "礦坑", "冰屋", "終界城", "試煉", "結構", "village", "fortress", "stronghold")
+
+def structure_query(q):
+    if not q or not any(w in q for w in STRUCT_WORDS):
+        return None
+    if not any(w in q for w in ("在哪", "哪裡", "哪里", "哪有", "最近", "找", "位置", "座標", "where", "nearest")):
+        return None
+    import re
+    count = None
+    m = re.search(r"([1-5一二三四五])\s*個", q)
+    if m:
+        count = "一二三四五".find(m.group(1)) + 1 if m.group(1) in "一二三四五" else int(m.group(1))
+    s = q
+    for f in ("請問", "幫我", "找", "最近的", "最近", "附近的", "離我", "在哪裡", "在哪里", "在哪", "哪裡有", "哪有", "位置", "座標", "？", "?", "。"):
+        s = s.replace(f, "")
+    s = re.sub(r"[1-5一二三四五]\s*個", "", s).strip()
+    return {"query": s or q, "count": count}
+
+def format_structure(rec):
+    r = rec.get("locate_structure") or {}
+    lines = ["【工具】locate_structure（ask_env=" + str(rec.get("ask_env")) + "）"]
+    if not r.get("ok"):
+        lines.append("無法計算：" + str(r.get("error") or r))
+        return "\n".join(lines)
+    if r.get("needs_clarification"):
+        lines.append("需要確認：" + "、".join((x.get("name") or "") + "(" + (x.get("id") or "") + ")" for x in (r.get("resolved") or [])))
+        return "\n".join(lines)
+    ident = r.get("identity") or {}
+    lines.append("起點 " + str(r.get("dimension")) + " " + json.dumps(r.get("from"), ensure_ascii=False)
+                 + " 來源=" + str(ident.get("from_source")) + " header=" + str(ident.get("ask_header")))
+    for x in r.get("results") or []:
+        lines.append(f"#{x.get('rank')} {x.get('name')}（{x.get('mod')}，{x.get('id')}） x={x.get('x')} z={x.get('z')} 水平 {x.get('distance')} 格 {x.get('direction')}方")
+    if not r.get("results"):
+        lines.append("沒有結果：" + "；".join(r.get("notes") or []))
+    lines.append("來源：" + str(r.get("source")))
+    return "\n".join(lines)
+
 def format_tools(rec):
+    if rec and "locate_structure" in rec:
+        return format_structure(rec)
     if not rec or not rec.get("calls"):
         return "【工具】未能呼叫知識庫工具。"
     lines = ["【工具】"]

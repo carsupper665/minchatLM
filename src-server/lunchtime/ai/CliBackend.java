@@ -529,6 +529,15 @@ public final class CliBackend {
                 builder.directory(work.toFile());
             }
             WslSupport.enrichPath(builder, cli.path, AiConfig.get());
+            // 2.6.1: lets lunchtime-kb-mcp tag tool calls with the in-flight ask (if the CLI passes env down).
+            String askId = ActiveAsk.currentId();
+            if (!askId.isEmpty()) {
+                builder.environment().put("LUNCHTIME_ASK_ID", askId);
+                if (cli.viaWsl) {
+                    String wslenv = builder.environment().getOrDefault("WSLENV", "");
+                    if (!wslenv.contains("LUNCHTIME_ASK_ID")) builder.environment().put("WSLENV", (wslenv.isBlank() ? "" : wslenv + ":") + "LUNCHTIME_ASK_ID/u");
+                }
+            }
             builder.redirectInput(ProcessBuilder.Redirect.PIPE);
             process = builder.start();
             try (OutputStream in = process.getOutputStream()) {

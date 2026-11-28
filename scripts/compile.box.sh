@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# ORIGINAL in-box compile script (hardcoded /workspace/lunchtime-trim paths).
-# Prefer ../compile.sh at the repo root, which is the portable version of this file.
-# Kept so the development layout and classpath can be reproduced exactly.
+# Build the single 2.6.1 jar (server + client UI). Never writes 2.1/2.2 jars.
 set -euo pipefail
 ROOT=/workspace/lunchtime-trim
 SRC_SERVER=$ROOT/jars/lunchtime-ai-2.4/src-server
@@ -58,8 +56,14 @@ mapfile -t SOURCES < <(find "$SRC_SERVER" "$SRC_SHARED" "$SRC_CLIENT" -name '*.j
 echo "Compiling unified ${#SOURCES[@]} files"
 "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "${CP#:}" -d "$OUT" "${SOURCES[@]}"
 echo javac_ok
+mkdir -p "$OUT/lunchtime/ai/kb"
+if [ -f "$SRC_SERVER/lunchtime/ai/kb/lunchtime-kb-mcp" ]; then
+  cp -a "$SRC_SERVER/lunchtime/ai/kb/lunchtime-kb-mcp" "$OUT/lunchtime/ai/kb/"
+  chmod +x "$OUT/lunchtime/ai/kb/lunchtime-kb-mcp" || true
+fi
 
-DEST=$ROOT/jars/lunchtime-ai-2.5.7.jar
+
+DEST=$ROOT/jars/lunchtime-ai-2.6.1.jar
 rm -f "$DEST"
 (cd "$OUT" && "$JAR" cf "$DEST" META-INF assets lunchtime)
 sha256sum "$DEST"

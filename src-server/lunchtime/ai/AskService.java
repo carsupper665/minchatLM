@@ -137,7 +137,13 @@ public final class AskService {
         worker().execute(() -> {
             try {
                 String[] out = new String[] {"", ""}; // answer, thinking
-                String answer = run(q, ctx, player, imgsFinal, req, out, recipeCtx);
+                ActiveAsk.Info active = ActiveAsk.begin(id, player.name(), ctx);
+                String answer;
+                try {
+                    answer = run(q, ctx, player, imgsFinal, req, out, recipeCtx);
+                } finally {
+                    ActiveAsk.end(active);
+                }
                 LunchtimeAi.LOGGER.info("[lunchtime-ai] answer for {} ({} chars): {}", id, answer.length(), shorten(answer, 240));
                 ConversationStore.add(id, "assistant", answer, List.of(), out[1]);
                 if (echoChat) player.chatAnswer(answer);
@@ -162,6 +168,7 @@ public final class AskService {
                 + "\n後端：" + CliResolver.labelOf(kind) + "（config=" + AiConfig.get().backend + "）"
                 + "  CLI：" + (cli == null || !cli.usable() ? "（找不到）" : cli)
                 + "\n知識庫：" + KnowledgeBase.status()
+                + "\n結構搜尋：" + lunchtime.ai.locate.StructureService.statusLine()
                 + "\n佇列中：" + QUEUE.get()
                 + "\n今日圖片：" + s.imagesToday + (AiConfig.get().imagesPerDay > 0 ? " / " + AiConfig.get().imagesPerDay : "");
     }

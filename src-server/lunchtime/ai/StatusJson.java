@@ -77,6 +77,7 @@ public final class StatusJson {
         o.addProperty("cliFound", cli != null && cli.usable());
         o.addProperty("cliPath", cli == null ? "" : cli.toString());
         o.addProperty("knowledge", KnowledgeBase.status());
+        o.addProperty("structures", lunchtime.ai.locate.StructureService.statusLine());
         o.addProperty("playerName", s.playerName);
         o.addProperty("canEditSettings", player.canEdit());
         o.addProperty("serverAi", true);

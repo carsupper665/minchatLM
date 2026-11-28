@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
 import net.neoforged.neoforge.event.entity.player.PlayerEvent;
+import net.neoforged.neoforge.event.server.ServerStartedEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 
@@ -47,6 +48,18 @@ public final class ServerEvents {
                 String.valueOf(CliResolver.resolve(AiConfig.get())));
     }
 
+    /** 2.6.1: structure tools run against this server's live worldgen (levels exist only after start). */
+    @SubscribeEvent
+    public static void onStarted(ServerStartedEvent event) {
+        try {
+            lunchtime.ai.locate.StructureService.useServer(event.getServer());
+        } catch (Exception e) {
+            lunchtime.ai.locate.StructureService.unavailable(lunchtime.ai.locate.StructureService.State.ERROR,
+                    "結構搜尋初始化失敗：" + e.getClass().getSimpleName());
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] structure search init failed", e);
+        }
+    }
+
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
@@ -66,6 +79,7 @@ public final class ServerEvents {
         SessionStore.save();
         AskService.shutdown();
         KbGateway.stop();
+        lunchtime.ai.locate.StructureService.clear();
         SERVER = null;
     }
 

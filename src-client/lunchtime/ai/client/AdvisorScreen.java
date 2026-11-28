@@ -681,6 +681,8 @@ public class AdvisorScreen extends Screen {
         }
         String kb = s(o, "knowledge");
         if (!kb.isBlank()) y = line(g, y, "知識庫：" + kb, UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
+        String st = s(o, "structures");
+        if (!st.isBlank()) y = line(g, y, "結構搜尋：" + st, UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
         String backend = s(o, "backendLabel");
         if (backend.isBlank()) backend = s(o, "backend");
         if (!backend.isBlank()) {

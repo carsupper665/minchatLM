@@ -61,6 +61,9 @@ public final class LocalBrain {
         LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] local brain started root={} backend={} cliPath={}",
                 r, AiConfig.get().backend, AiConfig.get().cliPath);
         rebuildKb(8000);
+        try { LocalStructures.onBrainStart(); } catch (Throwable t) {
+            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] structure search init failed: {}", t.toString());
+        }
     }
 
     /** Safe from any thread. */
@@ -71,6 +74,7 @@ public final class LocalBrain {
         try { SessionStore.save(); } catch (Exception ignored) {}
         AskService.shutdown();
         KbGateway.stop();
+        try { LocalStructures.onBrainStop(); } catch (Throwable ignored) {}
         PEER = null;
         LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] local brain stopped");
     }

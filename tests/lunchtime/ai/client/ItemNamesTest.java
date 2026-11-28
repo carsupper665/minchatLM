@@ -1,5 +1,7 @@
 package lunchtime.ai.client;
 
+import lunchtime.ai.text.ZhConv;
+
 import java.util.List;
 
 /** Standalone tests for how-to stripping, zh mapping, and name scoring. */

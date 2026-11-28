@@ -34,18 +34,44 @@ public final class McpSupport {
         return work == null ? null : work.resolve("lunchtime-kb-mcp");
     }
 
+    /**
+     * 2.6.1: the work-dir copy used to win over the jar's bundled script forever, so upgrading the mod
+     * never updated lunchtime-kb-mcp (new tools such as locate_structure stayed invisible to the CLI).
+     * Order now: LUNCHTIME_SCRIPTS override (dev) > bundled resource (refreshed when it differs) >
+     * script next to the CLI (only if nothing else exists).
+     */
     public static Path extractScript(Path work) {
         if (work == null) return null;
         try {
             Files.createDirectories(work);
             Path dest = work.resolve("lunchtime-kb-mcp");
-            Path src = resolveScript(work);
-            if (src != null && Files.isRegularFile(src) && !src.equals(dest)) {
-                Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
-            } else if (!Files.isRegularFile(dest)) {
+            Path override = null;
+            String env = System.getenv("LUNCHTIME_SCRIPTS");
+            if (env != null && !env.isBlank()) {
+                Path p = Path.of(env).resolve("lunchtime-kb-mcp");
+                if (Files.isRegularFile(p)) override = p.toAbsolutePath().normalize();
+            }
+            byte[] bundled = null;
+            if (override == null) {
                 try (InputStream in = McpSupport.class.getResourceAsStream("/lunchtime/ai/kb/lunchtime-kb-mcp")) {
-                    if (in != null) Files.copy(in, dest, StandardCopyOption.REPLACE_EXISTING);
+                    if (in != null) bundled = in.readAllBytes();
                 }
+            }
+            if (override != null) {
+                if (!override.equals(dest.toAbsolutePath().normalize()))
+                    Files.copy(override, dest, StandardCopyOption.REPLACE_EXISTING);
+            } else if (bundled != null) {
+                byte[] cur = Files.isRegularFile(dest) ? Files.readAllBytes(dest) : null;
+                if (cur == null || !java.util.Arrays.equals(cur, bundled)) {
+                    Path tmp = work.resolve("lunchtime-kb-mcp.tmp");
+                    Files.write(tmp, bundled);
+                    Files.move(tmp, dest, StandardCopyOption.REPLACE_EXISTING);
+                    LunchtimeAi.LOGGER.info("[lunchtime-ai] MCP script refreshed from jar -> {}", dest);
+                }
+            } else if (!Files.isRegularFile(dest)) {
+                Path src = resolveScript(work);
+                if (src != null && Files.isRegularFile(src) && !src.equals(dest.toAbsolutePath().normalize()))
+                    Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
             }
             if (Files.isRegularFile(dest)) {
                 dest.toFile().setExecutable(true);

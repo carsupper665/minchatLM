@@ -27,6 +27,11 @@ public final class KbTools {
     private KbTools() {}
 
     public static JsonObject dispatch(String name, JsonObject args) {
+        return dispatch(name, args, "");
+    }
+
+    /** @param askHeader X-Lunchtime-Ask from lunchtime-kb-mcp (the CLI's LUNCHTIME_ASK_ID), may be blank. */
+    public static JsonObject dispatch(String name, JsonObject args, String askHeader) {
         if (args == null) args = new JsonObject();
         String raw = name == null ? "" : name.trim();
         int sep = raw.lastIndexOf("__");
@@ -38,6 +43,7 @@ public final class KbTools {
             case "get_usage" -> getUsage(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
             case "search_docs" -> searchDocs(str(args, "query"), ids(args, "extra_ids"), num(args, "limit", DOC_LIMIT));
             case "get_doc" -> getDoc(str(args, "source"));
+            case "locate_structure", "list_structures" -> lunchtime.ai.locate.StructureService.call(n, args, askHeader);
             default -> err("unknown tool: " + name);
         };
     }

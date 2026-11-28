@@ -62,6 +62,10 @@ public final class SessionPrompt {
                 + "search_items、get_item、get_recipe（以該物品為產物的配方）、get_usage（當材料的用法）、"
                 + "search_docs、get_doc。工具回傳的【遊戲內實際配方】與文件請優先採用，用到時標出「來源」。"
                 + "資料不足或工具找不到時，請直說不知道或不确定，不要編造。\n"
+                + "問到某種結構在哪（村莊、沼澤小屋／女巫小屋、地獄要塞、堡壘遺蹟、要塞、林地府邸…）時，呼叫 locate_structure："
+                + "query 直接用玩家的說法；以玩家目前位置為起點時不要帶座標（工具會自動用提問玩家的維度與座標），玩家指定別的起點才帶 from_x／from_z／dimension；"
+                + "要多個就設 count（最多 5）。名字不確定用 list_structures。回 needs_clarification 時先問玩家是哪一個。"
+                + "回答時給 x、z、水平距離與方位，並說明這是結構起點區塊、Y 不明；工具回 ok=false（例如本地模式沒有種子、種子不符）就照實轉告，絕對不要憑印象或估計給座標。\n"
                 + "同一個中文或英文顯示名稱可能來自不同模組（例如稻米、番茄、爐灶）。"
                 + "工具會標出 namespace id、模組顯示名（繁中）與類型（種子／作物／食物／方塊），並把同名衝突標成 ambiguous。"
                 + "提到物品時請寫出模組名與完整 id，例如 稻米（森羅物語：廚房，kaleidoscope_cookery:rice）。"
@@ -77,7 +81,8 @@ public final class SessionPrompt {
     public static String continuePrefix() {
         return "【延續同一段對話】請用先前的對話與思考理解指示詞。"
                 + "需要事實時再呼叫工具；不要重送已查過的整段資料。已看過的圖片不會再附檔。"
-                + "同名異模組物品仍要寫出模組名與 id；截圖 tooltip 若出現模組名或 id，以該項為準。\n\n";
+                + "同名異模組物品仍要寫出模組名與 id；截圖 tooltip 若出現模組名或 id，以該項為準。"
+                + "問結構位置一律用 locate_structure，不要猜座標。\n\n";
     }
 
     public static List<String> extractItemIds(String text) {

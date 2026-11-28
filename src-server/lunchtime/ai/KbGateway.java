@@ -32,7 +32,9 @@ public final class KbGateway {
             HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
             s.createContext("/health", KbGateway::health);
             s.createContext("/tool", KbGateway::tool);
-            s.setExecutor(Executors.newFixedThreadPool(2, r -> {
+            // 4 threads: a structure search waits on its own executor (StructureService) for up to ~14 s;
+            // it must not starve search_items / get_recipe calls.
+            s.setExecutor(Executors.newFixedThreadPool(4, r -> {
                 Thread t = new Thread(r, "lunchtime-ai-kb-http");
                 t.setDaemon(true);
                 return t;
@@ -130,7 +132,8 @@ public final class KbGateway {
                     args = JsonParser.parseString(new String(raw, StandardCharsets.UTF_8)).getAsJsonObject();
                 }
             }
-            JsonObject result = KbTools.dispatch(name, args);
+            String askHeader = ex.getRequestHeaders().getFirst("X-Lunchtime-Ask");
+            JsonObject result = KbTools.dispatch(name, args, askHeader == null ? "" : askHeader);
             send(ex, 200, result.toString());
         } catch (Exception e) {
             try { send(ex, 500, err(String.valueOf(e))); } catch (Exception ignored) {}

@@ -1,5 +1,7 @@
 package lunchtime.ai.client;
 
+import lunchtime.ai.text.ZhConv;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;

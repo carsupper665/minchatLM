@@ -74,6 +74,10 @@ public class AiConfig {
      * 2.6.0+ then switch to their own local brain (auto mode) instead of asking the server.
      */
     public boolean serverAiEnabled = true;
+    /** 2.6.1: locate_structure / list_structures (worldgen simulation; never exposes the seed). */
+    public boolean structureToolsEnabled = true;
+    /** Wall-clock budget per structure search (ms), checked per candidate. Must stay below the MCP HTTP timeout (25 s). */
+    public int structureSearchBudgetMs = 8000;
     /** Max compressed image size accepted from a client (bytes). */
     public int maxImageBytes = 1500000;
     /** Longest edge after server-side downscale. */
