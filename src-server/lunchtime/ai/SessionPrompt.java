@@ -288,14 +288,6 @@ public final class SessionPrompt {
         return b;
     }
 
-    public static String stillRelevantKb(PlayerSession session, String question, GameContext ctx, int topK) {
-        if (session != null) session.ensureLists();
-        List<String> extra = extraIds(question, ctx, session, null);
-        KnowledgeIndex.RetrieveResult r = KnowledgeBase.index()
-                .retrieveDelta(question, extra, Math.max(4, topK), DELTA_KB_TOKEN_CAP, Set.of());
-        return r == null || r.text == null ? "" : r.text;
-    }
-
     public static void markSent(PlayerSession session, Built b) {
         if (session == null || b == null) return;
         session.ensureLists();

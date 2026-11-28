@@ -122,8 +122,8 @@ echo "testenv: $TESTENV"
 "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "${CP#:}" -d "$OUT" "${SOURCES[@]}"
 echo javac_ok
 mkdir -p "$OUT/lunchtime/ai/kb"
-if [ -f "$SRC_SERVER/lunchtime/ai/kb/lunchtime-kb-mcp" ]; then
-  cp -a "$SRC_SERVER/lunchtime/ai/kb/lunchtime-kb-mcp" "$OUT/lunchtime/ai/kb/"
+if [ -f "$ROOT/scripts/lunchtime-kb-mcp" ]; then
+  cp -a "$ROOT/scripts/lunchtime-kb-mcp" "$OUT/lunchtime/ai/kb/lunchtime-kb-mcp"
   chmod +x "$OUT/lunchtime/ai/kb/lunchtime-kb-mcp" || true
 fi
 

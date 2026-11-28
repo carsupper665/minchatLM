@@ -21,7 +21,6 @@ final class ViewerChrome {
     static final int CARD_PAD = 8;
     static final int RECIPE_GAP = 10;
     static final int HEADER = 37; // category bar + page bar + gap
-    static final int WS_ROW = 26;
     /** Height of the bottom workstation tray, including slot frame and insets. */
     static final int WS_TRAY = 28;
     static final int CLOSE_GUTTER = 14;

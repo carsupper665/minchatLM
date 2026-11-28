@@ -23,7 +23,7 @@ public final class AiC2S implements CustomPacketPayload {
     public static final byte COMPACT = 10;
 
     public static final int MAX_TEXT = 8000;
-    public static final int MAX_CHUNK = 28000;
+    public static final int MAX_CHUNK = ImageFit.MAX_CHUNK;
 
     public final byte kind;
     public final int requestId;

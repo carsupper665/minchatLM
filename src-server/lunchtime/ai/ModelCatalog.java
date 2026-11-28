@@ -347,44 +347,9 @@ public final class ModelCatalog {
         return o;
     }
 
-    private static CmdOut run(CliResolver.Resolved cli, AiConfig cfg, List<String> extra, int waitSec) throws Exception {
-        List<String> argv = new ArrayList<>();
-        argv.add(cli.invoke);
-        argv.addAll(extra);
-        List<String> command = argv;
-        if (cli.viaWsl) {
-            List<String> linux = new ArrayList<>();
-            for (String a : argv) linux.add(WslSupport.maybeToWslArg(a));
-            command = WslSupport.wrapForWsl(cfg, linux, cfg.workDir());
-        }
-        ProcessBuilder builder = new ProcessBuilder(command);
-        if (!cli.viaWsl) builder.directory(cfg.workDir().toFile());
-        WslSupport.enrichPath(builder, cli.path, cfg);
-        builder.redirectErrorStream(false);
-        Process p = builder.start();
-        ByteArrayOutputStream so = new ByteArrayOutputStream();
-        ByteArrayOutputStream se = new ByteArrayOutputStream();
-        Thread tOut = pump(p.getInputStream(), so);
-        Thread tErr = pump(p.getErrorStream(), se);
-        tOut.start();
-        tErr.start();
-        boolean finished = p.waitFor(Math.max(5, waitSec), TimeUnit.SECONDS);
-        if (!finished) {
-            p.destroyForcibly();
-        }
-        tOut.join(1000);
-        tErr.join(1000);
-        return new CmdOut(so.toString(StandardCharsets.UTF_8), se.toString(StandardCharsets.UTF_8),
-                finished ? p.exitValue() : -1);
-    }
-
-    private static Thread pump(InputStream in, ByteArrayOutputStream into) {
-        return new Thread(() -> {
-            try {
-                in.transferTo(into);
-            } catch (Exception ignored) {
-            }
-        }, "lunchtime-ai-models-io");
+    private static CmdOut run(CliResolver.Resolved cli, AiConfig cfg, List<String> extra, int waitSec) {
+        CliExec.Out out = CliExec.runResolved(cli, cfg, extra, Math.max(5, waitSec) * 1000L, false);
+        return new CmdOut(out.stdout, out.stderr, out.exitCode);
     }
 
     private static boolean has(JsonObject o, String k) {

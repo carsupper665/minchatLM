@@ -20,6 +20,13 @@ public final class AskService {
     private static volatile ExecutorService WORKER;
     private static final AtomicInteger QUEUE = new AtomicInteger(0);
     /**
+     * Bumped in {@link #shutdown()} before queued tasks are discarded. A task captures
+     * the value when it takes a busy hold and only releases that hold if the generation
+     * is still current, so a discarded task does not stick and a late {@code finally}
+     * from the old worker cannot clear a hold taken after restart.
+     */
+    private static final AtomicInteger WORKER_EPOCH = new AtomicInteger(0);
+    /**
      * Players with an in-flight ask or compact. Per-player, so one player's ask
      * does not block another's compact. Depth tracks queued asks for the same player;
      * {@link #COMPACTING} is the exclusive compact hold.
@@ -52,6 +59,16 @@ public final class AskService {
     }
 
     public static synchronized void shutdown() {
+        // Drop holds for tasks shutdownNow() will discard (their finally never runs),
+        // and invalidate holds already taken so a finishing old task cannot release
+        // a hold created for the next server or local brain in this JVM.
+        synchronized (BUSY_PLAYERS) {
+            WORKER_EPOCH.incrementAndGet();
+            BUSY_PLAYERS.clear();
+            COMPACTING.clear();
+            BUSY_DEPTH.clear();
+            QUEUE.set(0);
+        }
         ExecutorService w = WORKER;
         WORKER = null;
         if (w != null) w.shutdownNow();
@@ -165,7 +182,8 @@ public final class AskService {
         final String q = question.trim();
         final String recipeCtx = recipeContext == null ? "" : recipeContext;
         final UUID id = player.uuid();
-        if (!beginAsk(id)) {
+        final int epoch = beginAsk(id);
+        if (epoch < 0) {
             synchronized (SessionStore.class) {
                 session.asksToday = Math.max(0, session.asksToday - 1);
                 session.imagesToday = Math.max(0, session.imagesToday - imageCount);
@@ -223,14 +241,14 @@ public final class AskService {
                 if (echoChat) player.chatError("詢問失敗：" + e.getMessage());
                 push(player, AiS2C.error(req, "詢問失敗：" + e.getMessage()));
             } finally {
-                QUEUE.decrementAndGet();
-                endBusy(id);
+                releaseQueue(epoch);
+                endBusy(id, epoch);
                 SessionStore.save();
             }
             });
         } catch (RuntimeException submitFailed) {
-            QUEUE.decrementAndGet();
-            endBusy(id);
+            releaseQueue(epoch);
+            endBusy(id, epoch);
             LunchtimeAi.LOGGER.warn("[lunchtime-ai] ask queue rejected", submitFailed);
             fail(player, requestId, "無法排入提問佇列：" + submitFailed.getMessage(), vanillaChat);
         }
@@ -244,29 +262,30 @@ public final class AskService {
         return name + "." + ImageFit.ext(mime);
     }
 
-    /** Queue an ask for this player. Fails only when that player is already compacting. */
-    private static boolean beginAsk(UUID id) {
+    /** Queue an ask for this player. Returns the worker epoch, or {@code -1} when that player is compacting. */
+    private static int beginAsk(UUID id) {
         synchronized (BUSY_PLAYERS) {
-            if (COMPACTING.contains(id)) return false;
+            if (COMPACTING.contains(id)) return -1;
             BUSY_DEPTH.computeIfAbsent(id, k -> new AtomicInteger()).incrementAndGet();
             BUSY_PLAYERS.add(id);
-            return true;
+            return WORKER_EPOCH.get();
         }
     }
 
-    /** Exclusive compact for this player. Fails when they already have an ask or compact. */
-    private static boolean beginCompact(UUID id) {
+    /** Exclusive compact for this player. Returns the worker epoch, or {@code -1} when they are already busy. */
+    private static int beginCompact(UUID id) {
         synchronized (BUSY_PLAYERS) {
-            if (BUSY_PLAYERS.contains(id)) return false;
+            if (BUSY_PLAYERS.contains(id)) return -1;
             COMPACTING.add(id);
             BUSY_PLAYERS.add(id);
             BUSY_DEPTH.computeIfAbsent(id, k -> new AtomicInteger()).incrementAndGet();
-            return true;
+            return WORKER_EPOCH.get();
         }
     }
 
-    private static void endBusy(UUID id) {
+    private static void endBusy(UUID id, int epoch) {
         synchronized (BUSY_PLAYERS) {
+            if (epoch != WORKER_EPOCH.get()) return;
             AtomicInteger n = BUSY_DEPTH.get(id);
             int left = n == null ? 0 : n.decrementAndGet();
             if (left <= 0) {
@@ -274,6 +293,13 @@ public final class AskService {
                 BUSY_PLAYERS.remove(id);
                 COMPACTING.remove(id);
             }
+        }
+    }
+
+    private static void releaseQueue(int epoch) {
+        synchronized (BUSY_PLAYERS) {
+            if (epoch != WORKER_EPOCH.get()) return;
+            QUEUE.decrementAndGet();
         }
     }
 
@@ -349,7 +375,8 @@ public final class AskService {
             push(player, AiS2C.info(0, msg));
             return msg;
         }
-        if (!beginCompact(player.uuid())) {
+        final int epoch = beginCompact(player.uuid());
+        if (epoch < 0) {
             String msg = COMPACTING.contains(player.uuid())
                     ? "正在 compact，請等它結束。"
                     : "目前還有提問在處理，請等它結束再 compact。";
@@ -382,11 +409,11 @@ public final class AskService {
                 LunchtimeAi.LOGGER.warn("[lunchtime-ai] manual compact failed", e);
                 push(player, AiS2C.info(0, "compact 失敗：" + e.getClass().getSimpleName()));
             } finally {
-                endBusy(player.uuid());
+                endBusy(player.uuid(), epoch);
             }
             });
         } catch (RuntimeException submitFailed) {
-            endBusy(player.uuid());
+            endBusy(player.uuid(), epoch);
             String msg = "無法排入 compact：" + submitFailed.getMessage();
             push(player, AiS2C.info(0, msg));
             return msg;
@@ -558,10 +585,8 @@ public final class AskService {
         QueryRewriter.Result rw = QueryRewriter.rewrite(question, SessionPrompt.extraIds(question, ctx, session, playerId));
         boolean first = !session.hasGrokSession();
         String memo = first && session.lastMemo != null && !session.lastMemo.isBlank() ? session.lastMemo : "";
-        // Do not dump KB into the prompt. Local prefetch only if this backend cannot call MCP.
+        // Real CLIs get MCP; the mock CLI calls tools itself. Do not dump KB into the prompt.
         String toolFacts = "";
-        boolean prefetch = "mock".equalsIgnoreCase(kind) ? false : false;
-        // Real CLIs get MCP; the mock CLI calls tools itself. Prefetch stays off.
         SessionPrompt.Built built = SessionPrompt.build(
                 question, ctx, new KnowledgeIndex.RetrieveResult(), recipeContext, playerId,
                 images, session, first, memo, rw, toolFacts);

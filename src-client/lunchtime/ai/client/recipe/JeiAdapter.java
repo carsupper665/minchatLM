@@ -39,11 +39,7 @@ public final class JeiAdapter implements RecipeAdapter {
 
     @Override
     public UnifiedRecipeBook lookup(ItemStack stack, boolean usages) {
-        UnifiedRecipeBook book = new UnifiedRecipeBook();
-        book.viewerId = "jei";
-        book.viewerVersion = viewerVersion();
-        book.usages = usages;
-        book.focus = Stacks.fromItem(stack);
+        UnifiedRecipeBook book = UnifiedRecipeBook.create("jei", viewerVersion(), stack, usages);
         IJeiRuntime rt = JeiPluginBridge.runtime;
         if (rt == null) {
             book.warnings.add("JEI 執行時尚未就緒。");
@@ -78,8 +74,7 @@ public final class JeiAdapter implements RecipeAdapter {
                 }
             }
             book.categories.addAll(cats.values());
-            if (!book.categories.isEmpty()) book.preferredCategoryId = book.categories.get(0).id;
-            if (book.recipes.isEmpty()) book.warnings.add(usages ? "沒有找到用途。" : "沒有找到配方。");
+            book.finishLookup();
         } catch (Throwable t) {
             book.warnings.add("讀取 JEI 配方時發生錯誤：" + t.getClass().getSimpleName()
                     + (t.getMessage() == null ? "" : ": " + t.getMessage()));

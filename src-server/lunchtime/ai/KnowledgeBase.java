@@ -17,10 +17,6 @@ import net.neoforged.fml.loading.FMLPaths;
  * Re-extracts when the mods folder fingerprint changes; never overwrites existing FAQ files.
  */
 public final class KnowledgeBase {
-    public static final class ItemInfo {
-        // Kept as a compile-compatible name for older call sites if any; prefer KnowledgeIndex.ItemInfo.
-    }
-
     private static volatile KnowledgeIndex INDEX = new KnowledgeIndex();
     private static final AtomicBoolean READY = new AtomicBoolean(false);
     private static volatile String status = "尚未建立";
@@ -100,26 +96,6 @@ public final class KnowledgeBase {
 
     public static String displayName(String id) { return INDEX.displayName(id); }
 
-    public static String retrieve(String question, List<String> extraIds, int topK) {
-        int cap = KnowledgeIndex.DEFAULT_TOKEN_CAP;
-        KnowledgeIndex.RetrieveResult r = INDEX.retrieve(question, extraIds, topK, cap);
-        LunchtimeAi.LOGGER.info("[lunchtime-ai] KB retrieve q='{}' hits={} bytes={} ~{} tokens (cap {})",
-                shorten(question, 40), r.hits, r.bytes, r.tokens, cap);
-        return r.text;
-    }
-
-    public static KnowledgeIndex.RetrieveResult retrieveMeasured(String question, List<String> extraIds, int topK) {
-        return INDEX.retrieve(question, extraIds, topK, KnowledgeIndex.DEFAULT_TOKEN_CAP);
-    }
-
-    public static KnowledgeIndex.RetrieveResult retrieveDelta(String question, List<String> extraIds, int topK,
-                                                              int tokenCap, java.util.Collection<String> alreadySent) {
-        KnowledgeIndex.RetrieveResult r = INDEX.retrieveDelta(question, extraIds, topK, tokenCap, alreadySent);
-        LunchtimeAi.LOGGER.info("[lunchtime-ai] KB delta q='{}' new={} skip={} bytes={} ~{} tokens (cap {})",
-                shorten(question, 40), r.hits, r.skipped.size(), r.bytes, r.tokens, tokenCap);
-        return r;
-    }
-
     public static void setIndexForTests(KnowledgeIndex idx) {
         INDEX = idx == null ? new KnowledgeIndex() : idx;
         READY.set(true);
@@ -134,10 +110,6 @@ public final class KnowledgeBase {
         sb.append(facts);
         sb.append("\n索引：").append(status);
         return sb.toString().trim();
-    }
-
-    static List<String> tokenize(String question) {
-        return KnowledgeIndex.tokenize(question);
     }
 
     private static void seedFaq() {
@@ -185,11 +157,5 @@ public final class KnowledgeBase {
             Files.createDirectories(marker.getParent());
             Files.writeString(marker, fp + "\n", StandardCharsets.UTF_8);
         } catch (Exception ignored) {}
-    }
-
-    private static String shorten(String s, int max) {
-        if (s == null) return "";
-        String one = s.replace('\n', ' ').trim();
-        return one.length() <= max ? one : one.substring(0, max) + "…";
     }
 }

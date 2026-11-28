@@ -55,6 +55,7 @@ public final class AskQuotaReproTest {
         try {
             testRawListQuotaEnforced(tmp, png);
             testRawImagePngExtensionRecorded(tmp, png);
+            testShutdownReleasesDiscardedCompact();
         } finally {
             AskService.shutdown();
         }
@@ -109,6 +110,35 @@ public final class AskQuotaReproTest {
             ok("REV-01 PNG RawImage 應記錄為 .png 而非 .jpg（實際=" + names + "）",
                     names.size() == 1 && names.get(0).endsWith(".png"));
         }
+    }
+
+    /**
+     * A compact queued behind a blocked ask is discarded by shutdownNow() and never
+     * runs its finally. After the next start, that player must be able to ask, and a
+     * late finally from the old worker must not drop the new ask's busy hold.
+     */
+    static void testShutdownReleasesDiscardedCompact() throws Exception {
+        Thread.sleep(300); // the previous ask is inside waitForKb, so the worker is occupied
+        UUID uid = UUID.randomUUID();
+        FakePeer peer = new FakePeer(uid, "RestartTester");
+        PlayerSession session = SessionStore.get(uid, "RestartTester");
+        session.grokSessionId = "sess-restart";
+
+        String queued = AskService.compactConversation(peer);
+        ok("compact 排在卡住的提問後面", queued.contains("正在 compact"));
+
+        AskService.shutdown();
+        AskService.start();
+        peer.sent.clear();
+        AskService.ask(peer, "重新連線後的提問", List.of(), List.of(), 201, false, "");
+        boolean stuckCompacting = peer.sent.stream().anyMatch(
+                p -> p.kind == AiS2C.ERROR && p.text.contains("壓縮"));
+        ok("shutdown 丟掉的 compact 不會把玩家永久卡在 compacting", !stuckCompacting);
+
+        Thread.sleep(400); // old worker's finally must not clear the new ask's hold
+        String again = AskService.compactConversation(peer);
+        ok("舊 worker 結束時不會放開新提問的 busy（實際=" + again + "）",
+                again.contains("請等它結束再 compact"));
     }
 
     static byte[] tinyPng() throws Exception {

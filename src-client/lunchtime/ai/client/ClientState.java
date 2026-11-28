@@ -13,7 +13,6 @@ public final class ClientState {
         public String text;
         public long ts;
         public List<String> images = new ArrayList<>();
-        public boolean localSample;
         public String thinking = "";
         public boolean thinkingOpen;
         public boolean streaming;
@@ -166,9 +165,6 @@ public final class ClientState {
         } catch (Exception ignored) {}
         return null;
     }
-
-    /** Kept so older call sites compile; does not seed any demo content. */
-    public static void ensureSampleIfEmpty() {}
 
     /** Forget everything that belonged to the previous AI source (server ↔ local switch, disconnect). */
     public static void resetForNewSource() {

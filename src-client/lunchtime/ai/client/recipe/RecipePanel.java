@@ -140,9 +140,6 @@ public final class RecipePanel {
         int content = preferredGuiWidth();
         int saved = lunchtime.ai.client.ClientDisplay.recipePanelGuiW();
         int wantGui = saved > 0 ? saved : content;
-        if (book != null && saved <= 0) wantGui = Math.max(wantGui, content);
-        // When the user has not narrowed the column, never go below content.
-        if (saved <= 0) wantGui = Math.max(wantGui, content);
         wantGui = Math.max(120, wantGui);
         int want = (wantGui + ViewerChrome.CLOSE_GUTTER) * scale;
         if (maxFb <= 0) return 0;
@@ -398,14 +395,6 @@ public final class RecipePanel {
 
     private boolean hitC(Card c, int mx, int my, int x, int y, int w, int h) {
         return hit(mx, my, c.sx(x), c.sy(y), c.sw(w), c.sh(h));
-    }
-
-    private int localX(Card c, int mx) {
-        return c.viewX + (int) Math.floor(viewLocalX(c, mx));
-    }
-
-    private int localY(Card c, int my) {
-        return c.viewY + (int) Math.floor(viewLocalY(c, my));
     }
 
     /** View-local X, inverting the card pose {@code translate(card); scale; translate(view-card)}. */
@@ -781,10 +770,6 @@ public final class RecipePanel {
             viewCache.put(rec, null);
             return null;
         }
-    }
-
-    private int cardHeight(UnifiedRecipeBook.UnifiedRecipe rec) {
-        return recHeight(rec, bind(rec));
     }
 
     private int recWidth(UnifiedRecipeBook.UnifiedRecipe rec, NativeRecipeView view) {

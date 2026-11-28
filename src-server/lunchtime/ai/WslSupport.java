@@ -83,29 +83,42 @@ public final class WslSupport {
     }
 
     static Path whichOnPath(String name) {
+        if (name == null || name.isBlank()) return null;
+        List<Path> dirs = new ArrayList<>();
         String path = System.getenv("PATH");
-        if (path == null) {
-            return null;
-        }
         String sep = isWindows() ? ";" : ":";
+        if (path != null) {
+            for (String dir : path.split(sep)) {
+                if (!dir.isBlank()) dirs.add(Path.of(dir));
+            }
+        }
+        String home = System.getProperty("user.home", "");
+        if (!home.isBlank()) {
+            Path h = Path.of(home);
+            dirs.add(h.resolve(".local/bin"));
+            dirs.add(h.resolve(".grok/bin"));
+            dirs.add(h.resolve(".npm-global/bin"));
+            dirs.add(h.resolve(".nvm/current/bin"));
+        }
+        dirs.add(Path.of("/usr/local/bin"));
+        dirs.add(Path.of("/usr/bin"));
         String pathext = isWindows() ? System.getenv().getOrDefault("PATHEXT", ".EXE;.CMD;.BAT") : "";
         List<String> extras = new ArrayList<>();
         extras.add("");
         if (isWindows()) {
-            for (String e : pathext.split(";")) {
-                if (!e.isBlank()) extras.add(e);
-            }
+            for (String e : pathext.split(";")) if (!e.isBlank()) extras.add(e);
+            if (!extras.contains(".exe") && !extras.contains(".EXE")) extras.add(".exe");
+            if (!extras.contains(".cmd") && !extras.contains(".CMD")) extras.add(".cmd");
+            if (!extras.contains(".bat") && !extras.contains(".BAT")) extras.add(".bat");
         }
-        for (String dir : path.split(sep)) {
-            if (dir.isBlank()) continue;
+        for (Path dir : dirs) {
             for (String ext : extras) {
-                Path p = Path.of(dir, name + ext);
-                if (Files.isRegularFile(p) && Files.isExecutable(p)) {
-                    return p.toAbsolutePath().normalize();
-                }
-                if (isWindows() && Files.isRegularFile(p)) {
-                    return p.toAbsolutePath().normalize();
-                }
+                Path p = dir.resolve(name + ext);
+                try {
+                    if (Files.isRegularFile(p) && (Files.isExecutable(p) || isWindows())) {
+                        return p.toAbsolutePath().normalize();
+                    }
+                } catch (Exception ignored) {}
             }
         }
         return null;
@@ -125,19 +138,11 @@ public final class WslSupport {
             return null;
         }
         try {
-            ProcessBuilder pb = new ProcessBuilder(shell, "-lc", "command -v " + shellQuote(name));
-            pb.redirectErrorStream(true);
-            Process p = pb.start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-            if (!p.waitFor(8, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-                return null;
-            }
-            if (p.exitValue() == 0 && !out.isBlank() && !out.contains("\n")) {
-                Path path = Path.of(out);
-                if (Files.isRegularFile(path)) {
-                    return path.toAbsolutePath().normalize();
-                }
+            CliExec.Out out = CliExec.run(List.of(shell, "-lc", "command -v " + shellQuote(name)), null, 8_000, true);
+            String text = out.stdout.trim();
+            if (!out.timedOut && out.exitCode == 0 && !text.isBlank() && !text.contains("\n")) {
+                Path path = Path.of(text);
+                if (Files.isRegularFile(path)) return path.toAbsolutePath().normalize();
             }
         } catch (Exception ignored) {
         }
@@ -161,17 +166,10 @@ public final class WslSupport {
             cmd.add("bash");
             cmd.add("-lc");
             cmd.add("command -v " + shellQuote(name));
-            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-            if (!p.waitFor(12, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-                return null;
-            }
-            if (p.exitValue() == 0 && !out.isBlank()) {
-                String first = out.lines().findFirst().orElse("").trim();
-                if (!first.isBlank() && first.startsWith("/")) {
-                    return Path.of(first);
-                }
+            CliExec.Out out = CliExec.run(cmd, null, 12_000, true);
+            if (!out.timedOut && out.exitCode == 0 && !out.stdout.isBlank()) {
+                String first = out.stdout.lines().findFirst().orElse("").trim();
+                if (!first.isBlank() && first.startsWith("/")) return Path.of(first);
             }
         } catch (Exception ignored) {
         }

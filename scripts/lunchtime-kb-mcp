@@ -275,7 +275,6 @@ def write_rpc(obj: dict):
 def read_rpc():
     # Support both LSP framing and a single-line JSON object (for tests).
     header = b""
-    first = sys.stdin.buffer.peek(1) if hasattr(sys.stdin.buffer, "peek") else b""
     # Read headers or a raw JSON line.
     line = sys.stdin.buffer.readline()
     if not line:

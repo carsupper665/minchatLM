@@ -107,8 +107,6 @@ public final class KnowledgeIndex {
     final KbFacts facts = new KbFacts();
     private final Map<String, List<ItemInfo>> collisionsZh = new HashMap<>();
     private final Map<String, List<ItemInfo>> collisionsEn = new HashMap<>();
-    private int[] chunkDf;
-    private boolean statsReady = false;
     private String status = "空索引";
 
     public int itemCount() { return items.size(); }
@@ -130,8 +128,6 @@ public final class KnowledgeIndex {
             if (g != null) out.addAll(g);
         }
         out.remove(info);
-        // only keep cross-mod
-        out.removeIf(o -> o.modId.equals(info.modId) && !o.id.equals(info.id) && false);
         List<ItemInfo> cross = new ArrayList<>();
         for (ItemInfo o : out) if (!o.modId.equals(info.modId)) cross.add(o);
         return cross;
@@ -235,7 +231,6 @@ public final class KnowledgeIndex {
             addSyn(info.id, info.zh, info.en);
         }
         rebuildRecipeMaps();
-        chunkDf = new int[chunks.size()];
         Map<String, Integer> df = new HashMap<>();
         for (int i = 0; i < chunks.size(); i++) {
             Chunk c = chunks.get(i);
@@ -244,7 +239,6 @@ public final class KnowledgeIndex {
         }
         // per-term df is stored via a map we keep
         this.termDf = df;
-        this.statsReady = true;
         facts.finish(this);
         status = "物品 " + items.size() + "、配方 " + recipes.size() + "、知識片段 " + chunks.size();
     }
@@ -496,69 +490,6 @@ public final class KnowledgeIndex {
         return retrieve(question, extraIds, topK, tokenCap, alreadySent);
     }
 
-    /**
-     * The 2.5.6 scoring: substring + CJK bigrams, 900-char chunks, no token cap.
-     * Kept so we can report hit rate and section size before/after.
-     */
-    public RetrieveResult retrieveLegacy(String question, List<String> extraIds, int topK) {
-        if (topK < 1) topK = DEFAULT_TOP_K;
-        RetrieveResult out = new RetrieveResult();
-        Set<String> terms = expandTerms(tokenize(question));
-        if (extraIds != null) {
-            for (String id : extraIds) {
-                terms.add(id == null ? "" : id.toLowerCase(Locale.ROOT));
-                ItemInfo info = items.get(id);
-                if (info != null) {
-                    if (!info.zh.isBlank()) terms.add(info.zh.toLowerCase(Locale.ROOT));
-                    if (!info.en.isBlank()) terms.add(info.en.toLowerCase(Locale.ROOT));
-                }
-            }
-        }
-        List<Hit> hits = new ArrayList<>();
-        for (Chunk c : chunks) {
-            int score = scoreTextLegacy(c.title + "\n" + c.body, terms);
-            if (score > 0) {
-                hits.add(new Hit(score, "chunk", c.source,
-                        "來源：" + c.source + "\n" + c.title + "\n" + trim(c.body, 900)));
-            }
-        }
-        Set<String> interest = new LinkedHashSet<>();
-        String asked = String.join("", terms);
-        for (ItemInfo info : items.values()) {
-            int score = 0;
-            if (!info.zh.isBlank() && asked.contains(info.zh.toLowerCase(Locale.ROOT))) score += 30;
-            for (String term : terms) {
-                if (term.length() >= 2 && !info.zh.isBlank() && info.zh.contains(term)) score += 8;
-                if (term.length() >= 3 && (info.en.toLowerCase(Locale.ROOT).contains(term)
-                        || info.id.toLowerCase(Locale.ROOT).contains(term))) score += 4;
-            }
-            if (score > 0) interest.add(info.id);
-        }
-        if (extraIds != null) interest.addAll(extraIds);
-        int rec = 0;
-        for (RecipeInfo r : recipes) {
-            if (!interest.contains(r.result) && r.ingredients.stream().noneMatch(interest::contains)) continue;
-            hits.add(new Hit(20, "recipe", r.result, "來源：" + r.source + "\n配方：" + formatRecipe(r)));
-            if (++rec >= 12) break;
-        }
-        hits.sort((a, b) -> Integer.compare(b.score, a.score));
-        StringBuilder sb = new StringBuilder();
-        int n = 0;
-        Set<String> seen = new LinkedHashSet<>();
-        for (Hit h : hits) {
-            if (!seen.add(h.text)) continue;
-            sb.append("---\n").append(h.text).append("\n");
-            out.selected.add(h);
-            if (++n >= topK) break;
-        }
-        if (n == 0) sb.append("（沒有對到知識庫片段）\n");
-        out.text = sb.toString();
-        out.hits = n;
-        out.bytes = out.text.getBytes(StandardCharsets.UTF_8).length;
-        out.tokens = Tokens.estimate(out.text);
-        return out;
-    }
-
     private int scoreItem(ItemInfo info, String asked, Set<String> terms) {
         int score = 0;
         String zh = info.zh == null ? "" : info.zh.toLowerCase(Locale.ROOT);
@@ -666,16 +597,6 @@ public final class KnowledgeIndex {
             out.add(t);
         }
         return out.isEmpty() ? terms : out;
-    }
-
-    private static int scoreTextLegacy(String text, Set<String> terms) {
-        String lower = text.toLowerCase(Locale.ROOT);
-        int score = 0;
-        for (String term : terms) {
-            if (term.length() < 2) continue;
-            if (lower.contains(term)) score += Math.min(12, term.length());
-        }
-        return score;
     }
 
     static List<String> tokenize(String question) {

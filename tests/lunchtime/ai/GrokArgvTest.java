@@ -37,15 +37,6 @@ public final class GrokArgvTest {
         try {
             Files.writeString(prompt, "請看圖 font 22", StandardCharsets.UTF_8);
             Pictures.Saved saved = new Pictures.Saved(img, "image/png", 22, 64, 128);
-            String pretty = "{ \"prompt\": \"請看圖 font 22\", \"width\": 22 }";
-            List<String> oldCmd = CliBackend.buildGrokJson(grok, pretty, null);
-            ok("legacy json flag present", oldCmd.contains("--prompt-json"));
-            List<String> leaked = naiveWindowsSplit(oldCmd);
-            boolean leaked22 = leaked.stream().anyMatch(s -> "22".equals(s) || (s != null && s.matches("22\\W.*")));
-            ok("legacy naive windows join leaked 22", leaked22);
-            String json = PromptJson.build("請看圖 font 22", List.of(saved), 200);
-            ok("PromptJson is JSON", json.startsWith("[") || json.startsWith("{"));
-
             List<String> cmd = CliBackend.buildGrokAsk(grok, prompt, null, List.of(saved), true);
             ok("uses --prompt-file", cmd.contains("--prompt-file"));
             ok("no --prompt-json", !cmd.contains("--prompt-json"));
