@@ -34,6 +34,17 @@ public final class ZhConv {
         FOLD['裏'] = '裡';
     }
 
+    /**
+     * CJK ideograph used for tokenization and name coverage.
+     * Unified ideographs, Extension A, compatibility ideographs, and Extensions B–F.
+     * Fullwidth punctuation ({@code 、} {@code 。} {@code 「」}) is not an ideograph.
+     */
+    public static boolean isCjkIdeograph(int cp) {
+        return (cp >= 0x3400 && cp <= 0x9FFF)
+                || (cp >= 0xF900 && cp <= 0xFAFF)
+                || (cp >= 0x20000 && cp <= 0x2FA1F);
+    }
+
     public static String s2t(String s) { return map(s, true); }
     public static String t2s(String s) { return map(s, false); }
 

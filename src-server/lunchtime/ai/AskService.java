@@ -3,19 +3,30 @@ package lunchtime.ai;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.google.gson.JsonObject;
 import lunchtime.ai.net.AiChannels;
 import lunchtime.ai.net.AiS2C;
+import lunchtime.ai.net.ImageFit;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class AskService {
     private static volatile ExecutorService WORKER;
     private static final AtomicInteger QUEUE = new AtomicInteger(0);
+    /**
+     * Players with an in-flight ask or compact. Per-player, so one player's ask
+     * does not block another's compact. Depth tracks queued asks for the same player;
+     * {@link #COMPACTING} is the exclusive compact hold.
+     */
+    private static final Set<UUID> BUSY_PLAYERS = ConcurrentHashMap.newKeySet();
+    private static final Set<UUID> COMPACTING = ConcurrentHashMap.newKeySet();
+    private static final ConcurrentHashMap<UUID, AtomicInteger> BUSY_DEPTH = new ConcurrentHashMap<>();
 
     private AskService() {}
 
@@ -140,7 +151,7 @@ public final class AskService {
                 fail(player, requestId, "今天的提問次數已用完（" + cfg.dailyCap + " 次，時區 " + cfg.dailyCapZone + "）。", vanillaChat);
                 return;
             }
-            if (!imgs.isEmpty() && cfg.imagesPerDay > 0
+            if (imageCount > 0 && cfg.imagesPerDay > 0
                     && session.imagesToday + imageCount > cfg.imagesPerDay) {
                 fail(player, requestId, "今天的圖片次數已用完（" + session.imagesToday + " / " + cfg.imagesPerDay + "）。", vanillaChat);
                 return;
@@ -154,9 +165,18 @@ public final class AskService {
         final String q = question.trim();
         final String recipeCtx = recipeContext == null ? "" : recipeContext;
         final UUID id = player.uuid();
+        if (!beginAsk(id)) {
+            synchronized (SessionStore.class) {
+                session.asksToday = Math.max(0, session.asksToday - 1);
+                session.imagesToday = Math.max(0, session.imagesToday - imageCount);
+            }
+            saveLater();
+            fail(player, requestId, "目前正在壓縮對話，請等它結束再提問。", vanillaChat);
+            return;
+        }
         List<String> imageNames = new ArrayList<>();
         for (Pictures.Saved s : imgs) imageNames.add(s.path.getFileName().toString());
-        for (RawImage r : rawList) imageNames.add(r.destNoExt.getFileName().toString() + ".jpg");
+        for (RawImage r : rawList) imageNames.add(rawImageFileName(r));
         ConversationStore.add(id, "user", q, imageNames);
         int ahead = QUEUE.get();
         String thinking = "正在思考：「" + shorten(q, 40) + "」…"
@@ -169,7 +189,8 @@ public final class AskService {
         List<Pictures.Saved> imgsFinal = imgs;
         int req = requestId;
         final boolean echoChat = vanillaChat;
-        worker().execute(() -> {
+        try {
+            worker().execute(() -> {
             try {
                 String[] out = new String[] {"", ""}; // answer, thinking
                 ActiveAsk.Info active = ActiveAsk.begin(id, player.name(), ctx);
@@ -203,9 +224,57 @@ public final class AskService {
                 push(player, AiS2C.error(req, "詢問失敗：" + e.getMessage()));
             } finally {
                 QUEUE.decrementAndGet();
+                endBusy(id);
                 SessionStore.save();
             }
-        });
+            });
+        } catch (RuntimeException submitFailed) {
+            QUEUE.decrementAndGet();
+            endBusy(id);
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] ask queue rejected", submitFailed);
+            fail(player, requestId, "無法排入提問佇列：" + submitFailed.getMessage(), vanillaChat);
+        }
+    }
+
+    /** Extension matches {@link Pictures#compressAndSave} (magic bytes, mime as fallback). */
+    private static String rawImageFileName(RawImage r) {
+        String mime = ImageFit.sniff(r.data);
+        if (mime == null || mime.isBlank()) mime = r.mime;
+        String name = r.destNoExt.getFileName().toString();
+        return name + "." + ImageFit.ext(mime);
+    }
+
+    /** Queue an ask for this player. Fails only when that player is already compacting. */
+    private static boolean beginAsk(UUID id) {
+        synchronized (BUSY_PLAYERS) {
+            if (COMPACTING.contains(id)) return false;
+            BUSY_DEPTH.computeIfAbsent(id, k -> new AtomicInteger()).incrementAndGet();
+            BUSY_PLAYERS.add(id);
+            return true;
+        }
+    }
+
+    /** Exclusive compact for this player. Fails when they already have an ask or compact. */
+    private static boolean beginCompact(UUID id) {
+        synchronized (BUSY_PLAYERS) {
+            if (BUSY_PLAYERS.contains(id)) return false;
+            COMPACTING.add(id);
+            BUSY_PLAYERS.add(id);
+            BUSY_DEPTH.computeIfAbsent(id, k -> new AtomicInteger()).incrementAndGet();
+            return true;
+        }
+    }
+
+    private static void endBusy(UUID id) {
+        synchronized (BUSY_PLAYERS) {
+            AtomicInteger n = BUSY_DEPTH.get(id);
+            int left = n == null ? 0 : n.decrementAndGet();
+            if (left <= 0) {
+                BUSY_DEPTH.remove(id);
+                BUSY_PLAYERS.remove(id);
+                COMPACTING.remove(id);
+            }
+        }
     }
 
     public static String statusOf(AiPeer player) {
@@ -280,13 +349,16 @@ public final class AskService {
             push(player, AiS2C.info(0, msg));
             return msg;
         }
-        if (!QUEUE.compareAndSet(0, 1)) {
-            String msg = "目前還有提問在處理，請等它結束再 compact。";
+        if (!beginCompact(player.uuid())) {
+            String msg = COMPACTING.contains(player.uuid())
+                    ? "正在 compact，請等它結束。"
+                    : "目前還有提問在處理，請等它結束再 compact。";
             push(player, AiS2C.info(0, msg));
             return msg;
         }
         push(player, AiS2C.info(0, "正在壓縮 CLI 對話，請稍候…"));
-        worker().execute(() -> {
+        try {
+            worker().execute(() -> {
             try {
                 CliResolver.Resolved cli = CliResolver.resolveEx(AiConfig.get());
                 if (cli == null || !cli.usable()) {
@@ -310,9 +382,15 @@ public final class AskService {
                 LunchtimeAi.LOGGER.warn("[lunchtime-ai] manual compact failed", e);
                 push(player, AiS2C.info(0, "compact 失敗：" + e.getClass().getSimpleName()));
             } finally {
-                QUEUE.decrementAndGet();
+                endBusy(player.uuid());
             }
-        });
+            });
+        } catch (RuntimeException submitFailed) {
+            endBusy(player.uuid());
+            String msg = "無法排入 compact：" + submitFailed.getMessage();
+            push(player, AiS2C.info(0, msg));
+            return msg;
+        }
         return "正在 compact…";
     }
 

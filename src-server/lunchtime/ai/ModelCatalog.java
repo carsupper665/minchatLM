@@ -397,8 +397,7 @@ public final class ModelCatalog {
     }
 
     private static String first(String s, int n) {
-        String t = s.replace('\n', ' ').trim();
-        return t.length() <= n ? t : t.substring(0, n) + "…";
+        return lunchtime.ai.util.JsonUtil.shorten(s, n);
     }
 
     static final class Model {

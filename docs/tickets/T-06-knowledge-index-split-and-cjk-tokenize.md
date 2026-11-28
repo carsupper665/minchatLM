@@ -47,11 +47,11 @@
 
 ## 驗收標準（Acceptance Criteria）
 
-- [ ] `KnowledgeIndex.tokenize("稻米、番茄，高麗菜。")` 產出的所有 token 均不含 `、`、`，`、`。`，且正確包含 `"稻米"`、`"番茄"`、`"高麗菜"`。
-- [ ] `KnowledgeIndex.tokenize("「烹飪鍋」（農夫樂事）")` 正確切出 `"烹飪鍋"` 與 `"農夫樂事"`，不含全形括號與引號。
-- [ ] `KbExtractor` 成功拆出且 `KnowledgeIndex` 行數明顯下降，現有 `KnowledgeIndex` 公開與套件方法行為不變。
-- [ ] `ModelCatalog.first`（或取代後的共用 `shorten`）傳入 `null` 時安全回傳空字串，不拋 `NullPointerException`。
-- [ ] `TokenizePunctuationReproTest` 轉為通過並加入 `scripts/run-tests.sh`；`KnowledgeIndexTest`、`ZhConvTest`、`TokensTest` 全數通過。
+- [x] `KnowledgeIndex.tokenize("稻米、番茄，高麗菜。")` 產出的所有 token 均不含 `、`、`，`、`。`，且正確包含 `"稻米"`、`"番茄"`、`"高麗菜"`。
+- [x] `KnowledgeIndex.tokenize("「烹飪鍋」（農夫樂事）")` 正確切出 `"烹飪鍋"` 與 `"農夫樂事"`，不含全形括號與引號。
+- [x] `KbExtractor` 成功拆出且 `KnowledgeIndex` 行數明顯下降，現有 `KnowledgeIndex` 公開與套件方法行為不變。
+- [x] `ModelCatalog.first`（或取代後的共用 `shorten`）傳入 `null` 時安全回傳空字串，不拋 `NullPointerException`。
+- [x] `TokenizePunctuationReproTest` 轉為通過並加入 `scripts/run-tests.sh`；`KnowledgeIndexTest`、`ZhConvTest`、`TokensTest` 全數通過。
 
 ---
 

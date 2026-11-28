@@ -69,7 +69,7 @@ export LUNCHTIME_XEI=/path/to/xei-jars             # optional JEI/REI
 ./compile.sh
 ```
 
-This writes `lunchtime-ai-2.5.7.jar` at the repo root and class files under `out/` (both gitignored).
+This writes `lunchtime-ai-v1.0.0-beta2.6r4.jar` at the repo root and class files under `out/` (both gitignored).
 
 The file `scripts/compile.box.sh` is the original development-box script with hardcoded `/workspace/lunchtime-trim/...` paths. Prefer `./compile.sh`.
 

@@ -24,7 +24,8 @@ public final class UnifiedRecipeBook {
         public String displayName = "";
         public String tag = "";
         public String customType = "";
-        public ItemStack item = ItemStack.EMPTY; // client-only, for drawing / drill-down
+        /** Client-only stack for drawing. Null until a viewer fills it; treated as empty. */
+        public ItemStack item;
 
         public boolean isEmpty() {
             return (item == null || item.isEmpty()) && (id == null || id.isBlank()) && (displayName == null || displayName.isBlank());

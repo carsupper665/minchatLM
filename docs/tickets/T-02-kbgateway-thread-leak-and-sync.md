@@ -40,11 +40,11 @@
 
 ## 驗收標準（Acceptance Criteria）
 
-- [ ] 連續呼叫 `KbGateway.start()` 5 次並對 `/health` 發送請求，存活的 `"lunchtime-ai-kb-http"` 執行緒數不超過 4 條。
-- [ ] 呼叫 `KbGateway.stop()` 後，`KbGateway.isRunning()` 為 `false`，且 `"lunchtime-ai-kb-http"` 存活執行緒數歸零。
-- [ ] `/health` 回傳 200、缺 Token 或錯 Token 回傳 401、非 GET/POST 回傳 405、`/tool/` 缺工具名回傳 400。
-- [ ] `KnowledgeBase.ensureExtracted` 具備同步保護，不會與 `LocalBrain` / `ServerEvents` 切換時的過期任務並發互踩。
-- [ ] `KbGatewayTest` 全數通過並納入 `scripts/run-tests.sh`。
+- [x] 連續呼叫 `KbGateway.start()` 5 次並對 `/health` 發送請求，存活的 `"lunchtime-ai-kb-http"` 執行緒數不超過 4 條。
+- [x] 呼叫 `KbGateway.stop()` 後，`KbGateway.isRunning()` 為 `false`，且 `"lunchtime-ai-kb-http"` 存活執行緒數歸零。
+- [x] `/health` 回傳 200、缺 Token 或錯 Token 回傳 401、非 GET/POST 回傳 405、`/tool/` 缺工具名回傳 400。
+- [x] `KnowledgeBase.ensureExtracted` 具備同步保護，不會與 `LocalBrain` / `ServerEvents` 切換時的過期任務並發互踩。
+- [x] `KbGatewayTest` 全數通過並納入 `scripts/run-tests.sh`。
 
 ---
 

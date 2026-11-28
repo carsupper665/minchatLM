@@ -111,8 +111,8 @@ run lunchtime.ai.AiConfigAndWslTest
 run lunchtime.ai.locate.StructureLogicTest
 run lunchtime.ai.client.recipe.UnifiedRecipeBookTest
 run lunchtime.ai.client.AdvisorScreenThinkTest
-# 以下為問題重現測試（Repro），對應 Ticket 修復完成後再解除註解納入必跑：
-# run lunchtime.ai.AskQuotaReproTest            # T-01 / REV-01
-# run lunchtime.ai.KbGatewayTest                # T-02 / REV-03
-# run lunchtime.ai.TokenizePunctuationReproTest # T-06 / REV-11
+# 問題重現測試：T-01 / T-02 / T-06 修正後納入必跑。
+run lunchtime.ai.AskQuotaReproTest
+run lunchtime.ai.KbGatewayTest
+run lunchtime.ai.TokenizePunctuationReproTest
 echo "all tests ok"

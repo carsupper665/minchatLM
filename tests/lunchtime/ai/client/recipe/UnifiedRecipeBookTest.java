@@ -4,8 +4,8 @@ package lunchtime.ai.client.recipe;
  * T-07 / REV-12：UnifiedRecipeBook 資料模型（UnifiedSlot 輪播、UnifiedStack.isEmpty/label、
  * recipesIn、category）行為保護測試。
  *
- * <p>執行條件：UnifiedStack 欄位預設值引用 net.minecraft.world.item.ItemStack.EMPTY，
- * 需在具備 testenv 的環境下編譯執行。
+ * <p>UnifiedStack.item 預設為 null（空），所以這些斷言不需要啟動 Minecraft registries。
+ * 類別本身仍引用 ItemStack，編譯需要 testenv。
  */
 public final class UnifiedRecipeBookTest {
     private static int fails = 0;

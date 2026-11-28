@@ -43,11 +43,11 @@
 
 ## 驗收標準（Acceptance Criteria）
 
-- [ ] 當 `cfg.imagesPerDay = 2` 且 `session.imagesToday = 2` 時，透過 `raws`（`images = List.of()`）送出 1 張圖片會被攔截，回傳 `"今天的圖片次數已用完（2 / 2）。"`，且 `session.imagesToday` 與 `session.asksToday` 均不遞增。
-- [ ] 上傳未超限 PNG 圖片時，`ConversationStore` 記錄的檔名以 `.png` 結尾，與磁碟實際存檔副檔名一致。
-- [ ] 玩家 A 提問中（`QUEUE > 0`），玩家 B 執行 `/compact` 不會被玩家 A 阻擋；同一玩家無法同時重複執行 `/compact`。
-- [ ] 當 `worker().execute(...)` 發生提交異常時，`QUEUE` 計數器不會洩漏。
-- [ ] `AskQuotaReproTest` 與 `AiConfigAndWslTest` 皆全數通過，並將 `AskQuotaReproTest` 納入 `scripts/run-tests.sh`。
+- [x] 當 `cfg.imagesPerDay = 2` 且 `session.imagesToday = 2` 時，透過 `raws`（`images = List.of()`）送出 1 張圖片會被攔截，回傳 `"今天的圖片次數已用完（2 / 2）。"`，且 `session.imagesToday` 與 `session.asksToday` 均不遞增。
+- [x] 上傳未超限 PNG 圖片時，`ConversationStore` 記錄的檔名以 `.png` 結尾，與磁碟實際存檔副檔名一致。
+- [x] 玩家 A 提問中（`QUEUE > 0`），玩家 B 執行 `/compact` 不會被玩家 A 阻擋；同一玩家無法同時重複執行 `/compact`。
+- [x] 當 `worker().execute(...)` 發生提交異常時，`QUEUE` 計數器不會洩漏。
+- [x] `AskQuotaReproTest` 與 `AiConfigAndWslTest` 皆全數通過，並將 `AskQuotaReproTest` 納入 `scripts/run-tests.sh`。
 
 ---
 

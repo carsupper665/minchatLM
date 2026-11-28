@@ -10,7 +10,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -20,6 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class KbGateway {
     private static final AtomicBoolean STARTED = new AtomicBoolean(false);
     private static HttpServer server;
+    private static ExecutorService httpPool;
     private static String token = "";
     private static int port = 0;
 
@@ -34,11 +37,12 @@ public final class KbGateway {
             s.createContext("/tool", KbGateway::tool);
             // 4 threads: a structure search waits on its own executor (StructureService) for up to ~14 s;
             // it must not starve search_items / get_recipe calls.
-            s.setExecutor(Executors.newFixedThreadPool(4, r -> {
+            httpPool = Executors.newFixedThreadPool(4, r -> {
                 Thread t = new Thread(r, "lunchtime-ai-kb-http");
                 t.setDaemon(true);
                 return t;
-            }));
+            });
+            s.setExecutor(httpPool);
             s.start();
             server = s;
             port = s.getAddress().getPort();
@@ -47,9 +51,7 @@ public final class KbGateway {
             LunchtimeAi.LOGGER.info("[lunchtime-ai] KB gateway on 127.0.0.1:{}", port);
         } catch (Exception e) {
             LunchtimeAi.LOGGER.warn("[lunchtime-ai] KB gateway failed to start: {}", e.toString());
-            server = null;
-            port = 0;
-            STARTED.set(false);
+            stop();
         }
     }
 
@@ -58,6 +60,16 @@ public final class KbGateway {
         if (server != null) {
             try { server.stop(0); } catch (Exception ignored) {}
             server = null;
+        }
+        ExecutorService pool = httpPool;
+        httpPool = null;
+        if (pool != null) {
+            pool.shutdownNow();
+            try {
+                pool.awaitTermination(2, TimeUnit.SECONDS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
         }
         port = 0;
         token = "";

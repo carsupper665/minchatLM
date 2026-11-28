@@ -118,7 +118,7 @@ public final class LocalBrain {
                     return "本地模式：尚未收到伺服器同步的配方，只用模組檔內配方";
                 }
                 return "本地模式：" + idx.mergeSyncedRecipes(synced);
-            });
+            }, () -> !running || kbGeneration != gen);
             if (!running && !Minecraft.getInstance().hasSingleplayerServer()) {
                 KbGateway.stop(); // disconnected while building: do not leave the gateway running
                 return;
