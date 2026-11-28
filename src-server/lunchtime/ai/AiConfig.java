@@ -78,9 +78,13 @@ public class AiConfig {
     public boolean structureToolsEnabled = true;
     /** Wall-clock budget per structure search (ms), checked per candidate. Must stay below the MCP HTTP timeout (25 s). */
     public int structureSearchBudgetMs = 8000;
-    /** Max compressed image size accepted from a client (bytes). */
-    public int maxImageBytes = 1500000;
-    /** Longest edge after server-side downscale. */
+    /**
+     * Per-image limit (bytes). 2.6.3: images are kept as the original until they exceed this; it is
+     * clamped to the transport cap {@link lunchtime.ai.net.ImageFit#MAX_BYTES} (256 × 28 000 = 7 168 000;
+     * grok ACP measured to accept &gt; 22 MB). The pre-2.6.3 default 1 500 000 is migrated to the cap.
+     */
+    public int maxImageBytes = lunchtime.ai.net.ImageFit.MAX_BYTES;
+    /** Unused since 2.6.3 (no scaling unless over maxImageBytes); kept so old configs still load. */
     public int maxImageDimension = 1280;
     /** Images a player may attach per calendar day (dailyCapZone). 0 = unlimited. */
     public int imagesPerDay = 20;
@@ -174,7 +178,8 @@ public class AiConfig {
         if (topK > 20) topK = 20;
         if (dailyCapZone == null || dailyCapZone.isBlank()) dailyCapZone = "Asia/Taipei";
         if (maxImageBytes < 20000) maxImageBytes = 20000;
-        if (maxImageBytes > 5000000) maxImageBytes = 5000000;
+        if (maxImageBytes == 1500000) maxImageBytes = lunchtime.ai.net.ImageFit.MAX_BYTES; // old default
+        if (maxImageBytes > lunchtime.ai.net.ImageFit.MAX_BYTES) maxImageBytes = lunchtime.ai.net.ImageFit.MAX_BYTES;
         if (maxImageDimension < 256) maxImageDimension = 256;
         if (maxImageDimension > 2048) maxImageDimension = 2048;
         if (imagesPerDay < 0) imagesPerDay = 0;

@@ -54,7 +54,7 @@ public final class UiDraw {
             this.h = h;
             this.sampleArgb = sampleArgb;
         }
-        void close() {
+        public void close() {
             try { Minecraft.getInstance().getTextureManager().release(loc); } catch (Exception ignored) {}
         }
     }
@@ -284,6 +284,12 @@ public final class UiDraw {
 
     /** Rounded-square preview, baked the same way as chrome rounded() so the blit path matches. */
     public static Tex roundedImage(byte[] data, int size, int radius) {
+        BufferedImage dst = roundedArgb(data, size, radius);
+        return dst == null ? null : registerRounded(dst);
+    }
+
+    /** CPU-only part (decode + clip); safe on any thread. 2.6.3: run off the Render thread. */
+    public static BufferedImage roundedArgb(byte[] data, int size, int radius) {
         if (data == null || data.length == 0 || size <= 0) return null;
         try {
             BufferedImage src = ImageIO.read(new ByteArrayInputStream(data));
@@ -295,14 +301,19 @@ public final class UiDraw {
             gg.setClip(new RoundRectangle2D.Float(0.5f, 0.5f, size - 1f, size - 1f, radius * 2f, radius * 2f));
             gg.drawImage(src, 0, 0, size, size, null);
             gg.dispose();
-            int sample = dst.getRGB(size / 2, size / 2);
-            LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] chip {}x{} center=#{}", size, size, Integer.toHexString(sample));
-            Tex tex = register(dst, true);
-            return new Tex(tex.loc, size, size, sample);
+            return dst;
         } catch (Exception e) {
             LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] roundedImage failed: {}", e.toString());
             return null;
         }
+    }
+
+    /** Render thread: upload a small prepared thumbnail. */
+    public static Tex registerRounded(BufferedImage dst) {
+        int size = dst.getWidth();
+        int sample = dst.getRGB(size / 2, dst.getHeight() / 2);
+        Tex tex = register(dst, true);
+        return new Tex(tex.loc, size, dst.getHeight(), sample);
     }
 
     public static int[] fit(int srcW, int srcH, int maxW, int maxH) {

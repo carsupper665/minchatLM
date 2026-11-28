@@ -71,12 +71,44 @@ public final class AskService {
         ask(ServerPeer.of(player), question, images, requestId, vanillaChat, recipeContext);
     }
 
+    /** Image bytes as received; compressed on the AI worker, never on a game main thread (2.6.3). */
+    public static final class RawImage {
+        public final byte[] data;
+        public final String mime;
+        public final Path destNoExt;
+        public RawImage(byte[] data, String mime, Path destNoExt) {
+            this.data = data; this.mime = mime; this.destNoExt = destNoExt;
+        }
+    }
+
+    private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "lunchtime-ai-io");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** Session file writes from main-thread paths go here (SessionStore.save is synchronized). */
+    static void saveLater() {
+        try { IO.execute(SessionStore::save); } catch (Exception e) { SessionStore.save(); }
+    }
+
     /** Core ask path shared by the server (ServerPeer) and the client local brain. */
     public static void ask(AiPeer player, String question,
                            List<Pictures.Saved> images, int requestId, boolean vanillaChat,
                            String recipeContext) {
+        ask(player, question, images, List.of(), requestId, vanillaChat, recipeContext);
+    }
+
+    /**
+     * Main-thread part: validation, quota, GameContext capture only. {@code raws} are compressed
+     * on the worker before the CLI runs.
+     */
+    public static void ask(AiPeer player, String question,
+                           List<Pictures.Saved> images, List<RawImage> raws, int requestId, boolean vanillaChat,
+                           String recipeContext) {
+        final List<RawImage> rawList = raws == null ? List.of() : List.copyOf(raws);
         if (question == null || question.isBlank()) {
-            if (images == null || images.isEmpty()) {
+            if ((images == null || images.isEmpty()) && rawList.isEmpty()) {
                 fail(player, requestId, "請輸入問題。用法：/ai <問題>；/ai status 看用量；/ai reset 開新 session。", vanillaChat);
                 return;
             }
@@ -88,7 +120,8 @@ public final class AskService {
         }
         AiConfig cfg = AiConfig.get();
         List<Pictures.Saved> imgs = images == null ? List.of() : new ArrayList<>(images);
-        if (imgs.size() > cfg.maxImagesPerAsk) {
+        final int imageCount = imgs.size() + rawList.size();
+        if (imageCount > cfg.maxImagesPerAsk) {
             fail(player, requestId, "一次最多附上 " + cfg.maxImagesPerAsk + " 張圖片。", vanillaChat);
             return;
         }
@@ -108,25 +141,26 @@ public final class AskService {
                 return;
             }
             if (!imgs.isEmpty() && cfg.imagesPerDay > 0
-                    && session.imagesToday + imgs.size() > cfg.imagesPerDay) {
+                    && session.imagesToday + imageCount > cfg.imagesPerDay) {
                 fail(player, requestId, "今天的圖片次數已用完（" + session.imagesToday + " / " + cfg.imagesPerDay + "）。", vanillaChat);
                 return;
             }
             session.lastAskEpochMs = now;
             session.asksToday++;
-            session.imagesToday += imgs.size();
-            SessionStore.save();
+            session.imagesToday += imageCount;
         }
+        saveLater();
         final GameContext ctx = player.capture();
         final String q = question.trim();
         final String recipeCtx = recipeContext == null ? "" : recipeContext;
         final UUID id = player.uuid();
         List<String> imageNames = new ArrayList<>();
         for (Pictures.Saved s : imgs) imageNames.add(s.path.getFileName().toString());
+        for (RawImage r : rawList) imageNames.add(r.destNoExt.getFileName().toString() + ".jpg");
         ConversationStore.add(id, "user", q, imageNames);
         int ahead = QUEUE.get();
         String thinking = "正在思考：「" + shorten(q, 40) + "」…"
-                + (imgs.isEmpty() ? "" : "（" + imgs.size() + " 張圖片）")
+                + (imageCount == 0 ? "" : "（" + imageCount + " 張圖片）")
                 + (ahead > 0 ? "（前面還有 " + ahead + " 則在佇列）" : "（" + (player.local() ? "本機背景執行（本地模式）" : "伺服器背景執行") + "，不會卡 TPS）");
         if (vanillaChat) player.chatInfo(thinking);
         else pushProgress(player, requestId, "stage", thinking);
@@ -141,7 +175,20 @@ public final class AskService {
                 ActiveAsk.Info active = ActiveAsk.begin(id, player.name(), ctx);
                 String answer;
                 try {
-                    answer = run(q, ctx, player, imgsFinal, req, out, recipeCtx);
+                    List<Pictures.Saved> all = new ArrayList<>(imgsFinal);
+                    if (!rawList.isEmpty()) {
+                        pushProgress(player, req, "stage", "正在處理圖片…");
+                        for (RawImage r : rawList) {
+                            long t0 = System.nanoTime();
+                            Pictures.Saved one = Pictures.compressAndSave(r.data, r.mime, r.destNoExt);
+                            LunchtimeAi.LOGGER.info("[lunchtime-ai] saved image {} ({} bytes, {}x{}, {}) in {} ms on {}",
+                                    one.path, one.bytes, one.width, one.height, one.mime,
+                                    (System.nanoTime() - t0) / 1_000_000, Thread.currentThread().getName());
+                            if (one.note != null) pushProgress(player, req, "stage", one.note);
+                            all.add(one);
+                        }
+                    }
+                    answer = run(q, ctx, player, all, req, out, recipeCtx);
                 } finally {
                     ActiveAsk.end(active);
                 }
@@ -163,7 +210,7 @@ public final class AskService {
 
     public static String statusOf(AiPeer player) {
         PlayerSession s = SessionStore.get(player.uuid(), player.name());
-        CliResolver.Resolved cli = CliResolver.resolveEx(AiConfig.get());
+        CliResolver.Resolved cli = CliResolver.cached(AiConfig.get());
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
         return s.statusLine(AiConfig.get())
                 + "\n後端：" + CliResolver.labelOf(kind) + "（config=" + AiConfig.get().backend + "）"
@@ -179,7 +226,7 @@ public final class AskService {
         String old = s.hasGrokSession() ? s.grokSessionId : "無";
         s.resetCliSession();
         try { CliResident.end(player.uuid()); } catch (Exception ignored) {}
-        SessionStore.save();
+        saveLater();
         ConversationStore.add(player.uuid(), "system", "已重置 CLI session（舊的 " + old + " 不再續用）。", List.of());
         String msg = "已為你開一個新的 CLI session（舊的 " + old + " 不再續用）。下一次 /ai 會當成新對話。";
         pushStatus(player);
@@ -199,7 +246,7 @@ public final class AskService {
         String old = s.hasGrokSession() ? s.grokSessionId : "無";
         s.resetCliSession();
         try { CliResident.end(player.uuid()); } catch (Exception ignored) {}
-        SessionStore.save();
+        saveLater();
         String msg = "已清空你目前的對話與 CLI session（舊的 " + old + " 已丟棄，不影響其他玩家或知識庫）。60 秒內可按「復原」" + (player.local() ? "。" : "或輸入 /ai undo。");
         push(player, AiS2C.history("[]"));
         pushStatus(player);
@@ -233,21 +280,19 @@ public final class AskService {
             push(player, AiS2C.info(0, msg));
             return msg;
         }
-        if (QUEUE.get() > 0) {
+        if (!QUEUE.compareAndSet(0, 1)) {
             String msg = "目前還有提問在處理，請等它結束再 compact。";
             push(player, AiS2C.info(0, msg));
             return msg;
         }
-        CliResolver.Resolved cli = CliResolver.resolveEx(AiConfig.get());
-        if (cli == null || !cli.usable()) {
-            String msg = "找不到可用的 CLI，無法 compact。";
-            push(player, AiS2C.info(0, msg));
-            return msg;
-        }
         push(player, AiS2C.info(0, "正在壓縮 CLI 對話，請稍候…"));
-        QUEUE.incrementAndGet();
         worker().execute(() -> {
             try {
+                CliResolver.Resolved cli = CliResolver.resolveEx(AiConfig.get());
+                if (cli == null || !cli.usable()) {
+                    push(player, AiS2C.info(0, "找不到可用的 CLI，無法 compact。"));
+                    return;
+                }
                 compactNow(cli, session, "", null);
                 SessionStore.save();
                 String note = session.lastCompactNote == null ? "" : session.lastCompactNote;
@@ -276,8 +321,19 @@ public final class AskService {
             push(player, AiS2C.error(0, player.denyMessage()));
             return;
         }
-        push(player, AiS2C.history(ConversationStore.historyJson(player.uuid())));
-        pushStatus(player);
+        // 2.6.3: reading + serializing a long history took >2 s on the server thread (watchdog).
+        IO.execute(() -> {
+            try {
+                String history = ConversationStore.historyJson(player.uuid());
+                String status = StatusJson.of(player);
+                player.runMain(() -> {
+                    push(player, AiS2C.history(history));
+                    push(player, AiS2C.status(status));
+                });
+            } catch (Exception e) {
+                LunchtimeAi.LOGGER.warn("[lunchtime-ai] history push failed: {}", e.toString());
+            }
+        });
     }
 
     public static void pushStatus(AiPeer player) {
@@ -329,22 +385,91 @@ public final class AskService {
         try { McpSupport.writeProjectConfig(cfg.workDir()); } catch (Exception ignored) {}
 
         StringBuilder thinkingBuf = new StringBuilder();
-        StreamEvents.Progress progress = new StreamEvents.Progress() {
-            private void send(String op, String text) {
-                pushProgress(peer, requestId, op, text);
+        ProgressBatcher progress = new ProgressBatcher(peer, requestId, thinkingBuf);
+        try {
+            return runWith(question, ctx, peer, images, requestId, out, recipeContext, cfg, session, cli, kind, progress, thinkingBuf);
+        } finally {
+            progress.close();
+        }
+    }
+
+    /**
+     * 2.6.3: token-level ACP chunks used to become one packet (and one client relayout) each.
+     * Deltas are coalesced and flushed at most every {@link #FLUSH_MS} ms; stage/tool flush first.
+     */
+    static final long FLUSH_MS = 100;
+    private static final java.util.concurrent.ScheduledExecutorService FLUSHER =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "lunchtime-ai-progress");
+                t.setDaemon(true);
+                return t;
+            });
+
+    static final class ProgressBatcher implements StreamEvents.Progress {
+        private final AiPeer peer;
+        private final int requestId;
+        private final StringBuilder thinkingBuf;
+        private final StringBuilder pending = new StringBuilder();
+        private String pendingOp = "";
+        private boolean scheduled;
+        private boolean closed;
+        int packets;
+
+        ProgressBatcher(AiPeer peer, int requestId, StringBuilder thinkingBuf) {
+            this.peer = peer; this.requestId = requestId; this.thinkingBuf = thinkingBuf;
+        }
+
+        private synchronized void flushLocked() {
+            if (pending.length() == 0) return;
+            String text = pending.toString();
+            pending.setLength(0);
+            packets++;
+            pushProgress(peer, requestId, pendingOp, text);
+        }
+
+        public synchronized void flush() { scheduled = false; flushLocked(); }
+
+        private synchronized void delta(String op, String d) {
+            if (closed || d == null || d.isEmpty()) return;
+            if (!op.equals(pendingOp)) { flushLocked(); pendingOp = op; }
+            pending.append(d);
+            if (pending.length() >= 4000) { flushLocked(); return; }
+            if (!scheduled) {
+                scheduled = true;
+                try { FLUSHER.schedule(this::flush, FLUSH_MS, java.util.concurrent.TimeUnit.MILLISECONDS); }
+                catch (Exception e) { flushLocked(); }
             }
-            @Override public void stage(String stage) { send("stage", stage); }
-            @Override public void think(String delta) {
-                thinkingBuf.append(delta);
-                send("think+", delta);
-            }
-            @Override public void answer(String delta) { send("answer+", delta); }
-            @Override public void tool(String line) {
-                if (thinkingBuf.length() > 0) thinkingBuf.append('\n');
-                thinkingBuf.append(line);
-                send("tool", line);
-            }
-        };
+        }
+
+        @Override public synchronized void stage(String stage) {
+            if (closed) return;
+            flushLocked(); packets++; pushProgress(peer, requestId, "stage", stage);
+        }
+        @Override public void think(String d) {
+            synchronized (this) { if (d != null) thinkingBuf.append(d); }
+            delta("think+", d);
+        }
+        @Override public void answer(String d) { delta("answer+", d); }
+        @Override public synchronized void tool(String line) {
+            if (closed) return;
+            if (thinkingBuf.length() > 0) thinkingBuf.append('\n');
+            thinkingBuf.append(line);
+            flushLocked(); packets++; pushProgress(peer, requestId, "tool", line);
+        }
+        @Override public synchronized void answerReset() {
+            if (closed) return;
+            if ("answer+".equals(pendingOp)) pending.setLength(0); else flushLocked();
+            packets++; pushProgress(peer, requestId, "answer-reset", "");
+        }
+        /** Flush the tail before the final REPLY packet is pushed. */
+        synchronized void close() { flushLocked(); closed = true; }
+    }
+
+    private static String runWith(String question, GameContext ctx, AiPeer peer, List<Pictures.Saved> images,
+                                  int requestId, String[] out, String recipeContext, AiConfig cfg,
+                                  PlayerSession session, CliResolver.Resolved cli, String kind,
+                                  StreamEvents.Progress progress, StringBuilder thinkingBuf) {
+        UUID playerId = peer.uuid();
 
         boolean compactBefore = false;
         if (session.hasGrokSession() && session.tokensUsed >= cfg.compactThresholdTokens()) {

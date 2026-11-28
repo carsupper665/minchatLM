@@ -41,8 +41,9 @@ public final class CliResidentTest {
             Path img = tmp.resolve("paste.png");
             Files.write(img, new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
             Pictures.Saved saved = new Pictures.Saved(img, "image/png", 1, 1, 8);
+            // AskService passes the saved session id on follow-ups (2.6.3 resume semantics).
             CliBackend.Result second = CliResident.ask(player, cli, "grok",
-                    "第二問：那張圖怎麼說？", List.of(saved), progress);
+                    "第二問：那張圖怎麼說？", List.of(saved), progress, first.sessionId);
             ok("second ask ok: " + second.problem(), second.ok());
             ok("same session", first.sessionId.equals(second.sessionId));
             ok("second turn remembered first", second.text.contains("第 2 問") || second.text.contains("先前"));
@@ -52,6 +53,29 @@ public final class CliResidentTest {
             ok("compact ok: " + compact.problem(), compact.ok() || compact.exitCode == 0);
             ok("compact mentions compacted or compact",
                     compact.text.toLowerCase().contains("compact") || compact.text.contains("壓縮"));
+
+            // Restart / reaper / dead process: a new process reloads the saved session.
+            long e0 = System.nanoTime();
+            CliResident.end(player);
+            long endMs = (System.nanoTime() - e0) / 1_000_000;
+            ok("end() returns immediately (" + endMs + " ms)", endMs < 100);
+            CliBackend.Result reloaded = CliResident.ask(player, cli, "grok",
+                    "第三問：還記得嗎？", List.of(), progress, first.sessionId);
+            ok("reload ok: " + reloaded.problem(), reloaded.ok());
+            ok("reload keeps session id", first.sessionId.equals(reloaded.sessionId));
+            ok("reload did not replay old answers into the new one", !reloaded.text.contains("第 1 問】") || reloaded.text.indexOf("【模擬 Grok") == reloaded.text.lastIndexOf("【模擬 Grok"));
+
+            CliResident.end(player);
+            CliBackend.Result miss = CliResident.ask(player, cli, "grok",
+                    "續問", List.of(), progress, "00000000-dead-beef-0000-000000000000");
+            ok("unknown session -> resume miss", !miss.ok() && CliBackend.isResumeMiss(miss));
+            CliBackend.Result retry = CliResident.ask(player, cli, "grok",
+                    "續問（重送完整 prompt）", List.of(), progress, null);
+            ok("retry after resume miss ok: " + retry.problem(), retry.ok());
+
+            StringBuilder note = new StringBuilder("問題\n【玩家這次附上的圖片】共 1 張，請直接查看檔案後再回答。\n- /w/uploads/a.jpg (image/jpeg, 1x1)\n尾巴");
+            CliResident.rewriteImageNote(note, 1);
+            ok("image note rewritten (no read_file path)", !note.toString().contains("/w/uploads") && note.toString().contains("不要再用 read_file") && note.toString().endsWith("尾巴"));
 
             CliResident.end(player);
             ok("ended process is not live", !CliResident.isLive(player));

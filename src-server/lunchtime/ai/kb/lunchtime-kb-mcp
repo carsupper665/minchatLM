@@ -256,9 +256,19 @@ def call(name: str, args: dict | None) -> dict:
     return {"ok": False, "error": f"unknown tool: {name}"}
 
 
+# MCP stdio transport is newline-delimited JSON (one message per line, no embedded newlines).
+# 2.6.3: we used to always answer with LSP "Content-Length" framing, which MCP clients (grok,
+# claude) never parse, so the server stayed "connecting" forever and KB tools never appeared.
+# Mirror the framing the client used; NDJSON is the default.
+_LSP = False
+
+
 def write_rpc(obj: dict):
     data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
-    sys.stdout.buffer.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii") + data)
+    if _LSP:
+        sys.stdout.buffer.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii") + data)
+    else:
+        sys.stdout.buffer.write(data + b"\n")
     sys.stdout.buffer.flush()
 
 
@@ -270,8 +280,12 @@ def read_rpc():
     line = sys.stdin.buffer.readline()
     if not line:
         return None
+    if not line.strip():
+        return read_rpc()
     if line.lstrip().startswith(b"{"):
         return json.loads(line.decode("utf-8"))
+    global _LSP
+    _LSP = True
     header += line
     while True:
         line = sys.stdin.buffer.readline()

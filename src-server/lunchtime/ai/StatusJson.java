@@ -67,7 +67,8 @@ public final class StatusJson {
         o.addProperty("maxImagesPerAsk", cfg.maxImagesPerAsk);
         o.addProperty("queue", AskService.queueSize());
         o.addProperty("fallback", s.lastUsedLocalFallback);
-        CliResolver.Resolved cli = CliResolver.resolveEx(cfg);
+        CliResolver.Resolved cli = CliResolver.cached(cfg); // 2.6.3: never spawns on the main thread
+        o.addProperty("cliPending", cli == null && CliResolver.pending(cfg));
         String kind = CliResolver.kindOf(cfg, cli);
         o.addProperty("backend", kind);
         o.addProperty("backendConfig", cfg.backend == null ? "" : cfg.backend);
@@ -76,7 +77,9 @@ public final class StatusJson {
         o.addProperty("wslVia", cli != null && cli.viaWsl);
         o.addProperty("cliFound", cli != null && cli.usable());
         o.addProperty("cliPath", cli == null ? "" : cli.toString());
-        o.addProperty("knowledge", KnowledgeBase.status());
+        String toolNote = McpSupport.toolStatus();
+        o.addProperty("knowledge", KnowledgeBase.status() + (toolNote.isEmpty() ? "" : "；" + toolNote));
+        o.addProperty("kbToolsOk", toolNote.isEmpty());
         o.addProperty("structures", lunchtime.ai.locate.StructureService.statusLine());
         o.addProperty("playerName", s.playerName);
         o.addProperty("canEditSettings", player.canEdit());

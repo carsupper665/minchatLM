@@ -53,6 +53,10 @@ public final class WindowsClipboard {
     }
 
     public static List<BufferedImage> getImages() {
+        return getImages(true);
+    }
+
+    public static List<BufferedImage> getImages(boolean allowPowershell) {
         List<BufferedImage> out = new ArrayList<>();
         if (!isWindows()) return out;
         try {
@@ -60,7 +64,7 @@ public final class WindowsClipboard {
         } catch (Throwable t) {
             log("win32 images failed: " + t);
         }
-        if (out.isEmpty()) {
+        if (out.isEmpty() && allowPowershell) {
             try {
                 BufferedImage ps = powershellImage();
                 if (ps != null) out.add(ps);

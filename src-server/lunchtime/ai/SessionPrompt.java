@@ -61,6 +61,8 @@ public final class SessionPrompt {
                 + "請用工具查這個包裡的事實，不要靠訓練記憶猜配方："
                 + "search_items、get_item、get_recipe（以該物品為產物的配方）、get_usage（當材料的用法）、"
                 + "search_docs、get_doc。工具回傳的【遊戲內實際配方】與文件請優先採用，用到時標出「來源」。"
+                + "這些工具來自 MCP 伺服器 lunchtime_kb（或 lunchtime_kb_acp）；若工具清單裡看不到，先用 search_tool 搜尋「lunchtime kb」，再用 use_tool 呼叫。"
+                + "不要使用 ask_user_question 或 plan mode，玩家無法在遊戲裡回答。"
                 + "資料不足或工具找不到時，請直說不知道或不确定，不要編造。\n"
                 + "問到某種結構在哪（村莊、沼澤小屋／女巫小屋、地獄要塞、堡壘遺蹟、要塞、林地府邸…）時，呼叫 locate_structure："
                 + "query 直接用玩家的說法；以玩家目前位置為起點時不要帶座標（工具會自動用提問玩家的維度與座標），玩家指定別的起點才帶 from_x／from_z／dimension；"

@@ -52,7 +52,67 @@ public final class CliResolver {
         return r == null || !r.usable() || r.viaWsl ? (r == null ? null : r.path) : r.path;
     }
 
+    /* 2.6.3: resolveEx may spawn bash/wsl ("which"), so game main threads use cached(). */
+    private static final class Cache {
+        final String key; final Resolved value; final long at;
+        Cache(String key, Resolved value, long at) { this.key = key; this.value = value; this.at = at; }
+    }
+    private static volatile Cache CACHE;
+    private static final java.util.concurrent.atomic.AtomicBoolean RESOLVING = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.concurrent.ExecutorService RESOLVER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "lunchtime-ai-cli-resolve");
+        t.setDaemon(true);
+        return t;
+    });
+
+    static String cacheKey(AiConfig c) {
+        return c == null ? "" : (c.backend + "|" + c.cliPath + "|" + c.useWsl + "|" + c.wslDistro);
+    }
+
+    /** True while a background resolve for the current config has not finished yet. */
+    public static boolean pending(AiConfig config) {
+        Cache c = CACHE;
+        return config != null && (c == null || !c.key.equals(cacheKey(config)));
+    }
+
+    /**
+     * Never spawns a process on the calling thread. Returns the last result for this config
+     * (refreshing in the background when stale or missing); null while the first lookup runs.
+     */
+    public static Resolved cached(AiConfig config) {
+        if (config == null) return null;
+        String key = cacheKey(config);
+        Cache c = CACHE;
+        long now = System.currentTimeMillis();
+        if (c != null && c.key.equals(key)) {
+            boolean stale = (c.value == null || !c.value.usable()) ? now - c.at > 30_000 : now - c.at > 300_000;
+            if (stale) warmAsync(config);
+            return c.value;
+        }
+        warmAsync(config);
+        return null;
+    }
+
+    public static void warmAsync(AiConfig config) {
+        if (config == null || !RESOLVING.compareAndSet(false, true)) return;
+        RESOLVER.execute(() -> {
+            try {
+                Resolved r = resolveEx(config);
+                // 2.6.3: warm the resident-CLI probe too, so the first ask does not wait for it.
+                if (r != null && r.usable()) CliResident.probeAsync(r, kindOf(config, r));
+            }
+            catch (Exception e) { LunchtimeAi.LOGGER.debug("[lunchtime-ai] cli resolve failed: {}", e.toString()); }
+            finally { RESOLVING.set(false); }
+        });
+    }
+
     public static Resolved resolveEx(AiConfig config) {
+        Resolved r = resolveUncached(config);
+        if (config != null) CACHE = new Cache(cacheKey(config), r, System.currentTimeMillis());
+        return r;
+    }
+
+    private static Resolved resolveUncached(AiConfig config) {
         if (config == null) {
             return null;
         }

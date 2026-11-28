@@ -47,10 +47,15 @@ public final class ClipboardImages {
     }
 
     public static List<BufferedImage> getImages() {
+        return getImages(true);
+    }
+
+    /** Call off the Render thread. {@code allowPowershell}: spawn the Windows fallback (≤10 s). */
+    public static List<BufferedImage> getImages(boolean allowPowershell) {
         List<BufferedImage> out = new ArrayList<>();
         try {
             if (WindowsClipboard.isWindows()) {
-                out.addAll(WindowsClipboard.getImages());
+                out.addAll(WindowsClipboard.getImages(allowPowershell));
                 if (!out.isEmpty()) return out;
             }
             if (awtSafe()) readAwtImages(out);
@@ -164,11 +169,15 @@ public final class ClipboardImages {
     }
 
     public static List<ClientState.Attachment> asAttachments(String baseName) {
+        return asAttachments(baseName, true);
+    }
+
+    public static List<ClientState.Attachment> asAttachments(String baseName, boolean allowPowershell) {
         List<ClientState.Attachment> out = new ArrayList<>();
         String base = baseName == null || baseName.isBlank() ? "clipboard.png" : baseName;
         if (!base.toLowerCase(Locale.ROOT).endsWith(".png")) base = base + ".png";
         int i = 0;
-        for (BufferedImage img : getImages()) {
+        for (BufferedImage img : getImages(allowPowershell)) {
             i++;
             String name = i == 1 ? base : base.substring(0, base.length() - 4) + "-" + i + ".png";
             ClientState.Attachment a = ClientImages.compress(img, name);

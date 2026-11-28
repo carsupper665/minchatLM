@@ -83,9 +83,18 @@ public final class AiDispatch {
             return;
         }
         if (p.kind == AiC2S.IMAGE_CHUNK) {
-            ImageInbox.Assembly a = ImageInbox.put(
-                    peer.uuid(), p.requestId, p.imageSlot,
-                    p.chunkIndex, p.chunkTotal, p.mime, p.data);
+            ImageInbox.Assembly a;
+            try {
+                a = ImageInbox.put(peer.uuid(), p.requestId, p.imageSlot,
+                        p.chunkIndex, p.chunkTotal, p.mime, p.data);
+            } catch (IllegalArgumentException e) {
+                // 2.6.3 review D: tell the player which request failed instead of throwing.
+                ImageInbox.clear(peer.uuid(), p.requestId);
+                String msg = "too many images in flight".equals(e.getMessage()) ? "同時上傳的圖片太多，請等前一則送完再試。"
+                        : "chunk too large".equals(e.getMessage()) ? "圖片分段太大（版本不符？）。" : "圖片上傳失敗：" + e.getMessage();
+                peer.send(AiS2C.error(p.requestId, msg));
+                return;
+            }
             if (a.complete()) {
                 LunchtimeAi.LOGGER.info("[lunchtime-ai] image complete player={} req={} slot={}",
                         peer.name(), p.requestId, p.imageSlot);
@@ -94,28 +103,27 @@ public final class AiDispatch {
         }
         if (p.kind == AiC2S.ASK) {
             int imageCount = Math.max(0, p.chunkIndex); // ask() stores imageCount in chunkIndex
-            List<Pictures.Saved> saved = new ArrayList<>();
+            // 2.6.3: this runs on the Render thread (local mode) or the server thread. Only collect
+            // the received bytes here; decoding/scaling/JPEG/file writes happen on the AI worker.
+            List<AskService.RawImage> raws = new ArrayList<>();
             UUID id = peer.uuid();
             Path dir = AiConfig.get().workDir().resolve("uploads").resolve(id.toString());
             for (int slot = 0; slot < imageCount; slot++) {
                 ImageInbox.Assembly a = ImageInbox.get(id, p.requestId, slot);
                 if (a == null || !a.complete()) {
                     peer.send(AiS2C.error(p.requestId, "圖片尚未傳完（第 " + (slot + 1) + " 張）。"));
+                    ImageInbox.clear(id, p.requestId);
                     return;
                 }
-                byte[] raw = a.concat();
-                Pictures.Saved one = Pictures.compressAndSave(raw, a.mime,
-                        dir.resolve("r" + p.requestId + "-i" + slot + "-" + System.currentTimeMillis()));
-                LunchtimeAi.LOGGER.info("[lunchtime-ai] saved image {} ({} bytes, {}x{}, {})",
-                        one.path, one.bytes, one.width, one.height, one.mime);
-                saved.add(one);
+                raws.add(new AskService.RawImage(a.concat(), a.mime,
+                        dir.resolve("r" + p.requestId + "-i" + slot + "-" + System.currentTimeMillis())));
             }
             ImageInbox.clear(id, p.requestId);
             String recipeCtx = "";
             if (p.data != null && p.data.length > 0) {
                 recipeCtx = new String(p.data, StandardCharsets.UTF_8);
             }
-            AskService.ask(peer, p.text, saved, p.requestId, false, recipeCtx);
+            AskService.ask(peer, p.text, List.of(), raws, p.requestId, false, recipeCtx);
         }
     }
 }

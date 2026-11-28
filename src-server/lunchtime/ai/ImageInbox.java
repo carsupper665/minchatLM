@@ -56,6 +56,13 @@ public final class ImageInbox {
             throw new IllegalArgumentException("chunk too large");
         }
         String k = key(player, requestId, imageSlot);
+        if (!MAP.containsKey(k)) {
+            // 2.6.3: bound memory per player (8 images × 256 chunks max in flight).
+            evictOld();
+            String prefix = player + ":";
+            long mine = MAP.keySet().stream().filter(x -> x.startsWith(prefix)).count();
+            if (mine >= 8) throw new IllegalArgumentException("too many images in flight");
+        }
         Assembly a = MAP.compute(k, (kk, old) -> {
             if (old == null || old.total != total) return new Assembly(total, mime);
             return old;

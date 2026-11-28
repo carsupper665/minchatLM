@@ -16,6 +16,8 @@ public final class StreamEvents {
         void think(String delta);
         void answer(String delta);
         void tool(String line);
+        /** 2.6.3: text streamed before a tool call was narration, not the answer; clear it in the UI. */
+        default void answerReset() {}
     }
 
     public static final class Acc {

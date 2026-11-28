@@ -14,57 +14,56 @@ import javax.imageio.ImageWriter;
 import javax.imageio.stream.ImageOutputStream;
 
 public final class ClientImages {
-    public static final int MAX_EDGE = 1280;
-    public static final int MAX_BYTES = 1_200_000;
+    /** 2.6.3: originals are sent as-is; see {@link lunchtime.ai.net.ImageFit} for how the limit was measured. */
+    public static final int MAX_BYTES = lunchtime.ai.net.ImageFit.MAX_BYTES;
 
     private ClientImages() {}
 
+    /** min(transport/grok cap, the server's maxImageBytes when the status JSON carries one). */
+    public static int limit() {
+        int lim = MAX_BYTES;
+        try {
+            com.google.gson.JsonObject o = com.google.gson.JsonParser.parseString(ClientState.statusJson).getAsJsonObject();
+            if (o.has("maxImageBytes")) {
+                int srv = o.get("maxImageBytes").getAsInt();
+                if (srv > 0) lim = Math.min(lim, srv);
+            }
+        } catch (Throwable ignored) {}
+        return lim;
+    }
+
+    /** Screenshot / file: original bytes unless over {@link #limit()}. */
     public static ClientState.Attachment fromFile(Path path) {
         try {
-            BufferedImage img = ImageIO.read(path.toFile());
-            if (img == null) return null;
-            return compress(img, path.getFileName().toString());
+            byte[] raw = Files.readAllBytes(path);
+            lunchtime.ai.net.ImageFit.Result r = lunchtime.ai.net.ImageFit.fit(raw, limit());
+            return attachment(r, path.getFileName().toString());
         } catch (Exception e) {
             LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] read shot failed: {}", e.toString());
             return null;
         }
     }
 
+    /** Clipboard bitmap: lossless PNG unless over {@link #limit()}, then JPEG/scaled to just fit. */
     public static ClientState.Attachment compress(BufferedImage src, String name) {
         try {
-            BufferedImage img = src;
-            int w = img.getWidth();
-            int h = img.getHeight();
-            if (w > MAX_EDGE || h > MAX_EDGE) {
-                double s = Math.min(MAX_EDGE / (double) w, MAX_EDGE / (double) h);
-                int nw = Math.max(1, (int) Math.round(w * s));
-                int nh = Math.max(1, (int) Math.round(h * s));
-                BufferedImage scaled = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB);
-                Graphics2D g = scaled.createGraphics();
-                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-                g.setColor(Color.WHITE);
-                g.fillRect(0, 0, nw, nh);
-                g.drawImage(img, 0, 0, nw, nh, null);
-                g.dispose();
-                img = scaled;
-            }
-            byte[] jpeg = jpeg(img, 0.85f);
-            if (jpeg.length > MAX_BYTES) jpeg = jpeg(img, 0.6f);
-            if (jpeg.length > MAX_BYTES) {
-                LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] image still too large: {}", jpeg.length);
-                return null;
-            }
-            String outName = name;
-            if (outName == null || outName.isBlank()) outName = "paste.jpg";
-            if (!outName.toLowerCase().endsWith(".jpg") && !outName.toLowerCase().endsWith(".jpeg")) {
-                int dot = outName.lastIndexOf('.');
-                outName = (dot > 0 ? outName.substring(0, dot) : outName) + ".jpg";
-            }
-            return new ClientState.Attachment(outName, "image/jpeg", jpeg);
+            return attachment(lunchtime.ai.net.ImageFit.fitImage(src, limit()), name);
         } catch (Exception e) {
-            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] compress failed: {}", e.toString());
+            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] image encode failed: {}", e.toString());
             return null;
         }
+    }
+
+    static ClientState.Attachment attachment(lunchtime.ai.net.ImageFit.Result r, String name) {
+        String outName = name == null || name.isBlank() ? "paste." + r.ext : name;
+        int dot = outName.lastIndexOf('.');
+        outName = (dot > 0 ? outName.substring(0, dot) : outName) + "." + r.ext;
+        ClientState.Attachment a = new ClientState.Attachment(outName, r.mime, r.data);
+        a.note = r.note();
+        if (a.note != null) {
+            LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] {} ({} -> {} bytes)", a.note, r.originalBytes, r.data.length);
+        }
+        return a;
     }
 
     static byte[] jpeg(BufferedImage img, float q) throws Exception {

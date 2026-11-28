@@ -81,7 +81,7 @@ public final class ConfigService {
             }
         }
         o.add("onlinePlayers", online);
-        CliResolver.Resolved resolved = CliResolver.resolveEx(c);
+        CliResolver.Resolved resolved = CliResolver.cached(c);
         o.addProperty("resolvedCli", resolved == null || !resolved.usable() ? "" : resolved.toString());
         return GSON.toJson(o);
     }

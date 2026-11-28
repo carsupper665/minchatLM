@@ -21,12 +21,21 @@ public final class ClientEvents {
     public static void init() {
         if (inited) return;
         inited = true;
+        // 2.6.3: loading the bundled CJK fonts took ~1.3 s on the Render thread at the first F7.
+        Thread fonts = new Thread(UiFonts::ensure, "lunchtime-ai-fonts");
+        fonts.setDaemon(true);
+        fonts.start();
         NeoForge.EVENT_BUS.addListener(ClientEvents::onTick);
         NeoForge.EVENT_BUS.addListener(ClientEvents::onKey);
         NeoForge.EVENT_BUS.addListener(ClientEvents::onLoggingIn);
         NeoForge.EVENT_BUS.addListener(ClientEvents::onLoggingOut);
         NeoForge.EVENT_BUS.addListener(ClientEvents::onRecipes);
         NeoForge.EVENT_BUS.addListener(LocalStructures::register);
+        if (lunchtime.ai.Watchdog.enabled()) {
+            lunchtime.ai.Watchdog.setOutput(Minecraft.getInstance().gameDirectory.toPath());
+            NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.RenderFrameEvent.Pre e) ->
+                    lunchtime.ai.Watchdog.beat("Render thread"));
+        }
     }
 
     public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {

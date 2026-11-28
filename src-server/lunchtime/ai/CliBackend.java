@@ -200,7 +200,7 @@ public final class CliBackend {
         }
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
         if (player != null && CliResident.supported(cli, kind)) {
-            return CliResident.ask(player, cli, kind, prompt, images, progress);
+            return CliResident.ask(player, cli, kind, prompt, images, progress, resumeSessionId);
         }
         return invoke(cli, kind, prompt, resumeSessionId, images, false, progress);
     }
@@ -226,7 +226,7 @@ public final class CliBackend {
         }
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
         if (player != null && CliResident.supported(cli, kind)) {
-            Result live = CliResident.compact(player, cli, kind);
+            Result live = CliResident.compact(player, cli, kind, resumeSessionId);
             if (live.ok() || live.exitCode == 0) return live;
             LunchtimeAi.LOGGER.warn("[lunchtime-ai] resident compact failed: {}", live.problem());
             // fall through to spawn / 2.5.8 fallback
@@ -384,16 +384,10 @@ public final class CliBackend {
                 c.add("--image");
                 c.add(img.path.toAbsolutePath().normalize().toString());
             }
-        } else {
-            // Grok 1.0.92: `--resume` cannot be used with `--add-dir`. On a resumed
-            // spawn we only mention the path in the prompt (the preferred path is the
-            // resident ACP process, which accepts image content blocks).
-            Path dir = images.get(0).path == null ? null : images.get(0).path.getParent();
-            if (dir != null && (resume == null || resume.isBlank())) {
-                c.add("--add-dir");
-                c.add(dir.toAbsolutePath().normalize().toString());
-            }
         }
+        // 2.6.3: no --add-dir. Grok 1.0.92 refuses it in an untrusted folder ("additionalDirectories
+        // is not supported: a session works only in its cwd") and mutexes it with --resume. The
+        // uploads live under the work dir (cwd), so read_file reaches them without it.
         return c;
     }
 
@@ -552,6 +546,12 @@ public final class CliBackend {
         }
     }
 
+    /** Model + effort flags for {@code grok agent} (same config as the spawn path). */
+    static void addModelEffort(List<String> c, String kind) {
+        addModel(c, "-m");
+        addEffort(c, kind);
+    }
+
     private static void addModel(List<String> c, String flag) {
         String model = AiConfig.get().model;
         if (model != null && !model.isBlank()) {
@@ -599,6 +599,15 @@ public final class CliBackend {
                 builder.directory(work.toFile());
             }
             WslSupport.enrichPath(builder, cli.path, AiConfig.get());
+            if ("grok".equals(kind)) {
+                // 2.6.3: grok skips repo-local MCP servers (our KB tools) in a folder the user never
+                // trusted. Lift the gate for this process only; nothing is written to ~/.grok.
+                builder.environment().put("GROK_FOLDER_TRUST", "0");
+                if (cli.viaWsl) {
+                    String wslenv = builder.environment().getOrDefault("WSLENV", "");
+                    if (!wslenv.contains("GROK_FOLDER_TRUST")) builder.environment().put("WSLENV", (wslenv.isBlank() ? "" : wslenv + ":") + "GROK_FOLDER_TRUST/u");
+                }
+            }
             // 2.6.1: lets lunchtime-kb-mcp tag tool calls with the in-flight ask (if the CLI passes env down).
             String askId = ActiveAsk.currentId();
             if (!askId.isEmpty()) {
@@ -610,21 +619,28 @@ public final class CliBackend {
             }
             builder.redirectInput(ProcessBuilder.Redirect.PIPE);
             process = builder.start();
-            try (OutputStream in = process.getOutputStream()) {
-                if (stdinFile != null && Files.isRegularFile(stdinFile)) {
-                    Files.copy(stdinFile, in);
-                }
-            }
             if (progress != null) progress.stage("正在啟動 " + CliResolver.labelOf(kind) + "…");
             StringBuilder outBuf = new StringBuilder();
             StringBuilder errBuf = new StringBuilder();
             StreamEvents.Acc acc = new StreamEvents.Acc();
+            // 2.6.3: readers first, then feed stdin on its own thread. Writing a large prompt
+            // before anyone drains stdout/stderr could deadlock once both pipes fill up.
             Thread tOut = slurp(process.getInputStream(), outBuf, line -> {
                 StreamEvents.applyLine(kind, line, acc, progress);
             });
             Thread tErr = slurp(process.getErrorStream(), errBuf, null);
             tOut.start();
             tErr.start();
+            final Process proc = process;
+            final Path stdinSrc = stdinFile;
+            Thread tIn = new Thread(() -> {
+                try (OutputStream in = proc.getOutputStream()) {
+                    if (stdinSrc != null && Files.isRegularFile(stdinSrc)) Files.copy(stdinSrc, in);
+                } catch (IOException ignored) {
+                }
+            }, "lunchtime-ai-stdin");
+            tIn.setDaemon(true);
+            tIn.start();
             int waitSec = TIMEOUT_OVERRIDE.get() != null ? TIMEOUT_OVERRIDE.get()
                     : Math.max(15, AiConfig.get().timeoutSeconds);
             boolean finished = process.waitFor(waitSec, TimeUnit.SECONDS);

@@ -21,6 +21,9 @@ public final class Pictures {
         public final int width;
         public final int height;
         public final int bytes;
+        /** 2.6.3: true when the original was over the limit and re-encoded. */
+        public boolean compressed;
+        public String note;
         public Saved(Path path, String mime, int width, int height, int bytes) {
             this.path = path;
             this.mime = mime;
@@ -32,58 +35,60 @@ public final class Pictures {
 
     private Pictures() {}
 
+    /** Effective per-image limit: min(transport/grok cap, admin maxImageBytes). See {@link lunchtime.ai.net.ImageFit}. */
+    public static int limit() {
+        int cfg = AiConfig.get().maxImageBytes;
+        return cfg > 0 ? Math.min(cfg, lunchtime.ai.net.ImageFit.MAX_BYTES) : lunchtime.ai.net.ImageFit.MAX_BYTES;
+    }
+
+    /**
+     * 2.6.3: save the original bytes in their own format (PNG stays PNG, no scaling, no JPEG) unless the
+     * image is over {@link #limit()}; only then re-encode to just under it ({@link Saved#compressed}).
+     * Name kept for callers; it no longer always compresses.
+     */
     public static Saved compressAndSave(byte[] raw, String declaredMime, Path destNoExt) throws Exception {
-        BufferedImage img = ImageIO.read(new ByteArrayInputStream(raw));
-        if (img == null) throw new IllegalArgumentException("無法解讀圖片（不是 PNG/JPEG/GIF/WebP）。");
-        int max = AiConfig.get().maxImageDimension;
-        int w = img.getWidth();
-        int h = img.getHeight();
-        if (w > max || h > max) {
-            double s = Math.min(max / (double) w, max / (double) h);
-            int nw = Math.max(1, (int) Math.round(w * s));
-            int nh = Math.max(1, (int) Math.round(h * s));
-            BufferedImage scaled = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB);
-            Graphics2D g = scaled.createGraphics();
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g.drawImage(img, 0, 0, nw, nh, null);
-            g.dispose();
-            img = scaled;
-            w = nw;
-            h = nh;
-        } else if (img.getType() != BufferedImage.TYPE_INT_RGB) {
-            BufferedImage rgb = new BufferedImage(w, h, BufferedImage.TYPE_INT_RGB);
-            Graphics2D g = rgb.createGraphics();
-            g.drawImage(img, 0, 0, w, h, java.awt.Color.WHITE, null);
-            g.dispose();
-            img = rgb;
-        }
-        // Prefer JPEG for photos; keep PNG if source was mostly graphics and small.
-        boolean wantPng = declaredMime != null && declaredMime.toLowerCase(Locale.ROOT).contains("png") && raw.length < 200_000;
-        Path dest;
-        String mime;
-        byte[] out;
-        if (wantPng) {
-            dest = Path.of(destNoExt.toString() + ".png");
-            mime = "image/png";
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            ImageIO.write(img, "png", bos);
-            out = bos.toByteArray();
-        } else {
-            dest = Path.of(destNoExt.toString() + ".jpg");
-            mime = "image/jpeg";
-            out = jpeg(img, 0.85f);
-        }
-        if (out.length > AiConfig.get().maxImageBytes) {
-            out = jpeg(img, 0.65f);
-            dest = Path.of(destNoExt.toString() + ".jpg");
-            mime = "image/jpeg";
-        }
-        if (out.length > AiConfig.get().maxImageBytes) {
-            throw new IllegalArgumentException("壓縮後圖片仍超過上限 " + AiConfig.get().maxImageBytes + " bytes。");
-        }
+        lunchtime.ai.net.ImageFit.Result r = lunchtime.ai.net.ImageFit.fit(raw, limit());
+        Path dest = Path.of(destNoExt.toString() + "." + r.ext);
         Files.createDirectories(dest.getParent());
-        Files.write(dest, out);
-        return new Saved(dest, mime, w, h, out.length);
+        Files.write(dest, r.data);
+        Saved s = new Saved(dest, r.mime, r.width, r.height, r.data.length);
+        s.compressed = r.compressed;
+        s.note = r.note();
+        return s;
+    }
+
+    /** Re-encode an already-compressed image as JPEG at most {@code maxBytes} (null if impossible). */
+    public static byte[] shrinkJpeg(byte[] raw, int maxBytes) throws Exception {
+        BufferedImage img = ImageIO.read(new ByteArrayInputStream(raw));
+        if (img == null) return null;
+        if (img.getType() != BufferedImage.TYPE_INT_RGB) img = scale(img, img.getWidth(), img.getHeight());
+        return shrinkLoop(new BufferedImage[] {img}, maxBytes);
+    }
+
+    /** Lower quality, then scale down by 0.75 steps; holder[0] receives the final image. */
+    static byte[] shrinkLoop(BufferedImage[] holder, int maxBytes) throws Exception {
+        BufferedImage img = holder[0];
+        for (int step = 0; step < 8; step++) {
+            for (float q : new float[] {0.8f, 0.65f, 0.5f}) {
+                byte[] out = jpeg(img, q);
+                if (out.length <= maxBytes) { holder[0] = img; return out; }
+            }
+            int nw = Math.max(1, (int) (img.getWidth() * 0.75));
+            int nh = Math.max(1, (int) (img.getHeight() * 0.75));
+            if (nw < 64 || nh < 64) break;
+            img = scale(img, nw, nh);
+        }
+        holder[0] = img;
+        return null;
+    }
+
+    private static BufferedImage scale(BufferedImage src, int nw, int nh) {
+        BufferedImage dst = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = dst.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g.drawImage(src, 0, 0, nw, nh, java.awt.Color.WHITE, null);
+        g.dispose();
+        return dst;
     }
 
     static byte[] jpeg(BufferedImage img, float quality) throws Exception {

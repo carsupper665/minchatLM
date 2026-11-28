@@ -173,7 +173,10 @@ public final class ClientNet {
                 default -> {}
             }
             if (Minecraft.getInstance().screen instanceof AdvisorScreen screen) {
-                screen.onData();
+                // 2.6.3: streaming deltas no longer trigger a full relayout per packet;
+                // render() relayouts once per frame when the content hash changes.
+                if (payload.kind == AiS2C.PROGRESS) screen.onStreamData();
+                else screen.onData();
             }
         }
     }

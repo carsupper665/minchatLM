@@ -343,7 +343,46 @@ def acp_stdio():
     dump_invocation("", 0, {"mode": "agent-stdio"})
     log("ACP stdio start")
     session = {"id": "", "messages": [], "compacted": 0, "usage": 0}
-    for raw in sys.stdin:
+    # Realism knobs (2.6.3 freeze repro). All off by default.
+    slow = int(os.environ.get("MOCK_ACP_SLOW_STDIN", "0") or 0)          # bytes per 50 ms
+    img_delay = float(os.environ.get("MOCK_ACP_IMAGE_DELAY", "0") or 0)  # seconds
+    n_think = int(os.environ.get("MOCK_ACP_THOUGHT_CHUNKS", "0") or 0)
+    n_answer = int(os.environ.get("MOCK_ACP_ANSWER_CHUNKS", "0") or 0)
+    ask_perm = os.environ.get("MOCK_ACP_PERMISSION", "") == "1"
+    fd = sys.stdin.fileno()
+    buf = bytearray()
+    def lines():
+        while True:
+            nl = buf.find(b"\n")
+            if nl >= 0:
+                line = bytes(buf[:nl]); del buf[:nl + 1]
+                yield line.decode("utf-8", "replace")
+                continue
+            chunk = os.read(fd, slow if slow > 0 else 1 << 20)
+            if not chunk:
+                if buf:
+                    line = bytes(buf); buf.clear(); yield line.decode("utf-8", "replace")
+                return
+            buf.extend(chunk)
+            if slow > 0:
+                time.sleep(0.05)
+    pending_replies = {}
+    line_iter = lines()
+    def wait_reply(rid, timeout):
+        # read stdin until the client answers our request id (or timeout / EOF)
+        t0 = time.time()
+        for raw2 in line_iter:
+            try:
+                m2 = json.loads(raw2)
+            except Exception:
+                continue
+            if m2.get("id") == rid and "method" not in m2:
+                return m2
+            pending_replies.setdefault("_queued", []).append(m2)
+            if time.time() - t0 > timeout:
+                return None
+        return None
+    for raw in line_iter:
         line = raw.strip()
         if not line:
             continue
@@ -368,7 +407,11 @@ def acp_stdio():
             sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": method, "params": params}, ensure_ascii=False) + "\n")
             sys.stdout.flush()
         if method == "initialize":
-            reply({"protocolVersion": 1, "serverInfo": {"name": "mock-grok", "version": "2.6.2"},
+            # Same shape as grok 1.0.92 (agentCapabilities.promptCapabilities.image=true).
+            no_img = os.environ.get("MOCK_ACP_NO_IMAGE", "") == "1"
+            reply({"protocolVersion": 1, "serverInfo": {"name": "mock-grok", "version": "2.6.3"},
+                   "agentCapabilities": {"loadSession": True,
+                                         "promptCapabilities": {"image": not no_img, "audio": False, "embeddedContext": True}},
                    "capabilities": {"loadSession": True}})
         elif method == "session/new":
             sid = str(uuid.uuid4())
@@ -384,7 +427,7 @@ def acp_stdio():
             else:
                 session.clear(); session.update(st)
                 reply({"sessionId": session["id"]})
-        elif method == "x.ai/compact_conversation":
+        elif method == "_x.ai/compact_conversation":  # real grok name (x.ai/... without "_" is -32601)
             session["messages"] = [{"role": "system", "content": "（已 compact 的摘要）"}]
             session["compacted"] = session.get("compacted", 0) + 1
             session["usage"] = 200
@@ -402,6 +445,32 @@ def acp_stdio():
                 elif b.get("type") == "image":
                     n_img += 1
             text = "\n".join(parts).strip()
+            log(f"ACP prompt text_len={len(text)} images={n_img} raw_line={len(line)}")
+            if n_img and img_delay > 0:
+                time.sleep(img_delay)
+            if ask_perm:
+                notify("session/update", {"sessionId": session["id"], "update": {"sessionUpdate": "tool_call",
+                       "toolCallId": "t1", "title": "read_image", "status": "pending"}})
+                rid = 9000 + len(session["messages"])
+                sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission",
+                    "params": {"sessionId": session["id"], "toolCall": {"toolCallId": "t1", "title": "read_image"},
+                               "options": [{"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
+                                           {"optionId": "reject_once", "name": "Reject", "kind": "reject_once"}]}}) + "\n")
+                sys.stdout.flush()
+                ans = wait_reply(rid, 30)
+                log(f"ACP permission reply={json.dumps(ans)[:200] if ans else None}")
+            if os.environ.get("MOCK_ACP_ASK", "") == "1":
+                # grok's built-in ask_user_question tool -> agent->client request (real wire name)
+                rid = 9500 + len(session["messages"])
+                sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": "_x.ai/ask_user_question",
+                    "params": {"sessionId": session["id"], "toolCallId": "call_2",
+                               "questions": [{"question": "哪個版本？", "options": ["A", "B"]}], "mode": "default"}}) + "\n")
+                sys.stdout.flush()
+                ans = wait_reply(rid, 30)
+                log(f"ACP ask_user_question reply={json.dumps(ans)[:200] if ans else None}")
+            for i in range(n_think):
+                notify("session/update", {"sessionId": session["id"], "update": {
+                       "sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "思考" + str(i % 10) + " "}}})
             compact = text == "/compact" or text.startswith("/compact ")
             if compact:
                 session["messages"] = [{"role": "system", "content": "（已 compact 的摘要）"}]
@@ -437,8 +506,11 @@ def acp_stdio():
                 session["usage"] = session.get("usage", 0) + 800
             save(session)
             # stream like grok ACP
-            for i in range(0, len(reply_text), 48):
-                chunk = reply_text[i:i+48]
+            if n_answer > 0 and not compact:
+                reply_text = reply_text + "\n" + "".join("字" + str(i % 10) for i in range(n_answer))
+            step = 2 if n_answer > 0 else 48
+            for i in range(0, len(reply_text), step):
+                chunk = reply_text[i:i+step]
                 notify("session/update", {"sessionId": session["id"],
                        "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": chunk}}})
             reply({"stopReason": "end_turn"})
@@ -457,5 +529,12 @@ if __name__ == "__main__":
         log("MUTEX --resume + --add-dir")
         sys.exit(2)
     if "agent" in argv and "stdio" in argv:
-        sys.exit(acp_stdio())
+        try:
+            sys.exit(acp_stdio())
+        except SystemExit:
+            raise
+        except BaseException:
+            import traceback
+            log("ACP crash: " + traceback.format_exc())
+            raise
     sys.exit(main())

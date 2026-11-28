@@ -58,7 +58,7 @@ public final class GrokArgvTest {
             ok("fixed naive windows split has no 22", !naiveWindowsSplit(cmd).contains("22"));
 
             List<String> legacy = CliBackend.buildGrokAsk(grok, prompt, null, List.of(saved), false);
-            ok("1.0.92 fallback has --add-dir", legacy.contains("--add-dir"));
+            ok("1.0.92 fallback has no --add-dir (2.6.3: refused in untrusted folders)", !legacy.contains("--add-dir"));
             ok("1.0.92 fallback no --image", !legacy.contains("--image"));
             ok("1.0.92 still --prompt-file", legacy.contains("--prompt-file"));
 
@@ -92,7 +92,7 @@ public final class GrokArgvTest {
             ok("resume + image (no --image flag) must not add --add-dir", !resumed.contains("--add-dir"));
             ok("resume still present", resumed.contains("--resume"));
             List<String> first = CliBackend.buildGrokAsk(grok, prompt, null, List.of(saved), false);
-            ok("first turn may use --add-dir", first.contains("--add-dir"));
+            ok("first turn has no --add-dir either (2.6.3)", !first.contains("--add-dir"));
             List<String> claude = CliBackend.buildClaude(
                     new CliResolver.Resolved(Path.of("/usr/bin/claude"), false, "/usr/bin/claude"),
                     "請看圖", "sid-1", List.of(saved), Path.of("/tmp"));

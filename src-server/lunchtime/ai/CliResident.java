@@ -2,8 +2,11 @@ package lunchtime.ai;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Iterator;
 import java.util.List;
@@ -12,6 +15,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * One long-lived CLI process per player so follow-up questions go into the same
@@ -21,25 +25,46 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * <p>Grok 1.0.92: {@code grok agent --always-approve --no-leader stdio} (ACP).
  * Claude: {@code claude acp} when {@code --help} lists it. Codex has no documented
  * persistent non-interactive mode here, so those asks stay on the spawn path.
+ *
+ * <p>2.6.3 threading: {@link #ask} / {@link #compact} run only on the AI worker and hold the
+ * slot's turn lock for one prompt. {@link #end} / {@link #shutdown} are called from game main
+ * threads (logout, /new, 清空, leaving a world) and never take that lock: they unlist the slot and
+ * kill the process, which fails the in-flight request immediately.
  */
 public final class CliResident {
     public static final long IDLE_MS = 15 * 60 * 1000L;
+    /** Raw image bytes sent as one ACP content block (base64 ≈ 1.33×). Larger images are re-encoded. */
+    /** 2.6.3: originals go to grok untouched up to the shared cap (grok ACP measured to accept > 22 MB; see ImageFit). */
+    public static final int MAX_IMAGE_BYTES = lunchtime.ai.net.ImageFit.MAX_BYTES;
 
     private static final class Slot {
         final UUID player;
         final String kind;
         final CliResolver.Resolved cli;
-        Process process;
-        AcpClient acp;
-        String sessionId = "";
-        long lastUsed = System.currentTimeMillis();
-        final Object lock = new Object();
-        StringBuilder _answer;
-        StringBuilder _thinking;
-        StreamEvents.Progress _progress;
+        final String signature;
+        final ReentrantLock turn = new ReentrantLock();
+        volatile AcpClient acp;
+        volatile String sessionId = "";
+        volatile long lastUsed = System.currentTimeMillis();
+        volatile boolean busy;
+        volatile boolean ended;
+        volatile boolean imageOk;
+        /** Session created by us and not prompted yet (AskService will send the full system prompt). */
+        volatile boolean fresh;
+        volatile boolean cancelSent;
+        volatile StringBuilder answer;
+        volatile StringBuilder thinking;
+        volatile StreamEvents.Progress progress;
 
         Slot(UUID player, String kind, CliResolver.Resolved cli) {
             this.player = player; this.kind = kind; this.cli = cli;
+            this.signature = String.join("\u0001", argv(kind, cli));
+        }
+
+        void kill() {
+            ended = true;
+            AcpClient a = acp;
+            if (a != null) a.close(); // non-blocking
         }
     }
 
@@ -49,92 +74,235 @@ public final class CliResident {
 
     private CliResident() {}
 
+    private static final ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<Boolean>> PROBES = new ConcurrentHashMap<>();
+
+    /**
+     * Worker thread only. Grok 1.0.92 lists {@code stdio} only in {@code grok agent --help}
+     * (the top-level help never did, so 2.6.2 never used the resident path on real grok).
+     * The probe runs on its own thread (warmed at server start) and is awaited for at most 6 s.
+     */
     public static boolean supported(CliResolver.Resolved cli, String kind) {
         if (cli == null || !cli.usable() || kind == null) return false;
         String invoke = cli.invoke == null ? "" : cli.invoke.toLowerCase(java.util.Locale.ROOT);
         if ("mock".equals(kind) || invoke.contains("mock")) return true;
-        if ("grok".equals(kind)) return helpMentions(cli, "agent", "stdio");
-        if ("claude".equals(kind)) return helpMentions(cli, "acp");
-        return false;
-    }
-
-    private static boolean helpMentions(CliResolver.Resolved cli, String... needles) {
-        String key = cli.invoke + "\0" + String.join(",", needles);
-        Boolean cached = SUPPORT.get(key);
-        if (cached != null) return cached;
-        boolean ok = false;
+        if (!"grok".equals(kind) && !"claude".equals(kind)) return false;
         try {
-            ProcessBuilder pb = new ProcessBuilder(cli.invoke, "--help");
-            pb.redirectErrorStream(true);
-            Process p = pb.start();
-            String help = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            p.waitFor(5, TimeUnit.SECONDS);
-            String lower = help.toLowerCase(java.util.Locale.ROOT);
-            ok = true;
-            for (String n : needles) if (!lower.contains(n.toLowerCase(java.util.Locale.ROOT))) ok = false;
+            return probeAsync(cli, kind).get(6, TimeUnit.SECONDS);
         } catch (Exception e) {
-            ok = false;
+            LunchtimeAi.LOGGER.info("[lunchtime-ai] resident probe not ready: {}", e.toString());
+            return false;
         }
-        SUPPORT.put(key, ok);
-        return ok;
     }
 
+    /** Any thread; never blocks. */
+    public static java.util.concurrent.CompletableFuture<Boolean> probeAsync(CliResolver.Resolved cli, String kind) {
+        String key = cli.invoke + "\0" + kind + "\0" + cli.viaWsl;
+        java.util.concurrent.CompletableFuture<Boolean> f = PROBES.compute(key, (k, old) -> {
+            // Keep a pending or positive probe; a negative / failed one is retried after 5 min
+            // (first launch on Windows with Defender scanning can exceed the 5 s cap).
+            if (old != null && (!old.isDone() || Boolean.TRUE.equals(old.getNow(false))
+                    || System.currentTimeMillis() - PROBED_AT.getOrDefault(k, 0L) < 300_000)) return old;
+            return java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                List<String> cmd = new ArrayList<>();
+                cmd.add(cli.invoke);
+                if ("grok".equals(kind)) { cmd.add("agent"); cmd.add("--help"); } else cmd.add("--help");
+                if (cli.viaWsl) cmd = WslSupport.wrapForWsl(AiConfig.get(), cmd, AiConfig.get().workDir());
+                String help = runHelp(cmd.toArray(new String[0]), 8000).toLowerCase(java.util.Locale.ROOT);
+                boolean ok = "grok".equals(kind) ? help.contains("stdio") : help.contains("acp");
+                PROBED_AT.put(k, System.currentTimeMillis());
+                LunchtimeAi.LOGGER.info("[lunchtime-ai] resident CLI probe kind={} wsl={} supported={}", kind, cli.viaWsl, ok);
+                return ok;
+            }, PROBE_POOL);
+        });
+        return f;
+    }
+
+    private static final ConcurrentHashMap<String, Long> PROBED_AT = new ConcurrentHashMap<>();
+
+    private static final java.util.concurrent.ExecutorService PROBE_POOL =
+            java.util.concurrent.Executors.newCachedThreadPool(r -> {
+                Thread t = new Thread(r, "lunchtime-ai-cli-probe");
+                t.setDaemon(true);
+                return t;
+            });
+
+    /** {@code cli --help} with a hard deadline: output is slurped on its own thread. */
+    static String runHelp(String[] argv, long timeoutMs) {
+        Process p = null;
+        try {
+            ProcessBuilder pb = new ProcessBuilder(argv);
+            pb.redirectErrorStream(true);
+            pb.redirectInput(ProcessBuilder.Redirect.from(nullFile()));
+            p = pb.start();
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            Process proc = p;
+            Thread slurp = new Thread(() -> {
+                try (InputStream in = proc.getInputStream()) { in.transferTo(buf); } catch (Exception ignored) {}
+            }, "lunchtime-ai-help");
+            slurp.setDaemon(true);
+            slurp.start();
+            if (!p.waitFor(timeoutMs, TimeUnit.MILLISECONDS)) {
+                p.destroyForcibly();
+                return "";
+            }
+            slurp.join(1000);
+            synchronized (buf) { return buf.toString(java.nio.charset.StandardCharsets.UTF_8); }
+        } catch (Exception e) {
+            if (p != null) p.destroyForcibly();
+            return "";
+        }
+    }
+
+    private static java.io.File nullFile() {
+        return new java.io.File(System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win") ? "NUL" : "/dev/null");
+    }
+
+    /** Worker thread only. */
     public static CliBackend.Result ask(UUID player, CliResolver.Resolved cli, String kind,
                                         String prompt, List<Pictures.Saved> images,
                                         StreamEvents.Progress progress) {
+        return ask(player, cli, kind, prompt, images, progress, null);
+    }
+
+    /** Text in a failure that {@link CliBackend#isResumeMiss} recognizes. */
+    static final String RESUME_MISS = "session not found（常駐 CLI 無法載入舊 session，已開新 session）";
+
+    /**
+     * @param resumeId the session AskService believes is current ({@code PlayerSession.grokSessionId});
+     *        null/blank means AskService is sending a first-turn prompt (full system prompt).
+     */
+    public static CliBackend.Result ask(UUID player, CliResolver.Resolved cli, String kind,
+                                        String prompt, List<Pictures.Saved> images,
+                                        StreamEvents.Progress progress, String resumeId) {
         if (player == null) return fail("沒有玩家身分，無法使用常駐 CLI。");
+        startReaper();
+        String sig = String.join("\u0001", argv(kind, cli));
+        Slot slot = SLOTS.compute(player, (u, old) ->
+                old != null && !old.ended && old.kind.equals(kind) && old.signature.equals(sig) ? old : replace(old, u, kind, cli));
+        slot.turn.lock();
         try {
-            Slot slot = ensure(player, cli, kind, progress);
-            synchronized (slot.lock) {
-                if (slot.acp == null || !slot.acp.alive()) {
-                    open(slot, null, progress);
-                }
-                slot.lastUsed = System.currentTimeMillis();
-                return prompt(slot, prompt, images, progress);
-            }
+            slot.busy = true;
+            slot.lastUsed = System.currentTimeMillis();
+            AcpClient a = slot.acp;
+            if (a == null || !a.alive()) open(slot, progress);
+            if (slot.ended) return fail("這段對話已結束（/new、清空或離線）。");
+            if (!ensureSession(slot, resumeId, progress)) return fail(RESUME_MISS);
+            return prompt(slot, prompt, images, progress);
+        } catch (SoftFail sf) {
+            return fail(sf.getMessage()); // the process is fine; keep it (and its context)
         } catch (Exception e) {
             LunchtimeAi.LOGGER.warn("[lunchtime-ai] resident ask failed: {}", e.toString());
-            end(player);
-            return fail(CliBackend.sanitizeError(e.getMessage()));
+            boolean endedByPlayer = slot.ended;
+            SLOTS.remove(player, slot);
+            slot.kill();
+            return fail(endedByPlayer && !(e instanceof java.util.concurrent.TimeoutException)
+                    ? "這段對話已結束（/new、清空或離線），CLI 已停止。"
+                    : CliBackend.sanitizeError(e.getMessage()));
+        } finally {
+            slot.busy = false;
+            slot.lastUsed = System.currentTimeMillis();
+            slot.turn.unlock();
         }
+    }
+
+    private static Slot replace(Slot old, UUID u, String kind, CliResolver.Resolved cli) {
+        if (old != null) old.kill();
+        return new Slot(u, kind, cli);
+    }
+
+    /** A failure that does not mean the process is broken (model error, refusal, cancelled turn). */
+    static final class SoftFail extends Exception {
+        SoftFail(String m) { super(m); }
+    }
+
+    /** Same WSL handling as the spawn path: {@code wsl.exe [-d distro] -e bash -lc 'cd <work> && exec …'}. */
+    static List<String> launchCommand(String kind, CliResolver.Resolved cli, Path work) {
+        List<String> a = argv(kind, cli);
+        return cli != null && cli.viaWsl ? WslSupport.wrapForWsl(AiConfig.get(), a, work) : a;
+    }
+
+    static List<String> argv(String kind, CliResolver.Resolved cli) {
+        List<String> argv = new ArrayList<>();
+        argv.add(cli == null ? "" : cli.invoke);
+        if ("claude".equals(kind)) {
+            argv.add("acp");
+            return argv;
+        }
+        argv.add("agent");
+        argv.add("--always-approve");
+        argv.add("--no-leader");
+        // 2.6.3: the player's model / effort choice (grok agent has -m and --reasoning-effort).
+        if (!"mock".equals(kind)) CliBackend.addModelEffort(argv, "grok");
+        argv.add("stdio");
+        return argv;
     }
 
     public static CliBackend.Result compact(UUID player, CliResolver.Resolved cli, String kind) {
+        return compact(player, cli, kind, null);
+    }
+
+    /**
+     * Worker thread only. After a restart / reap there is no live process: open one and
+     * session/load the player's saved session ({@code resumeId}) first, then compact (review F).
+     */
+    public static CliBackend.Result compact(UUID player, CliResolver.Resolved cli, String kind, String resumeId) {
         if (player == null) return fail("沒有玩家身分，無法 compact。");
+        Slot existing = SLOTS.get(player);
+        boolean live = existing != null && !existing.ended && existing.acp != null && existing.acp.alive()
+                && !existing.sessionId.isBlank();
+        if (!live && (resumeId == null || resumeId.isBlank())) return fail("還沒有常駐 CLI session 可以 compact。");
+        startReaper();
+        String sig = String.join("\u0001", argv(kind, cli));
+        Slot slot = SLOTS.compute(player, (u, old) ->
+                old != null && !old.ended && old.kind.equals(kind) && old.signature.equals(sig) ? old : replace(old, u, kind, cli));
+        slot.turn.lock();
         try {
-            Slot slot = SLOTS.get(player);
-            if (slot == null || slot.acp == null || !slot.acp.alive() || slot.sessionId.isBlank()) {
-                return fail("還沒有常駐 CLI session 可以 compact。");
-            }
-            synchronized (slot.lock) {
-                slot.lastUsed = System.currentTimeMillis();
-                JsonObject params = new JsonObject();
-                params.addProperty("sessionId", slot.sessionId);
-                try {
-                    JsonObject r = slot.acp.request("x.ai/compact_conversation", params, timeoutMs());
-                    return ok(slot, textFrom(r, "已用 CLI 原生 compact 壓縮目前的對話。"), false);
-                } catch (AcpClient.RpcException e) {
-                    LunchtimeAi.LOGGER.info("[lunchtime-ai] x.ai/compact_conversation unavailable, trying /compact: {}", e.getMessage());
+            slot.busy = true;
+            slot.lastUsed = System.currentTimeMillis();
+            if (slot.acp == null || !slot.acp.alive()) open(slot, null);
+            if (slot.sessionId.isBlank() || (resumeId != null && !resumeId.isBlank() && !resumeId.equals(slot.sessionId))) {
+                if (resumeId == null || resumeId.isBlank() || !ensureSession(slot, resumeId, null)) {
+                    return fail("找不到可以 compact 的舊 session（已開新 session）。");
                 }
-                return prompt(slot, "/compact", List.of(), null);
             }
+            AcpClient a = slot.acp;
+            if (a == null || !a.alive() || slot.ended) return fail("CLI 行程已結束。");
+            JsonObject params = new JsonObject();
+            params.addProperty("sessionId", slot.sessionId);
+            try {
+                // ACP extension methods start with "_" (grok: _x.ai/compact_conversation → result {}).
+                JsonObject r = a.request("_x.ai/compact_conversation", params, timeoutMs());
+                return ok(slot, textFrom(r, "已用 CLI 原生 compact 壓縮目前的對話。"), false);
+            } catch (AcpClient.RpcException e) {
+                LunchtimeAi.LOGGER.info("[lunchtime-ai] _x.ai/compact_conversation unavailable, trying /compact: {}", e.getMessage());
+            }
+            return promptTurn(slot, "/compact", List.of(), null, true);
+        } catch (SoftFail sf) {
+            return fail(sf.getMessage());
         } catch (Exception e) {
+            SLOTS.remove(player, slot);
+            slot.kill();
             return fail(CliBackend.sanitizeError(e.getMessage()));
+        } finally {
+            slot.busy = false;
+            slot.lastUsed = System.currentTimeMillis();
+            slot.turn.unlock();
         }
     }
 
+    /** Any thread, never blocks: unlist and kill (the in-flight request fails at once). */
     public static void end(UUID player) {
         if (player == null) return;
         Slot slot = SLOTS.remove(player);
-        if (slot == null) return;
-        synchronized (slot.lock) { closeQuietly(slot); }
+        if (slot != null) slot.kill();
     }
 
+    /** Any thread, never blocks. */
     public static void shutdown() {
         for (Iterator<Map.Entry<UUID, Slot>> it = SLOTS.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<UUID, Slot> e = it.next();
+            Slot s = it.next().getValue();
             it.remove();
-            synchronized (e.getValue().lock) { closeQuietly(e.getValue()); }
+            s.kill();
         }
     }
 
@@ -143,42 +311,28 @@ public final class CliResident {
     public static boolean isLive(UUID player) {
         if (player == null) return false;
         Slot s = SLOTS.get(player);
-        return s != null && s.acp != null && s.acp.alive();
+        AcpClient a = s == null ? null : s.acp;
+        return s != null && !s.ended && a != null && a.alive();
     }
 
-    private static Slot ensure(UUID player, CliResolver.Resolved cli, String kind,
-                               StreamEvents.Progress progress) throws Exception {
-        startReaper();
-        Slot slot = SLOTS.computeIfAbsent(player, u -> new Slot(u, kind, cli));
-        synchronized (slot.lock) {
-            if (slot.acp == null || !slot.acp.alive()) open(slot, slot.sessionId, progress);
-            return slot;
-        }
-    }
-
-    private static void open(Slot slot, String loadId, StreamEvents.Progress progress) throws Exception {
-        closeQuietly(slot);
+    private static void open(Slot slot, StreamEvents.Progress progress) throws Exception {
+        AcpClient old = slot.acp;
+        if (old != null) old.close();
+        slot.acp = null;
+        slot.sessionId = "";
+        slot.fresh = false;
         Path work = AiConfig.get().workDir();
         Files.createDirectories(work);
         try { McpSupport.writeProjectConfig(work); } catch (Exception ignored) {}
-        List<String> argv = new java.util.ArrayList<>();
-        argv.add(slot.cli.invoke);
-        if ("claude".equals(slot.kind)) {
-            argv.add("acp");
-        } else {
-            // grok and mock-grok: `agent --always-approve --no-leader stdio`
-            argv.add("agent");
-            argv.add("--always-approve");
-            argv.add("--no-leader");
-            argv.add("stdio");
-        }
-        ProcessBuilder pb = new ProcessBuilder(argv);
-        pb.directory(work.toFile());
+        ProcessBuilder pb = new ProcessBuilder(launchCommand(slot.kind, slot.cli, work));
+        if (!slot.cli.viaWsl) pb.directory(work.toFile()); // wsl.exe: wrapForWsl does `cd <linux work>`
         pb.redirectError(ProcessBuilder.Redirect.PIPE);
         WslSupport.enrichPath(pb, slot.cli.path, AiConfig.get());
-        slot.process = pb.start();
-        slot.acp = new AcpClient(slot.process, n -> handleNotice(slot, n, progress));
-        if (!slot.process.isAlive()) throw new IllegalStateException("CLI 常駐行程立刻結束了。");
+        if (progress != null) progress.stage("正在啟動常駐 CLI…");
+        Process process = pb.start();
+        AcpClient acp = new AcpClient(process, n -> handleNotice(slot, n));
+        slot.acp = acp;
+        if (slot.ended) { acp.close(); throw new IllegalStateException("對話已結束。"); }
 
         JsonObject init = new JsonObject();
         init.addProperty("protocolVersion", 1);
@@ -193,117 +347,274 @@ public final class CliResident {
         info.addProperty("name", "lunchtime-ai");
         info.addProperty("version", LunchtimeAi.VERSION);
         init.add("clientInfo", info);
-        slot.acp.request("initialize", init, 20_000);
+        JsonObject initResult = acp.request("initialize", init, 20_000);
+        slot.imageOk = imageCapable(initResult);
+        LunchtimeAi.LOGGER.info("[lunchtime-ai] resident CLI up kind={} player={} image={}", slot.kind, slot.player, slot.imageOk);
+    }
 
+    static JsonObject sessionParams(Path work, boolean viaWsl) {
         JsonObject sess = new JsonObject();
-        sess.addProperty("cwd", work.toAbsolutePath().normalize().toString());
-        sess.add("mcpServers", new JsonArray());
+        sess.addProperty("cwd", WslSupport.toCliPath(work, viaWsl));
+        sess.add("mcpServers", McpSupport.acpServers(work, viaWsl));
         JsonObject meta = new JsonObject();
         meta.addProperty("yoloMode", true);
         sess.add("_meta", meta);
-        JsonObject created;
-        if (loadId != null && !loadId.isBlank()) {
-            sess.addProperty("sessionId", loadId);
-            try {
-                created = slot.acp.request("session/load", sess, 20_000);
-            } catch (Exception e) {
-                LunchtimeAi.LOGGER.info("[lunchtime-ai] session/load failed, opening a new one: {}", e.toString());
-                sess.remove("sessionId");
-                created = slot.acp.request("session/new", sess, 20_000);
-            }
-        } else {
-            created = slot.acp.request("session/new", sess, 20_000);
+        return sess;
+    }
+
+    /**
+     * Line the ACP session up with what AskService believes (see {@link #ask} resumeId).
+     * Returns false when the requested session could not be loaded (a fresh one is open instead;
+     * AskService then rebuilds a first-turn prompt and calls again with resumeId=null).
+     */
+    private static boolean ensureSession(Slot slot, String resumeId, StreamEvents.Progress progress) throws Exception {
+        AcpClient acp = slot.acp;
+        Path work = AiConfig.get().workDir();
+        if (resumeId == null || resumeId.isBlank()) {
+            if (slot.fresh && !slot.sessionId.isBlank()) return true;
+            JsonObject created = acp.request("session/new", sessionParams(work, slot.cli.viaWsl), 30_000);
+            slot.sessionId = created.has("sessionId") ? created.get("sessionId").getAsString() : "";
+            slot.fresh = true;
+            LunchtimeAi.LOGGER.info("[lunchtime-ai] resident session/new {} player={}", slot.sessionId, slot.player);
+            return true;
         }
-        if (created.has("sessionId")) slot.sessionId = created.get("sessionId").getAsString();
-        if (slot.sessionId == null) slot.sessionId = "";
-        slot.lastUsed = System.currentTimeMillis();
-        LunchtimeAi.LOGGER.info("[lunchtime-ai] resident CLI up kind={} player={} session={}",
-                slot.kind, slot.player, slot.sessionId.isBlank() ? "-" : slot.sessionId);
+        if (resumeId.equals(slot.sessionId)) return true;
+        // Restart / reaped / died: reload the player's saved session. Replayed history arrives as
+        // session/update while no prompt is running; handleNotice drops it (2.6.3).
+        if (progress != null) progress.stage("正在載入先前的對話…");
+        JsonObject sess = sessionParams(work, slot.cli.viaWsl);
+        sess.addProperty("sessionId", resumeId);
+        try {
+            acp.request("session/load", sess, 60_000);
+            slot.sessionId = resumeId;
+            slot.fresh = false;
+            LunchtimeAi.LOGGER.info("[lunchtime-ai] resident session/load {} player={}", resumeId, slot.player);
+            return true;
+        } catch (AcpClient.RpcException | java.util.concurrent.TimeoutException e) {
+            // A long history can make load slow; never kill the process for it (2.6.3 review E).
+            LunchtimeAi.LOGGER.info("[lunchtime-ai] session/load {} failed ({}), opening a new one", resumeId, e.getMessage());
+            JsonObject created = acp.request("session/new", sessionParams(work, slot.cli.viaWsl), 30_000);
+            slot.sessionId = created.has("sessionId") ? created.get("sessionId").getAsString() : "";
+            slot.fresh = true;
+            return false;
+        }
+    }
+
+    /** ACP: images are allowed only when {@code agentCapabilities.promptCapabilities.image} is true. */
+    static boolean imageCapable(JsonObject initResult) {
+        try {
+            JsonObject pc = initResult.getAsJsonObject("agentCapabilities").getAsJsonObject("promptCapabilities");
+            return pc != null && pc.has("image") && pc.get("image").getAsBoolean();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private static CliBackend.Result prompt(Slot slot, String prompt, List<Pictures.Saved> images,
                                             StreamEvents.Progress progress) throws Exception {
-        if (slot.sessionId == null || slot.sessionId.isBlank()) {
-            open(slot, null, progress);
-        }
-        if (progress != null) progress.stage("正在詢問 AI…");
+        return promptTurn(slot, prompt, images, progress, false);
+    }
+
+    private static CliBackend.Result promptTurn(Slot slot, String prompt, List<Pictures.Saved> images,
+                                                StreamEvents.Progress progress, boolean emptyOk) throws Exception {
+        AcpClient acp = slot.acp;
+        if (acp == null || slot.ended || slot.sessionId.isBlank()) throw new IllegalStateException("CLI 行程已結束。");
+        List<String> notes = new ArrayList<>();
+        JsonArray blocks = promptBlocks(prompt, images, slot.imageOk, notes);
+        for (String n : notes) if (progress != null) progress.stage(n);
+        if (progress != null) progress.stage(images != null && !images.isEmpty() ? "正在把圖片交給 AI…" : "正在詢問 AI…");
         StringBuilder answer = new StringBuilder();
         StringBuilder thinking = new StringBuilder();
-        slot._answer = answer;
-        slot._thinking = thinking;
-        slot._progress = progress;
+        slot.thinking = thinking;
+        slot.progress = progress;
+        slot.cancelSent = false;
+        slot.answer = answer; // set last: handleNotice treats a non-null answer as "turn in progress"
         JsonObject params = new JsonObject();
         params.addProperty("sessionId", slot.sessionId);
-        params.add("prompt", promptBlocks(prompt, images));
+        params.add("prompt", blocks);
         try {
-            JsonObject result = slot.acp.request("session/prompt", params, timeoutMs());
-            String text = answer.toString().trim();
+            AcpClient.Pending turn = acp.send("session/prompt", params);
+            JsonObject result;
+            try {
+                result = turn.await(timeoutMs());
+            } catch (java.util.concurrent.TimeoutException te) {
+                // ACP cancellation: ask the agent to stop and keep the process if it does.
+                sendCancel(slot);
+                try {
+                    turn.await(5_000);
+                } catch (java.util.concurrent.TimeoutException te2) {
+                    turn.abandon();
+                    throw te;
+                }
+                throw new SoftFail("AI 在 " + (timeoutMs() / 1000) + " 秒內沒有回完，已取消這一輪（對話仍保留）。");
+            } catch (AcpClient.RpcException re) {
+                throw new SoftFail(friendly(re));
+            }
+            slot.fresh = false;
+            String stop = result.has("stopReason") && result.get("stopReason").isJsonPrimitive()
+                    ? result.get("stopReason").getAsString() : "end_turn";
+            String text;
+            synchronized (answer) { text = answer.toString().trim(); }
             if (text.isBlank()) text = textFrom(result, "");
-            if (text.isBlank()) return fail("CLI 沒有產出文字。");
+            switch (stop) {
+                case "cancelled" -> throw new SoftFail(slot.ended ? "這段對話已結束。" : "這一輪已取消（模型連線重試過多或逾時）。");
+                case "refusal" -> {
+                    if (text.isBlank()) throw new SoftFail("模型拒絕回答這個問題。");
+                }
+                case "max_tokens", "max_turn_requests" -> text = text + "\n\n（回答因長度或工具次數上限被截斷。）";
+                default -> { }
+            }
+            if (text.isBlank()) {
+                if (emptyOk) return ok(slot, "已用 CLI 原生 /compact 壓縮目前的對話。", false);
+                return fail("CLI 沒有產出文字。");
+            }
+            if (!notes.isEmpty()) text = String.join("\n", notes) + "\n\n" + text;
             return ok(slot, text, false);
         } finally {
-            slot._answer = null;
-            slot._thinking = null;
-            slot._progress = null;
+            slot.answer = null;
+            slot.thinking = null;
+            slot.progress = null;
         }
     }
 
-    private static JsonArray promptBlocks(String prompt, List<Pictures.Saved> images) {
-        JsonArray arr = new JsonArray();
-        JsonObject text = new JsonObject();
-        text.addProperty("type", "text");
-        text.addProperty("text", prompt == null ? "" : prompt);
-        arr.add(text);
-        if (images == null) return arr;
-        for (Pictures.Saved img : images) {
-            if (img == null || img.path == null || !Files.isRegularFile(img.path)) continue;
-            try {
-                byte[] raw = Files.readAllBytes(img.path);
-                if (raw.length == 0 || raw.length > 2_000_000) continue;
-                JsonObject o = new JsonObject();
-                o.addProperty("type", "image");
-                o.addProperty("mimeType", img.mime == null || img.mime.isBlank() ? "image/png" : img.mime);
-                o.addProperty("data", Base64.getEncoder().encodeToString(raw));
-                arr.add(o);
-            } catch (Exception e) {
-                LunchtimeAi.LOGGER.warn("[lunchtime-ai] resident image skip: {}", e.toString());
-            }
+    private static void sendCancel(Slot slot) {
+        if (slot.cancelSent) return;
+        slot.cancelSent = true;
+        AcpClient a = slot.acp;
+        if (a == null) return;
+        JsonObject cancel = new JsonObject();
+        cancel.addProperty("sessionId", slot.sessionId);
+        a.notify("session/cancel", cancel);
+        LunchtimeAi.LOGGER.info("[lunchtime-ai] resident session/cancel {}", slot.sessionId);
+    }
+
+    static String friendly(AcpClient.RpcException e) {
+        String m = e.getMessage() == null ? "" : e.getMessage();
+        String low = m.toLowerCase(java.util.Locale.ROOT);
+        if (low.contains("authentication required") || low.contains("no auth method")) {
+            return "grok 尚未登入。請在開服電腦的終端機執行 `grok login` 後再試。";
         }
+        if (e.code == -32003 || low.contains("rate limit")) return "模型目前限流（Rate limited），請稍後再試。";
+        return "AI 回傳錯誤：" + CliBackend.sanitizeError(m);
+    }
+
+    /** Worker thread: reads, re-encodes when needed, base64-encodes. Never silently drops an image. */
+    static JsonArray promptBlocks(String prompt, List<Pictures.Saved> images, boolean imageOk, List<String> notes) {
+        JsonArray arr = new JsonArray();
+        StringBuilder text = new StringBuilder(prompt == null ? "" : prompt);
+        List<JsonObject> imgs = new ArrayList<>();
+        if (images != null && !images.isEmpty()) {
+            if (!imageOk) {
+                notes.add("（這個 CLI 的常駐模式沒有宣告支援圖片，" + images.size() + " 張圖片沒有送出。）");
+            } else {
+                int i = 0;
+                for (Pictures.Saved img : images) {
+                    i++;
+                    try {
+                        byte[] raw = img == null || img.path == null ? null : Files.readAllBytes(img.path);
+                        String mime = img == null || img.mime == null || img.mime.isBlank() ? "image/png" : img.mime;
+                        if (raw != null && raw.length > MAX_IMAGE_BYTES) {
+                            // only when over the cap (normally already enforced on upload)
+                            lunchtime.ai.net.ImageFit.Result fit = lunchtime.ai.net.ImageFit.fit(raw, MAX_IMAGE_BYTES);
+                            raw = fit.data;
+                            mime = fit.mime;
+                            if (fit.note() != null) notes.add("（" + fit.note() + "）");
+                        }
+                        if (raw == null || raw.length == 0 || raw.length > MAX_IMAGE_BYTES) {
+                            notes.add("（第 " + i + " 張圖片壓縮後仍太大或讀不到，沒有送出。）");
+                            continue;
+                        }
+                        JsonObject o = new JsonObject();
+                        o.addProperty("type", "image");
+                        o.addProperty("mimeType", mime);
+                        o.addProperty("data", Base64.getEncoder().encodeToString(raw));
+                        imgs.add(o);
+                    } catch (Exception e) {
+                        LunchtimeAi.LOGGER.warn("[lunchtime-ai] resident image skip: {}", e.toString());
+                        notes.add("（第 " + i + " 張圖片處理失敗，沒有送出。）");
+                    }
+                }
+            }
+            if (!imgs.isEmpty()) rewriteImageNote(text, imgs.size());
+            if (!notes.isEmpty()) text.append("\n\n").append(String.join("\n", notes));
+        }
+        JsonObject t = new JsonObject();
+        t.addProperty("type", "text");
+        t.addProperty("text", text.toString());
+        arr.add(t);
+        for (JsonObject o : imgs) arr.add(o);
         return arr;
     }
 
-    private static void handleNotice(Slot slot, JsonObject msg, StreamEvents.Progress fallback) {
+    /**
+     * The shared prompt tells spawn-path CLIs to read the image files. Here the images are
+     * content blocks already, so a read_file would only send the picture a second time.
+     */
+    static void rewriteImageNote(StringBuilder text, int n) {
+        String marker = "【玩家這次附上的圖片】";
+        int at = text.indexOf(marker);
+        if (at < 0) return;
+        int end = at;
+        int nl = text.indexOf("\n", at);
+        end = nl < 0 ? text.length() : nl + 1;
+        while (end < text.length() && text.charAt(end) == '-') {
+            int next = text.indexOf("\n", end);
+            end = next < 0 ? text.length() : next + 1;
+        }
+        text.replace(at, end, marker + "共 " + n + " 張，已直接附在這則訊息裡；請直接看圖回答，不要再用 read_file 讀檔。\n");
+    }
+
+    /** ACP reader thread. Only acts while a prompt turn is running (drops session/load replays). */
+    private static void handleNotice(Slot slot, JsonObject msg) {
         String method = msg.has("method") ? msg.get("method").getAsString() : "";
-        if (!"session/update".equals(method) && !"x.ai/session/update".equals(method)) return;
+        if (!"session/update".equals(method) && !"_x.ai/session/update".equals(method)
+                && !"_x.ai/session_notification".equals(method) && !"x.ai/session/update".equals(method)) return;
+        StringBuilder ans = slot.answer;
+        if (ans == null) return; // no turn in progress: replay from session/load, late chunks, etc.
         JsonObject params = msg.has("params") && msg.get("params").isJsonObject()
                 ? msg.getAsJsonObject("params") : msg;
         JsonObject update = params.has("update") && params.get("update").isJsonObject()
                 ? params.getAsJsonObject("update")
                 : params.has("sessionUpdate") ? params : null;
-        if (update == null && params.has("sessionUpdate")) update = params;
         if (update == null) return;
         String kind = update.has("sessionUpdate") ? update.get("sessionUpdate").getAsString() : "";
-        StreamEvents.Progress p = slot._progress != null ? slot._progress : fallback;
+        StreamEvents.Progress p = slot.progress;
+        StringBuilder th = slot.thinking;
         String delta = "";
         if (update.has("content") && update.get("content").isJsonObject()) {
             JsonObject c = update.getAsJsonObject("content");
-            if (c.has("text")) delta = c.get("text").getAsString();
+            if (c.has("text") && c.get("text").isJsonPrimitive()) delta = c.get("text").getAsString();
         } else if (update.has("content") && update.get("content").isJsonPrimitive()) {
             delta = update.get("content").getAsString();
         }
         switch (kind) {
             case "agent_message_chunk" -> {
-                if (slot._answer != null && delta != null) slot._answer.append(delta);
-                if (p != null && delta != null && !delta.isEmpty()) p.answer(delta);
+                synchronized (ans) { ans.append(delta); }
+                if (p != null && !delta.isEmpty()) p.answer(delta);
             }
             case "agent_thought_chunk" -> {
-                if (slot._thinking != null && delta != null) slot._thinking.append(delta);
-                if (p != null && delta != null && !delta.isEmpty()) p.think(delta);
+                if (th != null) synchronized (th) { th.append(delta); }
+                if (p != null && !delta.isEmpty()) p.think(delta);
             }
-            case "tool_call", "tool_call_update" -> {
-                String title = update.has("title") ? update.get("title").getAsString()
+            case "tool_call" -> {
+                // Text before a tool call is narration ("我先查一下資料庫。"), not the answer.
+                String narration;
+                synchronized (ans) { narration = ans.toString(); ans.setLength(0); }
+                if (!narration.isBlank()) {
+                    if (th != null) synchronized (th) { th.append(narration).append('\n'); }
+                    if (p != null) { p.answerReset(); p.think(narration + "\n"); }
+                }
+                String title = update.has("title") && update.get("title").isJsonPrimitive() ? update.get("title").getAsString()
                         : update.has("toolCallId") ? "工具 " + update.get("toolCallId").getAsString() : "工具";
                 if (p != null) p.tool(title);
+            }
+            case "retry_state" -> {
+                int attempt = update.has("attempt") && update.get("attempt").isJsonPrimitive() ? update.get("attempt").getAsInt() : 0;
+                int max = update.has("max_retries") && update.get("max_retries").isJsonPrimitive() ? update.get("max_retries").getAsInt() : 0;
+                String reason = update.has("reason") && update.get("reason").isJsonPrimitive() ? update.get("reason").getAsString() : "";
+                if (p != null) p.stage("模型連線失敗，重試中（第 " + attempt + (max > 0 ? "／" + max : "") + " 次）"
+                        + (reason.isBlank() ? "" : "：" + CliBackend.sanitizeError(reason)));
+                if (attempt > 3) sendCancel(slot);
             }
             default -> { }
         }
@@ -311,9 +622,8 @@ public final class CliResident {
 
     private static String textFrom(JsonObject r, String fallback) {
         if (r == null) return fallback;
-        if (r.has("text")) return r.get("text").getAsString();
-        if (r.has("message")) return r.get("message").getAsString();
-        if (r.has("stopReason") && r.has("value") ) { /* ignore */ }
+        if (r.has("text") && r.get("text").isJsonPrimitive()) return r.get("text").getAsString();
+        if (r.has("message") && r.get("message").isJsonPrimitive()) return r.get("message").getAsString();
         return fallback;
     }
 
@@ -331,22 +641,6 @@ public final class CliResident {
         return sec * 1000L;
     }
 
-    private static void closeQuietly(Slot slot) {
-        if (slot.acp != null) {
-            try { slot.acp.close(); } catch (Exception ignored) {}
-            slot.acp = null;
-        }
-        if (slot.process != null) {
-            try {
-                slot.process.destroy();
-                if (!slot.process.waitFor(2, TimeUnit.SECONDS)) slot.process.destroyForcibly();
-            } catch (Exception e) {
-                try { slot.process.destroyForcibly(); } catch (Exception ignored) {}
-            }
-            slot.process = null;
-        }
-    }
-
     private static void startReaper() {
         if (!REAPER.compareAndSet(false, true)) return;
         Thread t = new Thread(CliResident::reapLoop, "lunchtime-ai-cli-reaper");
@@ -357,17 +651,22 @@ public final class CliResident {
     private static void reapLoop() {
         while (true) {
             try { Thread.sleep(30_000); } catch (InterruptedException e) { return; }
-            long now = System.currentTimeMillis();
-            for (Iterator<Map.Entry<UUID, Slot>> it = SLOTS.entrySet().iterator(); it.hasNext(); ) {
-                Map.Entry<UUID, Slot> e = it.next();
-                Slot s = e.getValue();
-                boolean dead = s.acp == null || !s.acp.alive();
-                boolean idle = now - s.lastUsed > IDLE_MS;
-                if (!dead && !idle) continue;
-                it.remove();
-                synchronized (s.lock) { closeQuietly(s); }
-                LunchtimeAi.LOGGER.info("[lunchtime-ai] resident CLI {} player={}", dead ? "died" : "idle-reaped", e.getKey());
-            }
+            reapOnce(System.currentTimeMillis());
+        }
+    }
+
+    /** Never touches a slot that is mid-turn (or still opening, which is also mid-turn). */
+    static void reapOnce(long now) {
+        for (Map.Entry<UUID, Slot> e : SLOTS.entrySet()) {
+            Slot s = e.getValue();
+            if (s.busy || s.turn.isLocked()) continue;
+            AcpClient a = s.acp;
+            boolean dead = a == null || !a.alive();
+            boolean idle = now - s.lastUsed > IDLE_MS;
+            if (!dead && !idle) continue;
+            if (!SLOTS.remove(e.getKey(), s)) continue;
+            s.kill();
+            LunchtimeAi.LOGGER.info("[lunchtime-ai] resident CLI {} player={}", dead ? "died" : "idle-reaped", e.getKey());
         }
     }
 }

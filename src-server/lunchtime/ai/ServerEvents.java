@@ -43,9 +43,10 @@ public final class ServerEvents {
         Thread t = new Thread(KnowledgeBase::ensureExtracted, "lunchtime-ai-kb");
         t.setDaemon(true);
         t.start();
-        LunchtimeAi.LOGGER.info("[lunchtime-ai] {} starting (whitelist={}, cli={})",
-                LunchtimeAi.VERSION, Whitelist.isEnabled(),
-                String.valueOf(CliResolver.resolve(AiConfig.get())));
+        McpSupport.warmAsync();
+        CliResolver.warmAsync(AiConfig.get()); // 2.6.3: lookup may spawn bash/wsl; keep it off the server thread
+        LunchtimeAi.LOGGER.info("[lunchtime-ai] {} starting (whitelist={}, cli lookup in background)",
+                LunchtimeAi.VERSION, Whitelist.isEnabled());
     }
 
     /** 2.6.1: structure tools run against this server's live worldgen (levels exist only after start). */
@@ -58,6 +59,11 @@ public final class ServerEvents {
                     "結構搜尋初始化失敗：" + e.getClass().getSimpleName());
             LunchtimeAi.LOGGER.warn("[lunchtime-ai] structure search init failed", e);
         }
+    }
+
+    @SubscribeEvent
+    public static void onServerTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
+        Watchdog.beat("Server thread");
     }
 
     @SubscribeEvent

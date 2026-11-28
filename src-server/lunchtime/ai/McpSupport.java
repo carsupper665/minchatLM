@@ -132,13 +132,92 @@ public final class McpSupport {
         }
     }
 
-    private static String python() {
-        for (String c : new String[] {"python3", "python"}) {
+    /** Name used for the server passed in ACP session/new.mcpServers (must differ from the project file's). */
+    public static final String ACP_SERVER_NAME = "lunchtime_kb_acp";
+
+    /**
+     * 2.6.3: grok skips repo-local MCP config in folders the user never trusted, so the KB tools
+     * were never loaded. ACP sessions get the server explicitly (stdio McpServer, ACP spec).
+     */
+    public static com.google.gson.JsonArray acpServers(Path work) { return acpServers(work, false); }
+
+    /** @param viaWsl grok runs inside WSL: Linux python and /mnt/... paths (endpoint falls back to the snapshot). */
+    public static com.google.gson.JsonArray acpServers(Path work, boolean viaWsl) {
+        com.google.gson.JsonArray arr = new com.google.gson.JsonArray();
+        try {
+            Path script = extractScript(work);
+            if (script == null || !Files.isRegularFile(script)) return arr;
+            Path snap = AiConfig.root() == null ? work : AiConfig.root().resolve("kb").resolve("snapshot");
+            if (!viaWsl && !pythonAvailable()) {
+                LunchtimeAi.LOGGER.warn("[lunchtime-ai] KB tools unavailable: no python3/python/py on PATH");
+                return arr;
+            }
+            com.google.gson.JsonObject s = new com.google.gson.JsonObject();
+            s.addProperty("name", ACP_SERVER_NAME);
+            s.addProperty("command", viaWsl ? "python3" : python());
+            com.google.gson.JsonArray args = new com.google.gson.JsonArray();
+            args.add(WslSupport.toCliPath(script, viaWsl));
+            s.add("args", args);
+            com.google.gson.JsonArray env = new com.google.gson.JsonArray();
+            String[][] kv = {
+                    {"LUNCHTIME_KB_ENDPOINT", KbGateway.url()},
+                    {"LUNCHTIME_KB_TOKEN", KbGateway.token() == null ? "" : KbGateway.token()},
+                    {"LUNCHTIME_KB_DIR", WslSupport.toCliPath(snap, viaWsl)},
+            };
+            for (String[] e : kv) {
+                com.google.gson.JsonObject o = new com.google.gson.JsonObject();
+                o.addProperty("name", e[0]);
+                o.addProperty("value", e[1] == null ? "" : e[1]);
+                env.add(o);
+            }
+            s.add("env", env);
+            arr.add(s);
+        } catch (Exception e) {
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] ACP MCP server spec failed: {}", e.toString());
+        }
+        return arr;
+    }
+
+    private static volatile String PYTHON;
+    private static volatile Boolean PYTHON_OK;
+
+    /** Status line suffix for the UI ("" when fine or not checked yet). Never blocks. */
+    public static String toolStatus() {
+        Boolean ok = PYTHON_OK;
+        return Boolean.FALSE.equals(ok) ? "KB 工具不可用：開服電腦找不到 python3／python／py（請安裝 Python 3）" : "";
+    }
+
+    public static boolean pythonAvailable() {
+        python();
+        return Boolean.TRUE.equals(PYTHON_OK);
+    }
+
+    /** Warm the python check off the game threads (server start). */
+    public static void warmAsync() {
+        Thread t = new Thread(McpSupport::python, "lunchtime-ai-python-check");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /** Cached; each probe has a 5 s cap (this used to waitFor() without a timeout). */
+    private static synchronized String python() {
+        String cached = PYTHON;
+        if (cached != null) return cached;
+        String[] cands = WslSupport.isWindows() ? new String[] {"python", "py", "python3"} : new String[] {"python3", "python"};
+        for (String c : cands) {
             try {
-                Process p = new ProcessBuilder(c, "-c", "import sys; sys.exit(0)").start();
-                if (p.waitFor() == 0) return c;
+                Process p = new ProcessBuilder(c, "-c", "import sys; sys.exit(0 if sys.version_info[0] >= 3 else 1)")
+                        .redirectErrorStream(true).start();
+                if (p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS) && p.exitValue() == 0) {
+                    PYTHON_OK = true;
+                    LunchtimeAi.LOGGER.info("[lunchtime-ai] python check: '{}' OK -> KB MCP tools available to the CLI", c);
+                    return PYTHON = c;
+                }
+                p.destroyForcibly();
             } catch (Exception ignored) {}
         }
-        return "python3";
+        PYTHON_OK = false;
+        LunchtimeAi.LOGGER.warn("[lunchtime-ai] no python3/python/py found: KB MCP tools will be unavailable to the CLI");
+        return PYTHON = "python3";
     }
 }

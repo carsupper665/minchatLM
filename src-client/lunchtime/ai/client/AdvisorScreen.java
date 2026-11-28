@@ -311,6 +311,11 @@ public class AdvisorScreen extends Screen {
         if (tab == 2 && (st == AiMode.State.SERVER || st == AiMode.State.LOCAL)) ClientNet.requestConfig();
     }
 
+    /** Streaming delta arrived: keep following the bottom; layout happens in the next render(). */
+    public void onStreamData() {
+        if (tab == 0 && scroll >= maxScroll - 24) stickToBottom = true;
+    }
+
     public void onData() {
         if (seenConfigSeq != ClientState.configSeq) {
             seenConfigSeq = ClientState.configSeq;
@@ -786,17 +791,51 @@ public class AdvisorScreen extends Screen {
     private int chipCloseX(int index) { return chipX(index) + CHIP_W - CHIP_CLOSE + 4; }
     private int chipCloseY() { return chipY() - 4; }
 
+    private static String thumbKey(ClientState.Attachment a) {
+        return a.name + "|" + a.data.length + "|" + System.identityHashCode(a);
+    }
+
+    /** Off-thread decode; failures are remembered so nothing is retried every frame. */
+    private static void prepareThumb(ClientState.Attachment a) {
+        if (a.thumbDone) return;
+        a.thumbDone = true;
+        CLIP.execute(() -> a.thumb = UiDraw.roundedArgb(a.data, CHIP_W, CHIP_RADIUS));
+    }
+
+    private void pruneThumbs() {
+        if (thumbs.isEmpty()) return;
+        java.util.Set<String> live = new java.util.HashSet<>();
+        for (ClientState.Attachment a : ClientState.attachments) live.add(thumbKey(a));
+        thumbs.entrySet().removeIf(e -> {
+            if (live.contains(e.getKey())) return false;
+            e.getValue().close();
+            return true;
+        });
+    }
+
+    @Override
+    public void removed() {
+        for (UiDraw.Tex t : thumbs.values()) t.close();
+        thumbs.clear();
+        super.removed();
+    }
+
     private void renderChips(GuiGraphics g, int mx, int my) {
+        if (thumbs.size() > ClientState.attachments.size()) pruneThumbs();
         if (ClientState.attachments.isEmpty()) return;
         int y = chipY();
         int i = 0;
         for (ClientState.Attachment a : ClientState.attachments) {
             int x = chipX(i);
-            String key = a.name + "|" + a.data.length;
+            String key = thumbKey(a);
             UiDraw.Tex th = thumbs.get(key);
-            if (th == null) {
-                th = UiDraw.roundedImage(a.data, CHIP_W, CHIP_RADIUS);
-                if (th != null) thumbs.put(key, th);
+            if (th == null && a.thumb != null) {
+                // 2.6.3: decode happened on the clipboard thread; only the 56px upload is here.
+                th = UiDraw.registerRounded(a.thumb);
+                a.thumb = null;
+                thumbs.put(key, th);
+            } else if (th == null && !a.thumbDone) {
+                prepareThumb(a);
             }
             if (th != null) {
                 UiDraw.blitImage(g, th.loc, x, y, CHIP_W, CHIP_H);
@@ -1469,16 +1508,9 @@ public class AdvisorScreen extends Screen {
             return super.keyPressed(key, scancode, mods);
         }
         if (ctrl && (key == InputConstants.KEY_V || key == GLFW.GLFW_KEY_V)) {
-            // Image first (AWT). Do not toast on a miss — the clipboard may hold text instead.
-            if (pasteImage(false)) return true;
-            String clip = clipboardText();
-            if (clip != null && !clip.isEmpty() && inputFocused) {
-                if (inputText.length() + clip.length() > 500) clip = clip.substring(0, Math.max(0, 500 - inputText.length()));
-                inputText = inputText.substring(0, caret) + clip + inputText.substring(caret);
-                caret += clip.length();
-                return true;
-            }
-            toast("剪貼簿裡沒有可貼上的文字或圖片。", 2500);
+            // 2.6.3: image first, but read + compress on the clipboard thread (no PowerShell on
+            // Ctrl+V). If there is no image, the text paste runs back on the Render thread.
+            pasteImageAsync(false, true);
             return true;
         }
         if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
@@ -1515,7 +1547,114 @@ public class AdvisorScreen extends Screen {
     }
 
     private boolean pasteImage() {
-        return pasteImage(true);
+        pasteImageAsync(true, false);
+        return true;
+    }
+
+    /** One daemon thread for clipboard reads, compression and thumbnail decode (never the Render thread). */
+    private static final java.util.concurrent.ExecutorService CLIP =
+            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "lunchtime-ai-clipboard");
+                t.setDaemon(true);
+                return t;
+            });
+    private static final java.util.concurrent.atomic.AtomicBoolean PASTING = new java.util.concurrent.atomic.AtomicBoolean();
+    /** Bumped when a Ctrl+V is served while an earlier read is still pending, so the stale read skips its text fallback. */
+    private static final java.util.concurrent.atomic.AtomicInteger PASTE_GEN = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * @param fromButton "+" button: may use the PowerShell fallback (bounded 10 s, off-thread) and toasts on a miss.
+     * @param textFallback Ctrl+V: paste clipboard text when there is no image.
+     */
+    private void pasteImageAsync(boolean fromButton, boolean textFallback) {
+        if (!PASTING.compareAndSet(false, true)) {
+            if (textFallback && (WindowsClipboard.isWindows() || !ClipboardImages.awtSafe())) {
+                // An earlier read is still waiting on the clipboard owner: don't drop this Ctrl+V,
+                // paste text now via GLFW (vanilla path) and tell the stale read not to paste text again.
+                PASTE_GEN.incrementAndGet();
+                pasteClipboardText(null);
+            } else {
+                toast("正在讀取剪貼簿…", 1500);
+            }
+            return;
+        }
+        final int gen = PASTE_GEN.get();
+        if (fromButton) toast("正在讀取剪貼簿圖片…", 1500);
+        CLIP.execute(() -> {
+            List<ClientState.Attachment> incoming = List.of();
+            String bgText = null;
+            boolean awtFinal = false;
+            long t0 = System.nanoTime();
+            try {
+                incoming = ClipboardImages.asAttachments("clipboard.png", fromButton);
+                // Win32 / AWT text read also off the Render thread (AWT X11 can wait 10 s for the owner).
+                // Text is read here too. On X11, GLFW's glfwGetClipboardString can spin forever on the
+                // Render thread when the owner offers image/png but no text (seen in the 2.6.3 in-game
+                // run: Render thread RUNNABLE in nglfwGetClipboardString for minutes), so when AWT works
+                // its answer is final and GLFW is only used where AWT is unavailable (macOS / headless).
+                if (incoming.isEmpty() && textFallback) {
+                    bgText = ClipboardImages.getText();
+                    awtFinal = !WindowsClipboard.isWindows() && ClipboardImages.awtSafe();
+                }
+                for (ClientState.Attachment a : incoming) {
+                    a.thumb = UiDraw.roundedArgb(a.data, CHIP_W, CHIP_RADIUS);
+                    a.thumbDone = true;
+                }
+            } catch (Throwable t) {
+                LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] clipboard read failed: {}", t.toString());
+            }
+            long tookMs = (System.nanoTime() - t0) / 1_000_000L;
+            if (tookMs > 200) LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] clipboard read took {} ms off the Render thread (images={})", tookMs, incoming.size());
+            List<ClientState.Attachment> got = incoming;
+            String text = bgText;
+            boolean noGlfw = awtFinal;
+            net.minecraft.client.Minecraft.getInstance().execute(() -> {
+                PASTING.set(false);
+                if (net.minecraft.client.Minecraft.getInstance().screen != this) return;
+                if (!got.isEmpty()) {
+                    addAttachments(got);
+                } else if (textFallback && gen == PASTE_GEN.get()) {
+                    pasteClipboardText(text, noGlfw);
+                } else {
+                    toast("剪貼簿裡沒有圖片。可先複製一張圖再 Ctrl+V。", 2500);
+                }
+            });
+        });
+    }
+
+    private void pasteClipboardText(String fromBackground) { pasteClipboardText(fromBackground, false); }
+
+    private void pasteClipboardText(String fromBackground, boolean skipGlfw) {
+        String clip = fromBackground;
+        if ((clip == null || clip.isEmpty()) && !skipGlfw) {
+            // GLFW must be called on the Render thread; it is the fast path everywhere.
+            try {
+                if (minecraft != null && minecraft.keyboardHandler != null) clip = minecraft.keyboardHandler.getClipboard();
+            } catch (Throwable ignored) {}
+        }
+        if (clip != null && !clip.isEmpty() && inputFocused) {
+            if (inputText.length() + clip.length() > 500) clip = clip.substring(0, Math.max(0, 500 - inputText.length()));
+            inputText = inputText.substring(0, caret) + clip + inputText.substring(caret);
+            caret += clip.length();
+            return;
+        }
+        toast("剪貼簿裡沒有可貼上的文字或圖片。", 2500);
+    }
+
+    private void addAttachments(List<ClientState.Attachment> incoming) {
+        int cap = maxAttachments();
+        int added = 0;
+        for (var att : incoming) {
+            if (ClientState.attachments.size() >= cap) {
+                toast("一次最多附上 " + cap + " 張圖片。", 2500);
+                break;
+            }
+            ClientState.attachments.add(att);
+            added++;
+            // 2.6.3: originals are sent untouched; tell the player when one had to be shrunk.
+            if (att.note != null) toast(att.note + "。", 4000);
+        }
+        if (added > 0) relayout(true);
     }
 
     private int maxAttachments() {
@@ -1526,45 +1665,27 @@ public class AdvisorScreen extends Screen {
         }
     }
 
-    private boolean pasteImage(boolean toastIfMissing) {
-        var incoming = ClipboardImages.asAttachments("clipboard.png");
-        if (incoming.isEmpty()) {
-            if (toastIfMissing) toast("剪貼簿裡沒有圖片。可先複製一張圖再 Ctrl+V。", 2500);
-            return false;
-        }
-        int cap = maxAttachments();
-        int added = 0;
-        for (var att : incoming) {
-            if (ClientState.attachments.size() >= cap) {
-                toast("一次最多附上 " + cap + " 張圖片。", 2500);
-                break;
-            }
-            ClientState.attachments.add(att);
-            added++;
-        }
-        if (added == 0) return false;
-        relayout(true);
-        return true;
-    }
-
     private void attachShot() {
         Path dir = minecraft.gameDirectory.toPath();
-        Path latest = ClientImages.latestScreenshot(dir);
-        if (latest == null) {
-            toast("找不到 F2 截圖（saves 旁的 screenshots/）。", 2500);
-            return;
-        }
-        ClientState.Attachment att = ClientImages.fromFile(latest);
-        if (att == null) {
-            toast("讀取截圖失敗：" + latest.getFileName(), 2500);
-            return;
-        }
         if (ClientState.attachments.size() >= maxAttachments()) {
             toast("一次最多附上 " + maxAttachments() + " 張圖片。", 2500);
             return;
         }
-        ClientState.attachments.add(att);
-        relayout(true);
+        // 2.6.3: directory scan + file read (+ re-encode only when over the limit) off the Render thread.
+        CLIP.execute(() -> {
+            Path latest = ClientImages.latestScreenshot(dir);
+            ClientState.Attachment att = latest == null ? null : ClientImages.fromFile(latest);
+            if (att != null) {
+                att.thumb = UiDraw.roundedArgb(att.data, CHIP_W, CHIP_RADIUS);
+                att.thumbDone = true;
+            }
+            net.minecraft.client.Minecraft.getInstance().execute(() -> {
+                if (net.minecraft.client.Minecraft.getInstance().screen != this) return;
+                if (latest == null) toast("找不到 F2 截圖（saves 旁的 screenshots/）。", 2500);
+                else if (att == null) toast("讀取截圖失敗：" + latest.getFileName(), 2500);
+                else addAttachments(List.of(att));
+            });
+        });
     }
 
     private void send() {
@@ -1706,11 +1827,8 @@ public class AdvisorScreen extends Screen {
 
 
 
+    /** Render thread: GLFW first, then Win32 (fast). Never AWT here (X11 owner waits up to 10 s). */
     private String clipboardText() {
-        try {
-            String t = ClipboardImages.getText();
-            if (t != null && !t.isEmpty()) return t;
-        } catch (Throwable ignored) {}
         try {
             if (minecraft != null && minecraft.keyboardHandler != null) {
                 String t = minecraft.keyboardHandler.getClipboard();
@@ -1722,6 +1840,10 @@ public class AdvisorScreen extends Screen {
                 String t = GLFW.glfwGetClipboardString(minecraft.getWindow().getWindow());
                 if (t != null && !t.isEmpty()) return t;
             }
+        } catch (Throwable ignored) {}
+        try {
+            String t = WindowsClipboard.getText();
+            if (t != null && !t.isEmpty()) return t;
         } catch (Throwable ignored) {}
         return "";
     }

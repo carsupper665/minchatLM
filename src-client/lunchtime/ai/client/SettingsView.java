@@ -43,7 +43,7 @@ public final class SettingsView {
     String dailyCap = "40";
     String imagesPerDay = "20";
     String maxImagesPerAsk = "3";
-    String maxImageBytes = "4000000";
+    String maxImageBytes = String.valueOf(lunchtime.ai.net.ImageFit.MAX_BYTES);
     String maxImageDimension = "1600";
     String modelContextWindow = "128000";
     String compactThresholdPercent = "60";
@@ -402,7 +402,7 @@ public final class SettingsView {
         o.addProperty("dailyCap", parseInt(dailyCap, 40));
         o.addProperty("imagesPerDay", parseInt(imagesPerDay, 20));
         o.addProperty("maxImagesPerAsk", parseInt(maxImagesPerAsk, 3));
-        o.addProperty("maxImageBytes", parseInt(maxImageBytes, 4_000_000));
+        o.addProperty("maxImageBytes", parseInt(maxImageBytes, lunchtime.ai.net.ImageFit.MAX_BYTES));
         o.addProperty("maxImageDimension", parseInt(maxImageDimension, 1600));
         o.addProperty("modelContextWindow", parseInt(modelContextWindow, 128000));
         o.addProperty("compactThresholdPercent", parseInt(compactThresholdPercent, 60));
@@ -544,9 +544,9 @@ public final class SettingsView {
         cy = Math.max(leftBottom, rightBottom);
         rowY = cy;
         leftBottom = numCell(g, cx, rowY, col, "maxImagesPerAsk", "每次最多圖片", maxImagesPerAsk);
-        rightBottom = numCell(g, cx + col + 12, rowY, col, "maxImageDimension", "圖片最長邊（像素）", maxImageDimension);
+        rightBottom = numCell(g, cx + col + 12, rowY, col, "maxImageDimension", "圖片最長邊（2.6.3 起停用）", maxImageDimension);
         cy = Math.max(leftBottom, rightBottom);
-        cy = fieldRow(g, cx, cy, cw, "maxImageBytes", "單張圖片最大位元組", maxImageBytes, true);
+        cy = fieldRow(g, cx, cy, cw, "maxImageBytes", "單張圖片上限（超過才壓縮）", maxImageBytes, true);
         cy += 8;
         cy = section(g, cx, cy, cw, "上下文與壓縮");
         rowY = cy;

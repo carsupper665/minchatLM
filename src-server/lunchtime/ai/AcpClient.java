@@ -1,107 +1,185 @@
 package lunchtime.ai;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.BufferedReader;
-import java.io.BufferedWriter;
 import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
- * Newline-delimited JSON-RPC 2.0 over a CLI's stdio (Grok {@code agent stdio}, and
- * other ACP-compatible agents). One reader thread; requests are matched by {@code id}.
+ * Newline-delimited JSON-RPC 2.0 over a CLI's stdio (Grok {@code agent stdio}, other ACP agents).
+ *
+ * <p>2.6.3 threading rules (see docs/AI-BRAIN.md "2.6.3"):
+ * <ul>
+ *   <li>Only the dedicated writer thread touches stdin. {@link #request} enqueues and waits on one
+ *       deadline that covers both the write and the reply, so a multi-MB image line that the agent
+ *       does not read can never block the caller past the deadline.</li>
+ *   <li>Messages with a {@code method} are agent→client requests/notifications, never responses.
+ *       {@code session/request_permission} is answered with an allow option; every other request
+ *       gets JSON-RPC error -32601 so the agent never waits forever.</li>
+ *   <li>{@link #close} never blocks: it kills the process first (which unblocks any pipe write),
+ *       fails all pending requests, and closes the streams on a background thread.</li>
+ * </ul>
  */
 public final class AcpClient implements AutoCloseable {
     public static final class RpcException extends Exception {
         public final int code;
-        public RpcException(int code, String message) {
-            super(message == null || message.isBlank() ? "ACP error " + code : message);
+        /** grok puts the real cause in {@code error.data} (e.g. "API error (status 400 …)"). */
+        public final String data;
+        public RpcException(int code, String message) { this(code, message, ""); }
+        public RpcException(int code, String message, String data) {
+            super(compose(code, message, data));
             this.code = code;
+            this.data = data == null ? "" : data;
+        }
+        private static String compose(int code, String message, String data) {
+            String m = message == null || message.isBlank() ? "ACP error " + code : message;
+            if (data != null && !data.isBlank() && !m.contains(data)) m = m + "：" + data;
+            return m;
         }
     }
 
     private final Process process;
-    private final BufferedWriter stdin;
+    private final OutputStream stdin;
     private final Consumer<JsonObject> onNotification;
     private final AtomicInteger nextId = new AtomicInteger(1);
-    private final Map<Integer, CompletableFuture<JsonObject>> pending = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<JsonObject>> pending = new ConcurrentHashMap<>();
+    private final BlockingQueue<byte[]> outbox = new LinkedBlockingQueue<>();
     private final AtomicBoolean closed = new AtomicBoolean(false);
-    private final Thread reader;
-    private final Thread errDrain;
+    /** Agent→client requests we answered (for tests / logs). */
+    public final AtomicInteger agentRequests = new AtomicInteger();
 
     public AcpClient(Process process, Consumer<JsonObject> onNotification) {
         this.process = process;
         this.onNotification = onNotification == null ? n -> {} : onNotification;
-        this.stdin = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
-        this.reader = new Thread(this::readLoop, "lunchtime-ai-acp-out");
-        this.reader.setDaemon(true);
-        this.reader.start();
-        this.errDrain = new Thread(this::drainErr, "lunchtime-ai-acp-err");
-        this.errDrain.setDaemon(true);
-        this.errDrain.start();
+        this.stdin = process.getOutputStream();
+        daemon(this::readLoop, "lunchtime-ai-acp-out");
+        daemon(this::drainErr, "lunchtime-ai-acp-err");
+        daemon(this::writeLoop, "lunchtime-ai-acp-in");
+    }
+
+    private static void daemon(Runnable r, String name) {
+        Thread t = new Thread(r, name);
+        t.setDaemon(true);
+        t.start();
     }
 
     public boolean alive() {
         return !closed.get() && process.isAlive();
     }
 
+    /**
+     * Send a request and wait for its result. {@code timeoutMs} is a single deadline for writing
+     * the line and receiving the reply. On timeout the caller should {@link #close} this client.
+     */
     public JsonObject request(String method, JsonObject params, long timeoutMs) throws Exception {
+        Pending p = send(method, params);
+        return p.await(timeoutMs);
+    }
+
+    /** An in-flight request; {@link #await} can be called again after a timeout (e.g. after session/cancel). */
+    public final class Pending {
+        final String key;
+        final String method;
+        final CompletableFuture<JsonObject> fut;
+        Pending(String key, String method, CompletableFuture<JsonObject> fut) { this.key = key; this.method = method; this.fut = fut; }
+        public JsonObject await(long timeoutMs) throws Exception {
+            JsonObject env;
+            try {
+                env = fut.get(Math.max(500, timeoutMs), TimeUnit.MILLISECONDS);
+            } catch (TimeoutException e) {
+                throw new TimeoutException("CLI 行程在 " + (timeoutMs / 1000) + " 秒內沒有回完（" + method + "）。");
+            } catch (java.util.concurrent.ExecutionException e) {
+                pending.remove(key);
+                Throwable c = e.getCause() == null ? e : e.getCause();
+                throw c instanceof Exception ex ? ex : new IllegalStateException(c);
+            }
+            pending.remove(key);
+            return unwrap(env);
+        }
+        public void abandon() { pending.remove(key); }
+    }
+
+    public Pending send(String method, JsonObject params) {
         if (!alive()) throw new IllegalStateException("CLI 行程已結束。");
         int id = nextId.getAndIncrement();
+        String key = String.valueOf(id);
         JsonObject msg = new JsonObject();
         msg.addProperty("jsonrpc", "2.0");
         msg.addProperty("id", id);
         msg.addProperty("method", method);
         if (params != null) msg.add("params", params);
         CompletableFuture<JsonObject> fut = new CompletableFuture<>();
-        pending.put(id, fut);
-        write(msg);
-        try {
-            JsonObject env = fut.get(Math.max(1000, timeoutMs), TimeUnit.MILLISECONDS);
-            if (env.has("error") && env.get("error").isJsonObject()) {
-                JsonObject err = env.getAsJsonObject("error");
-                int code = err.has("code") ? err.get("code").getAsInt() : -1;
-                String message = err.has("message") ? err.get("message").getAsString() : "ACP error";
-                throw new RpcException(code, message);
-            }
-            if (env.has("result") && env.get("result").isJsonObject()) return env.getAsJsonObject("result");
-            if (env.has("result") && env.get("result").isJsonNull()) return new JsonObject();
-            return env.has("result") ? box(env.get("result")) : new JsonObject();
-        } catch (java.util.concurrent.TimeoutException e) {
-            pending.remove(id);
-            throw new java.util.concurrent.TimeoutException("CLI 行程在 " + timeoutMs + " ms 內沒有回完。");
-        } finally {
-            pending.remove(id);
-        }
+        pending.put(key, fut);
+        enqueue(msg);
+        return new Pending(key, method, fut);
     }
 
-    public void notify(String method, JsonObject params) throws Exception {
+    private static JsonObject unwrap(JsonObject env) throws RpcException {
+        if (env.has("error") && env.get("error").isJsonObject()) {
+            JsonObject err = env.getAsJsonObject("error");
+            int code = err.has("code") && err.get("code").isJsonPrimitive() ? err.get("code").getAsInt() : -1;
+            String message = err.has("message") && err.get("message").isJsonPrimitive()
+                    ? err.get("message").getAsString() : "ACP error";
+            String data = "";
+            if (err.has("data") && !err.get("data").isJsonNull()) {
+                JsonElement d = err.get("data");
+                if (d.isJsonPrimitive()) data = d.getAsString();
+                else if (d.isJsonObject() && d.getAsJsonObject().has("message")
+                        && d.getAsJsonObject().get("message").isJsonPrimitive()) data = d.getAsJsonObject().get("message").getAsString();
+                else data = d.toString();
+                if (data.length() > 400) data = data.substring(0, 400) + "…";
+            }
+            throw new RpcException(code, message, data);
+        }
+        if (env.has("result") && env.get("result").isJsonObject()) return env.getAsJsonObject("result");
+        if (!env.has("result") || env.get("result").isJsonNull()) return new JsonObject();
+        JsonObject o = new JsonObject();
+        o.add("value", env.get("result"));
+        return o;
+    }
+
+    public void notify(String method, JsonObject params) {
         JsonObject msg = new JsonObject();
         msg.addProperty("jsonrpc", "2.0");
         msg.addProperty("method", method);
         if (params != null) msg.add("params", params);
-        write(msg);
+        enqueue(msg);
     }
 
-    private static JsonObject box(JsonElement el) {
-        JsonObject o = new JsonObject();
-        o.add("value", el);
-        return o;
+    private void enqueue(JsonObject msg) {
+        if (closed.get()) return;
+        outbox.offer((msg.toString() + "\n").getBytes(StandardCharsets.UTF_8));
     }
 
-    private synchronized void write(JsonObject msg) throws Exception {
-        stdin.write(msg.toString());
-        stdin.write("\n");
-        stdin.flush();
+    private void writeLoop() {
+        try {
+            while (!closed.get()) {
+                byte[] line = outbox.poll(500, TimeUnit.MILLISECONDS);
+                if (line == null) continue;
+                // Large lines are written in 64 KB slices so a kill is noticed between slices.
+                for (int off = 0; off < line.length && !closed.get(); off += 65536) {
+                    stdin.write(line, off, Math.min(65536, line.length - off));
+                }
+                stdin.flush();
+            }
+        } catch (Exception e) {
+            if (!closed.get()) LunchtimeAi.LOGGER.info("[lunchtime-ai] acp stdin closed: {}", e.toString());
+            failAll("CLI 行程的輸入管線已關閉。");
+        }
     }
 
     private void readLoop() {
@@ -113,25 +191,86 @@ public final class AcpClient implements AutoCloseable {
                 JsonObject o;
                 try { o = JsonParser.parseString(t).getAsJsonObject(); }
                 catch (Exception e) { continue; }
-                if (o.has("id") && !o.get("id").isJsonNull() && o.get("id").isJsonPrimitive()) {
-                    int id;
-                    try { id = o.get("id").getAsInt(); }
-                    catch (Exception e) { continue; }
-                    CompletableFuture<JsonObject> fut = pending.remove(id);
-                    if (fut != null) fut.complete(o);
+                boolean hasId = o.has("id") && !o.get("id").isJsonNull();
+                if (o.has("method")) {
+                    if (hasId) answerAgentRequest(o);
+                    else {
+                        try { onNotification.accept(o); } catch (Exception ignored) {}
+                    }
                     continue;
                 }
-                if (o.has("method")) {
-                    try { onNotification.accept(o); } catch (Exception ignored) {}
+                if (hasId) {
+                    String key;
+                    try { key = o.get("id").getAsString(); } catch (Exception e) { continue; }
+                    CompletableFuture<JsonObject> fut = pending.remove(key);
+                    if (fut != null) fut.complete(o);
                 }
             }
         } catch (Exception ignored) {
         } finally {
-            for (CompletableFuture<JsonObject> fut : pending.values()) {
-                fut.completeExceptionally(new IllegalStateException("CLI 行程已結束。"));
-            }
-            pending.clear();
+            failAll("CLI 行程已結束。");
         }
+    }
+
+    /** Reply to an agent→client request so the agent never blocks waiting for us. */
+    private void answerAgentRequest(JsonObject req) {
+        agentRequests.incrementAndGet();
+        String method = req.get("method").isJsonPrimitive() ? req.get("method").getAsString() : "";
+        JsonObject reply = new JsonObject();
+        reply.addProperty("jsonrpc", "2.0");
+        reply.add("id", req.get("id"));
+        if ("session/request_permission".equals(method)) {
+            JsonObject params = req.has("params") && req.get("params").isJsonObject() ? req.getAsJsonObject("params") : new JsonObject();
+            String option = pickAllow(params);
+            JsonObject outcome = new JsonObject();
+            if (option != null) {
+                outcome.addProperty("outcome", "selected");
+                outcome.addProperty("optionId", option);
+            } else {
+                outcome.addProperty("outcome", "cancelled");
+            }
+            JsonObject result = new JsonObject();
+            result.add("outcome", outcome);
+            reply.add("result", result);
+            LunchtimeAi.LOGGER.info("[lunchtime-ai] acp permission request answered: {}", option == null ? "cancelled" : option);
+        } else if ("_x.ai/ask_user_question".equals(method) || "_x.ai/exit_plan_mode".equals(method)) {
+            // Nobody can answer interactively inside the game; grok then uses its best judgment.
+            JsonObject result = new JsonObject();
+            result.addProperty("outcome", "cancelled");
+            reply.add("result", result);
+            LunchtimeAi.LOGGER.info("[lunchtime-ai] acp {} answered: cancelled", method);
+        } else {
+            JsonObject err = new JsonObject();
+            err.addProperty("code", -32601);
+            err.addProperty("message", "Method not supported by lunchtime-ai: " + method);
+            reply.add("error", err);
+            LunchtimeAi.LOGGER.info("[lunchtime-ai] acp agent request {} rejected (-32601)", method);
+        }
+        enqueue(reply);
+    }
+
+    /** Prefer allow_always, then allow_once (ACP PermissionOptionKind). */
+    static String pickAllow(JsonObject params) {
+        if (!params.has("options") || !params.get("options").isJsonArray()) return null;
+        JsonArray opts = params.getAsJsonArray("options");
+        String once = null;
+        for (JsonElement el : opts) {
+            if (!el.isJsonObject()) continue;
+            JsonObject o = el.getAsJsonObject();
+            String kind = o.has("kind") && o.get("kind").isJsonPrimitive() ? o.get("kind").getAsString() : "";
+            String id = o.has("optionId") && o.get("optionId").isJsonPrimitive() ? o.get("optionId").getAsString() : null;
+            if (id == null) continue;
+            if ("allow_always".equals(kind)) return id;
+            if ("allow_once".equals(kind) && once == null) once = id;
+        }
+        return once;
+    }
+
+    private void failAll(String why) {
+        for (CompletableFuture<JsonObject> fut : pending.values()) {
+            fut.completeExceptionally(new IllegalStateException(why));
+        }
+        pending.clear();
     }
 
     private void drainErr() {
@@ -144,17 +283,17 @@ public final class AcpClient implements AutoCloseable {
         } catch (Exception ignored) {}
     }
 
+    /** Never blocks: kill first (unblocks a stuck pipe write), then tidy up in the background. */
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
-        try { stdin.close(); } catch (Exception ignored) {}
-        process.destroy();
-        try {
-            if (!process.waitFor(2, TimeUnit.SECONDS)) process.destroyForcibly();
-        } catch (Exception e) {
-            process.destroyForcibly();
-        }
-        reader.interrupt();
-        errDrain.interrupt();
+        try { process.destroyForcibly(); } catch (Exception ignored) {}
+        failAll("CLI 行程已關閉。");
+        outbox.clear();
+        daemon(() -> {
+            try { stdin.close(); } catch (Exception ignored) {}
+            try { process.getInputStream().close(); } catch (Exception ignored) {}
+            try { process.getErrorStream().close(); } catch (Exception ignored) {}
+        }, "lunchtime-ai-acp-close");
     }
 }

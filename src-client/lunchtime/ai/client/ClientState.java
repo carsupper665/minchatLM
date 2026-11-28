@@ -31,6 +31,11 @@ public final class ClientState {
         public final String name;
         public final String mime;
         public final byte[] data;
+        /** 2.6.3: thumbnail prepared off the Render thread; {@code thumbDone} even when it failed. */
+        public volatile java.awt.image.BufferedImage thumb;
+        public volatile boolean thumbDone;
+        /** 2.6.3: non-null when the image was over the limit and re-encoded (shown to the player). */
+        public volatile String note;
         public Attachment(String name, String mime, byte[] data) {
             this.name = name;
             this.mime = mime;
@@ -125,6 +130,7 @@ public final class ClientState {
                 }
                 if (text != null && !text.isBlank()) m.stage = text;
             }
+            case "answer-reset" -> { m.text = ""; m.sawAnswer = false; }
             case "answer+" -> { m.text = (m.text == null ? "" : m.text) + (text == null ? "" : text); m.sawAnswer = true; }
             default -> { }
         }
