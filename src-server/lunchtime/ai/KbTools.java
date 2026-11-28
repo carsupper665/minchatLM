@@ -48,6 +48,7 @@ public final class KbTools {
         JsonArray items = new JsonArray();
         if (idx == null) { out.add("items", items); return out; }
         if (limit < 1) limit = DEFAULT_LIMIT;
+        int capLimit = Math.max(limit, 12);
         KnowledgeIndex.RetrieveResult r = idx.retrieve(query, extraIds, Math.max(limit * 3, 12), 2000);
         Set<String> seen = new LinkedHashSet<>();
         // Prefer explicit extra ids first if they exist.
@@ -55,37 +56,24 @@ public final class KbTools {
             for (String id : extraIds) {
                 KnowledgeIndex.ItemInfo info = idx.item(id);
                 if (info == null || !seen.add(info.id)) continue;
-                items.add(itemObj(info, 100));
-                if (items.size() >= limit) break;
+                items.add(itemObj(idx, info, 100, true));
             }
         }
-        // Direct lexical scan so a high-scoring ponder chunk cannot crowd items out.
         String asked = query == null ? "" : query.toLowerCase(java.util.Locale.ROOT);
         if (!asked.isBlank()) {
             java.util.List<KnowledgeIndex.ItemInfo> hits = new java.util.ArrayList<>();
             for (KnowledgeIndex.ItemInfo info : idx.items().values()) {
-                int s = 0;
-                if (!info.id.isBlank() && asked.contains(info.id.toLowerCase(java.util.Locale.ROOT))) s += 80;
-                String path = info.id.contains(":") ? info.id.substring(info.id.indexOf(':') + 1) : info.id;
-                if (!path.isBlank() && asked.contains(path.toLowerCase(java.util.Locale.ROOT))) s += 60;
-                if (!info.zh.isBlank() && (asked.contains(info.zh.toLowerCase(java.util.Locale.ROOT))
-                        || info.zh.toLowerCase(java.util.Locale.ROOT).contains(asked))) s += 70;
-                if (!info.en.isBlank() && asked.contains(info.en.toLowerCase(java.util.Locale.ROOT))) s += 50;
-                if (s > 0) {
-                    // stash score in a temporary Hit-like way by sorting after
-                    hits.add(info);
-                }
+                if (itemLexScore(idx, info, asked) > 0) hits.add(info);
             }
-            // Prefer shorter / exact display names by scoring again when adding.
-            hits.sort((a, b) -> Integer.compare(itemLexScore(b, asked), itemLexScore(a, asked)));
+            hits.sort((a, b) -> Integer.compare(itemLexScore(idx, b, asked), itemLexScore(idx, a, asked)));
             for (KnowledgeIndex.ItemInfo info : hits) {
-                if (items.size() >= limit) break;
-                if (seen.add(info.id)) items.add(itemObj(info, itemLexScore(info, asked)));
+                if (items.size() >= capLimit) break;
+                if (seen.add(info.id)) items.add(itemObj(idx, info, itemLexScore(idx, info, asked), true));
             }
         }
         if (r != null) {
             for (KnowledgeIndex.Hit h : r.selected) {
-                if (items.size() >= limit) break;
+                if (items.size() >= capLimit) break;
                 if (!"item".equals(h.kind) && !"recipe".equals(h.kind)) continue;
                 String id = h.key;
                 KnowledgeIndex.ItemInfo info = idx.item(id);
@@ -98,13 +86,29 @@ public final class KbTools {
                     o.addProperty("score", h.score);
                     items.add(o);
                 } else if (seen.add(info.id)) {
-                    items.add(itemObj(info, h.score));
+                    items.add(itemObj(idx, info, h.score, true));
                 }
             }
         }
+        // Always keep the full cross-mod collision set for any exact name we already returned.
+        java.util.List<JsonObject> extra = new java.util.ArrayList<>();
+        Set<String> have = new LinkedHashSet<>(seen);
+        for (var el : items) {
+            if (!el.isJsonObject()) continue;
+            String id = el.getAsJsonObject().has("id") ? el.getAsJsonObject().get("id").getAsString() : "";
+            KnowledgeIndex.ItemInfo info = idx.item(id);
+            if (info == null) continue;
+            for (KnowledgeIndex.ItemInfo c : idx.collisionsFor(info)) {
+                if (have.add(c.id)) extra.add(itemObj(idx, c, itemLexScore(idx, c, asked), true));
+            }
+        }
+        for (JsonObject o : extra) items.add(o);
         out.add("items", items);
         out.addProperty("query", query == null ? "" : query);
         cap(out);
+        // cap() may drop the trailing collision cards; put them back.
+        reappendCollisions(out, idx, asked);
+        flagAmbiguous(out);
         return out;
     }
 
@@ -114,10 +118,12 @@ public final class KbTools {
         KnowledgeIndex.ItemInfo info = idx.item(id);
         if (info == null) return err("unknown item: " + id);
         JsonObject out = ok();
-        out.add("item", itemObj(info, 0));
+        out.add("item", itemObj(idx, info, 0, true));
+        out.add("collisions", collisionArr(idx, info));
+        out.add("obtain", obtainArr(idx, info, 8));
         out.add("recipes", recipeArr(idx, idx.recipesFor(id), 3));
         out.add("usages", recipeArr(idx, idx.usagesFor(id), 3));
-        cap(out);
+        cap(out, RESULT_TOKEN_CAP + 400);
         return out;
     }
 
@@ -140,8 +146,13 @@ public final class KbTools {
         JsonObject out = ok();
         out.addProperty("id", id);
         out.addProperty("name", idx.displayName(id));
+        KnowledgeIndex.ItemInfo info = idx.item(id);
+        if (info != null) {
+            out.add("item", itemObj(idx, info, 0, true));
+            out.add("obtain", obtainArr(idx, info, 8));
+        }
         out.add("usages", recipeArr(idx, idx.usagesFor(id), limit));
-        cap(out);
+        cap(out, RESULT_TOKEN_CAP + 400);
         return out;
     }
 
@@ -206,6 +217,21 @@ public final class KbTools {
             }
         }
         out.add("recipes", recipes);
+        boolean wantObtain = query != null && query.matches("(?s).*(種|獲得|掉落|戰利品|哪裡|哪個模組|哪一個|怎么种|怎麼種|plant|loot|harvest).*");
+        boolean amb = items.has("ambiguous") && items.get("ambiguous").isJsonPrimitive()
+                && items.get("ambiguous").getAsBoolean();
+        if ((wantObtain || amb) && items.has("items") && items.get("items").isJsonArray()) {
+            JsonArray details = new JsonArray();
+            int n = 0;
+            for (var el : items.getAsJsonArray("items")) {
+                if (!el.isJsonObject()) continue;
+                String id = el.getAsJsonObject().has("id") ? el.getAsJsonObject().get("id").getAsString() : "";
+                if (id.isBlank() || !id.contains(":")) continue;
+                details.add(getItem(id));
+                if (++n >= 3) break;
+            }
+            out.add("item_details", details);
+        }
         JsonObject docs = searchDocs(query, extraIds, 4);
         out.add("search_docs", docs);
         cap(out, RESULT_TOKEN_CAP * 2);
@@ -280,29 +306,140 @@ public final class KbTools {
     }
 
     private static int itemLexScore(KnowledgeIndex.ItemInfo info, String asked) {
+        return itemLexScore(KnowledgeBase.index(), info, asked);
+    }
+
+    private static int itemLexScore(KnowledgeIndex idx, KnowledgeIndex.ItemInfo info, String asked) {
         int s = 0;
         if (info == null || asked == null || asked.isBlank()) return 0;
         String id = info.id == null ? "" : info.id.toLowerCase(java.util.Locale.ROOT);
         String path = id.contains(":") ? id.substring(id.indexOf(':') + 1) : id;
         String zh = info.zh == null ? "" : info.zh.toLowerCase(java.util.Locale.ROOT);
         String en = info.en == null ? "" : info.en.toLowerCase(java.util.Locale.ROOT);
-        if (!id.isBlank() && asked.contains(id)) s += 80;
-        if (!path.isBlank() && asked.contains(path)) s += 60;
+        if (!id.isBlank() && asked.contains(id)) s += 120;
+        if (!path.isBlank() && asked.contains(path) && path.length() >= 3) s += 60;
         if (!zh.isBlank() && (asked.contains(zh) || zh.contains(asked))) s += 70;
-        if (!en.isBlank() && asked.contains(en)) s += 50;
+        if (!en.isBlank() && asked.contains(en.toLowerCase(java.util.Locale.ROOT))) s += 50;
         if (!zh.isBlank() && zh.equals(asked)) s += 40;
+        String mid = info.modId == null ? "" : info.modId.toLowerCase(java.util.Locale.ROOT);
+        String mzh = info.modNameZh == null ? "" : info.modNameZh.toLowerCase(java.util.Locale.ROOT);
+        String malt = info.modNameZhAlt == null ? "" : info.modNameZhAlt.toLowerCase(java.util.Locale.ROOT);
+        String men = info.modNameEn == null ? "" : info.modNameEn.toLowerCase(java.util.Locale.ROOT);
+        if (!mid.isBlank() && asked.contains(mid)) s += 90;
+        // Full or partial mod title in zh_tw, zh_cn, or English (森羅物語 / 森罗物语 / Farmer's Delight)
+        for (String title : new String[] { mzh, malt, men }) {
+            if (title.isBlank()) continue;
+            int bonus = title.equals(men) ? 80 : 90;
+            int cut = title.indexOf('：');
+            if (cut < 2) cut = title.indexOf(':');
+            String shortTitle = cut >= 2 ? title.substring(0, cut) : title;
+            if (asked.contains(title) || (shortTitle.length() >= 2 && asked.contains(shortTitle))) s += bonus;
+            else if (title.length() >= 4 && asked.contains(title.substring(0, 4))) s += 50;
+            else if (shortTitle.length() >= 4 && asked.contains(shortTitle.substring(0, 4))) s += 50;
+        }
         return s;
     }
 
     private static JsonObject itemObj(KnowledgeIndex.ItemInfo info, int score) {
+        return itemObj(KnowledgeBase.index(), info, score, true);
+    }
+
+    private static JsonObject itemObj(KnowledgeIndex idx, KnowledgeIndex.ItemInfo info, int score, boolean withMeta) {
         JsonObject o = new JsonObject();
         o.addProperty("id", info.id);
         o.addProperty("zh", info.zh);
         o.addProperty("en", info.en);
         o.addProperty("name", info.display());
+        o.addProperty("namespace", info.modId);
+        o.addProperty("mod", info.modDisplay());
+        o.addProperty("mod_en", info.modNameEn == null || info.modNameEn.isBlank() ? info.modId : info.modNameEn);
         if (score > 0) o.addProperty("score", score);
         o.addProperty("source", "item:" + info.id);
+        if (withMeta) {
+            o.addProperty("places_block", info.placesBlock);
+            JsonArray types = new JsonArray();
+            for (String ty : info.types) types.add(ty);
+            o.add("types", types);
+            JsonArray tags = new JsonArray();
+            int n = 0;
+            for (String tg : info.tags) {
+                if (n++ >= 8) break;
+                tags.add(tg);
+            }
+            o.add("tags", tags);
+            boolean amb = idx != null && idx.isAmbiguous(info);
+            o.addProperty("ambiguous", amb);
+            if (amb) {
+                JsonArray cols = new JsonArray();
+                for (KnowledgeIndex.ItemInfo c : idx.collisionsFor(info)) {
+                    JsonObject co = new JsonObject();
+                    co.addProperty("id", c.id);
+                    co.addProperty("zh", c.zh);
+                    co.addProperty("en", c.en);
+                    co.addProperty("mod", c.modDisplay());
+                    cols.add(co);
+                }
+                o.add("same_name_in_other_mods", cols);
+            }
+        }
         return o;
+    }
+
+    private static JsonArray collisionArr(KnowledgeIndex idx, KnowledgeIndex.ItemInfo info) {
+        JsonArray a = new JsonArray();
+        if (idx == null || info == null) return a;
+        for (KnowledgeIndex.ItemInfo c : idx.collisionsFor(info)) {
+            JsonObject o = new JsonObject();
+            o.addProperty("id", c.id);
+            o.addProperty("zh", c.zh);
+            o.addProperty("en", c.en);
+            o.addProperty("mod", c.modDisplay());
+            o.addProperty("namespace", c.modId);
+            JsonArray types = new JsonArray();
+            for (String ty : c.types) types.add(ty);
+            o.add("types", types);
+            a.add(o);
+        }
+        return a;
+    }
+
+    private static JsonArray obtainArr(KnowledgeIndex idx, KnowledgeIndex.ItemInfo info, int limit) {
+        JsonArray a = new JsonArray();
+        if (info == null) return a;
+        int n = 0;
+        for (String h : info.plantHints) {
+            if (n >= limit) break;
+            JsonObject o = new JsonObject();
+            o.addProperty("kind", "hint");
+            o.addProperty("text", h);
+            a.add(o);
+            n++;
+        }
+        for (KbFacts.LootRef r : info.loot) {
+            if (n >= limit) break;
+            JsonObject o = new JsonObject();
+            o.addProperty("kind", r.kind);
+            o.addProperty("source", r.source);
+            if (!r.note.isBlank()) o.addProperty("note", r.note);
+            if (idx != null && ("block".equals(r.kind) || "entity".equals(r.kind))) {
+                o.addProperty("name", idx.displayName(r.source.contains(":") && !r.source.contains("/") ? r.source : r.source));
+            }
+            a.add(o);
+            n++;
+        }
+        if (idx != null) {
+            for (KnowledgeIndex.RecipeInfo rec : idx.recipesFor(info.id)) {
+                if (n >= limit) break;
+                JsonObject o = new JsonObject();
+                o.addProperty("kind", "recipe");
+                o.addProperty("type", rec.type);
+                o.addProperty("text", idx.formatRecipe(rec));
+                o.addProperty("source", rec.source);
+                a.add(o);
+                n++;
+            }
+        }
+        return a;
     }
 
     private static JsonArray recipeArr(KnowledgeIndex idx, List<KnowledgeIndex.RecipeInfo> list, int limit) {
@@ -348,6 +485,41 @@ public final class KbTools {
         return o;
     }
 
+    private static void reappendCollisions(JsonObject out, KnowledgeIndex idx, String asked) {
+        if (out == null || idx == null || !out.has("items") || !out.get("items").isJsonArray()) return;
+        JsonArray items = out.getAsJsonArray("items");
+        Set<String> have = new LinkedHashSet<>();
+        for (var el : items) {
+            if (el.isJsonObject() && el.getAsJsonObject().has("id")) {
+                have.add(el.getAsJsonObject().get("id").getAsString());
+            }
+        }
+        java.util.List<JsonObject> extra = new java.util.ArrayList<>();
+        for (String id : new java.util.ArrayList<>(have)) {
+            KnowledgeIndex.ItemInfo info = idx.item(id);
+            if (info == null) continue;
+            for (KnowledgeIndex.ItemInfo c : idx.collisionsFor(info)) {
+                if (have.add(c.id)) extra.add(itemObj(idx, c, itemLexScore(idx, c, asked), true));
+            }
+        }
+        for (JsonObject o : extra) items.add(o);
+    }
+
+    private static void flagAmbiguous(JsonObject out) {
+        if (out == null || !out.has("items") || !out.get("items").isJsonArray()) return;
+        boolean ambiguous = false;
+        for (var el : out.getAsJsonArray("items")) {
+            if (el.isJsonObject() && el.getAsJsonObject().has("ambiguous")
+                    && el.getAsJsonObject().get("ambiguous").getAsBoolean()) { ambiguous = true; break; }
+        }
+        out.addProperty("ambiguous", ambiguous);
+        if (ambiguous) {
+            out.addProperty("note", "同一個顯示名稱出現在不同模組。請用模組名與完整 id 區分；若玩家已指出模組／手持／圖片 tooltip／上一題焦點，請只用那一項。");
+        } else {
+            out.remove("note");
+        }
+    }
+
     private static void cap(JsonObject o) { cap(o, RESULT_TOKEN_CAP); }
 
     private static void cap(JsonObject o, int tokenCap) {
@@ -355,7 +527,7 @@ public final class KbTools {
         if (Tokens.estimate(s) <= tokenCap) return;
         o.addProperty("truncated", true);
         // Drop the heaviest array we can find.
-        for (String key : new String[] {"docs", "usages", "recipes", "items", "search_docs"}) {
+        for (String key : new String[] {"docs", "usages", "recipes", "item_details", "items", "search_docs", "obtain", "collisions"}) {
             if (o.has(key) && o.get(key).isJsonArray() && o.getAsJsonArray(key).size() > 2) {
                 JsonArray a = o.getAsJsonArray(key);
                 JsonArray cut = new JsonArray();

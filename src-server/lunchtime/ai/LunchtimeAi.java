@@ -11,7 +11,7 @@ import org.slf4j.LoggerFactory;
 @Mod(LunchtimeAi.MOD_ID)
 public class LunchtimeAi {
     public static final String MOD_ID = "lunchtime_ai";
-    public static final String VERSION = "2.5.8";
+    public static final String VERSION = "2.5.9";
     public static final Logger LOGGER = LoggerFactory.getLogger("lunchtime-ai");
 
     public LunchtimeAi(IEventBus modBus) {

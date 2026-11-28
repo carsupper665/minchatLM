@@ -19,7 +19,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 2.5.8 session policy: resume the same CLI session, inject only new KB entries
+ * 2.5.9 session policy: resume the same CLI session, inject only new KB entries
  * and first-seen images, and seed a fresh session with a short memo on compact
  * or resume failure.
  */
@@ -62,6 +62,13 @@ public final class SessionPrompt {
                 + "search_items、get_item、get_recipe（以該物品為產物的配方）、get_usage（當材料的用法）、"
                 + "search_docs、get_doc。工具回傳的【遊戲內實際配方】與文件請優先採用，用到時標出「來源」。"
                 + "資料不足或工具找不到時，請直說不知道或不确定，不要編造。\n"
+                + "同一個中文或英文顯示名稱可能來自不同模組（例如稻米、番茄、爐灶）。"
+                + "工具會標出 namespace id、模組顯示名（繁中）與類型（種子／作物／食物／方塊），並把同名衝突標成 ambiguous。"
+                + "提到物品時請寫出模組名與完整 id，例如 稻米（森羅物語：廚房，kaleidoscope_cookery:rice）。"
+                + "若玩家上下文已能確定是哪一個——手持物品、截圖／tooltip 上的模組名或 id、上一題焦點、配方脈絡——就只答那一個；"
+                + "否則請簡短列出各個模組的差異，或反問要哪一個。\n"
+                + "若工具回傳 c: 標籤（如 c:seeds/rice、c:crops/rice），可說明不同模組物品是否在同一共通標籤下等效，不要把不同 id 當成同一個物品。\n"
+                + "問「要怎麼獲得／怎麼種」時，請看 get_item／get_usage 的 obtain：配方、方塊／箱子／生物戰利品，以及可從語言檔或進度推得的種植條件。沒寫到的不要編造。\n"
                 + "這是一段會延續的對話（同一 CLI session）。請記住先前的問題、你的思考與結論。"
                 + "遇到「那個」「它」「這碗」「剛剛」「上一題」等指示詞，請用 session 裡已出現的事物來理解；"
                 + "若仍不清楚，再向玩家確認或再呼叫工具。\n\n";
@@ -69,7 +76,8 @@ public final class SessionPrompt {
 
     public static String continuePrefix() {
         return "【延續同一段對話】請用先前的對話與思考理解指示詞。"
-                + "需要事實時再呼叫工具；不要重送已查過的整段資料。已看過的圖片不會再附檔。\n\n";
+                + "需要事實時再呼叫工具；不要重送已查過的整段資料。已看過的圖片不會再附檔。"
+                + "同名異模組物品仍要寫出模組名與 id；截圖 tooltip 若出現模組名或 id，以該項為準。\n\n";
     }
 
     public static List<String> extractItemIds(String text) {

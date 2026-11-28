@@ -155,3 +155,15 @@ Minecraft 模組助手裡，做得比較好的專案都把配方當**即時查�
 - https://code.claude.com/docs/en/mcp-quickstart
 - https://learn.chatgpt.com/docs/non-interactive-mode
 - https://learn.chatgpt.com/docs/developer-commands
+
+## 2.5.9 同名異模組與獲得途徑
+
+玩家回饋：模型分不清不同模組裡同名的物品（例如稻米：`kaleidoscope_cookery:rice` 對 `farmersdelight:rice`）。
+
+- `search_items` / `get_item` 一律帶 namespace id、模組顯示名（item group 的 zh_tw，否則 mods.toml）、類型提示（seed/crop/food/block）、以及 `c:` 等有用標籤。
+- 同一顯示名稱跨模組時標記 `ambiguous`，並回傳全部候選，不因 limit 丟掉另一個模組。
+- 查詢裡若出現模組名、完整 id、或 session／手持脈絡，提高該命名空間的分數。
+- `get_item` / `get_usage` 的 `obtain` 含：可從資料包推得的種植／說明（進度、invalid_placement、JEI info）、方塊／箱子／生物戰利品、以及產出該物的配方。不編造資料包沒寫的種植條件。
+- 系統提示要求：能確定就只答那一個，否則並列或反問；可用 `c:seeds/rice` 這類標籤說明共通標籤，但不要把不同 id 當成同一物品。
+- 模組中文名優先取 zh_tw（item_group / itemGroup，含 `cookery_main` 這類 `_main` 鍵），zh_cn 只當查詢別名，避免「森羅物語」對不上「森罗物语」。
+- `search_items` 在 token cap 截斷後會把被丟掉的同名衝突候選再加回去。

@@ -36,11 +36,29 @@ public final class KnowledgeIndex {
         public final String id;
         public String zh = "";
         public String en = "";
-        ItemInfo(String id) { this.id = id; }
+        public String modId = "";
+        public String modNameZh = "";
+        public String modNameZhAlt = "";
+        public String modNameEn = "";
+        public boolean placesBlock;
+        public final java.util.ArrayList<String> types = new java.util.ArrayList<>();
+        public final java.util.ArrayList<String> tags = new java.util.ArrayList<>();
+        public final java.util.ArrayList<String> plantHints = new java.util.ArrayList<>();
+        public final java.util.ArrayList<KbFacts.LootRef> loot = new java.util.ArrayList<>();
+        ItemInfo(String id) {
+            this.id = id;
+            int c = id.indexOf(':');
+            this.modId = c > 0 ? id.substring(0, c) : "";
+        }
         public String display() {
             if (!zh.isBlank()) return zh + " (" + id + ")";
             if (!en.isBlank()) return en + " (" + id + ")";
             return id;
+        }
+        public String modDisplay() {
+            if (!modNameZh.isBlank()) return modNameZh;
+            if (!modNameEn.isBlank()) return modNameEn;
+            return modId;
         }
     }
 
@@ -88,6 +106,9 @@ public final class KnowledgeIndex {
     private final Map<String, Set<String>> synonyms = new LinkedHashMap<>();
     private final Map<String, List<RecipeInfo>> recipesByResult = new HashMap<>();
     private final Map<String, List<RecipeInfo>> recipesByIngredient = new HashMap<>();
+    final KbFacts facts = new KbFacts();
+    private final Map<String, List<ItemInfo>> collisionsZh = new HashMap<>();
+    private final Map<String, List<ItemInfo>> collisionsEn = new HashMap<>();
     private int[] chunkDf;
     private boolean statsReady = false;
     private String status = "空索引";
@@ -98,6 +119,60 @@ public final class KnowledgeIndex {
     public String status() { return status; }
     public ItemInfo item(String id) { return items.get(id); }
     public Map<String, ItemInfo> items() { return items; }
+    public String modDisplay(String modId) { return facts.modDisplay(modId); }
+    public List<ItemInfo> collisionsFor(ItemInfo info) {
+        if (info == null) return List.of();
+        LinkedHashSet<ItemInfo> out = new LinkedHashSet<>();
+        if (!info.zh.isBlank()) {
+            List<ItemInfo> g = collisionsZh.get(normName(info.zh));
+            if (g != null) out.addAll(g);
+        }
+        if (!info.en.isBlank()) {
+            List<ItemInfo> g = collisionsEn.get(normName(info.en));
+            if (g != null) out.addAll(g);
+        }
+        out.remove(info);
+        // only keep cross-mod
+        out.removeIf(o -> o.modId.equals(info.modId) && !o.id.equals(info.id) && false);
+        List<ItemInfo> cross = new ArrayList<>();
+        for (ItemInfo o : out) if (!o.modId.equals(info.modId)) cross.add(o);
+        return cross;
+    }
+    public boolean isAmbiguous(ItemInfo info) {
+        return info != null && !collisionsFor(info).isEmpty();
+    }
+    static String normName(String s) {
+        if (s == null) return "";
+        return s.toLowerCase(Locale.ROOT).replace(" ", "").trim();
+    }
+    public void rebuildCollisions() {
+        collisionsZh.clear();
+        collisionsEn.clear();
+        for (ItemInfo info : items.values()) {
+            if (!info.zh.isBlank()) {
+                collisionsZh.computeIfAbsent(normName(info.zh), k -> new ArrayList<>()).add(info);
+            }
+            if (!info.en.isBlank()) {
+                collisionsEn.computeIfAbsent(normName(info.en), k -> new ArrayList<>()).add(info);
+            }
+        }
+    }
+    /** Cross-mod same-display-name groups (zh or en). */
+    public List<List<ItemInfo>> allCollisionGroups() {
+        LinkedHashMap<String, List<ItemInfo>> groups = new LinkedHashMap<>();
+        for (var e : collisionsZh.entrySet()) {
+            Set<String> nss = new HashSet<>();
+            for (ItemInfo i : e.getValue()) nss.add(i.modId);
+            if (nss.size() >= 2) groups.put("zh:" + e.getKey(), e.getValue());
+        }
+        for (var e : collisionsEn.entrySet()) {
+            Set<String> nss = new HashSet<>();
+            for (ItemInfo i : e.getValue()) nss.add(i.modId);
+            if (nss.size() >= 2) groups.putIfAbsent("en:" + e.getKey(), e.getValue());
+        }
+        return new ArrayList<>(groups.values());
+    }
+    static String langKeyToIdPublic(String key) { return langKeyToId(key); }
     public List<RecipeInfo> recipes() { return recipes; }
     public List<Chunk> docs() { return chunks; }
     public List<RecipeInfo> usagesFor(String itemId) {
@@ -152,6 +227,7 @@ public final class KnowledgeIndex {
         // per-term df is stored via a map we keep
         this.termDf = df;
         this.statsReady = true;
+        facts.finish(this);
         status = "物品 " + items.size() + "、配方 " + recipes.size() + "、知識片段 " + chunks.size();
     }
 
@@ -170,6 +246,7 @@ public final class KnowledgeIndex {
                     else if (isRecipe(lower)) indexRecipe(name, in);
                     else if (isAdvancement(lower)) indexAdvancement(name, in);
                     else if (isPatchouliOrBook(lower)) indexBookPage(name, in);
+                    else facts.indexEntry(name, in);
                 } catch (Exception ignored) {}
             }
         } catch (Exception ignored) {}
@@ -625,7 +702,9 @@ public final class KnowledgeIndex {
                 } else if (info.en.isBlank()) {
                     info.en = stripSection(value);
                 }
+                facts.markBlockLang(key);
             }
+            facts.noteLang(key, stripSection(value), zh, tw);
             if (isNarrativeKey(key) && value.length() >= 8) {
                 Chunk c = new Chunk();
                 c.source = path + "#" + key;
@@ -643,7 +722,9 @@ public final class KnowledgeIndex {
         // ".description" / ".comment" keys dump UI chrome and inflate prompts.
         return k.contains(".ponder.") || k.contains("tooltip.") || k.contains(".tooltip")
                 || k.contains("advancements.") && (k.endsWith(".desc") || k.endsWith(".description") || k.endsWith(".title"))
-                || k.contains("tip.");
+                || k.contains("tip.")
+                || k.endsWith(".invalid_placement")
+                || k.contains("jei.") && k.contains(".info.");
     }
 
     private static String kindOfLangKey(String key) {

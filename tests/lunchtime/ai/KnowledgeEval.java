@@ -12,7 +12,7 @@ public final class KnowledgeEval {
     public static void main(String[] args) throws Exception {
         Path mods = Path.of(args.length > 0 ? args[0] : "/workspace/lunchtime-trim/testenv/client/mods");
         Path faq = Path.of(args.length > 1 ? args[1] : "/workspace/lunchtime-trim/testenv/client/config/lunchtime-ai/faq");
-        Path out = Path.of(args.length > 2 ? args[2] : "/workspace/lunchtime-trim/testenv/logs/ai258/kb-eval.txt");
+        Path out = Path.of(args.length > 2 ? args[2] : "/workspace/lunchtime-trim/testenv/logs/ai259/kb-eval.txt");
         System.out.println("loading index from " + mods);
         long t0 = System.currentTimeMillis();
         KnowledgeIndex idx = KnowledgeIndex.load(mods, faq);
@@ -22,7 +22,7 @@ public final class KnowledgeEval {
         Case[] cases = cases();
         int newHit = 0, oldHit = 0, n = cases.length;
         StringBuilder report = new StringBuilder();
-        report.append("KnowledgeEval 2.5.8 (tools vs 2.5.7 retrieve vs legacy)\n");
+        report.append("KnowledgeEval 2.5.9 (tools vs 2.5.7 retrieve vs legacy)\n");
         report.append(idx.status()).append('\n');
         report.append("questions=").append(n).append('\n');
 
@@ -61,10 +61,14 @@ public final class KnowledgeEval {
             KnowledgeIndex.RetrieveResult nw = idx.retrieve(c.q, List.of(), KnowledgeIndex.DEFAULT_TOP_K, KnowledgeIndex.DEFAULT_TOKEN_CAP);
             KnowledgeIndex.RetrieveResult old = idx.retrieveLegacy(c.q, List.of(), KnowledgeIndex.DEFAULT_TOP_K);
             String tools = KbTools.gatherText(c.q, List.of());
-            boolean th = containsAny(tools, c.needles) || (c.expectMiss && !containsStrong(tools, c.needles));
-            if (c.expectMiss) th = !containsStrong(tools, c.needles);
-            boolean nh = containsAny(nw.text, c.needles);
-            boolean oh = containsAny(old.text, c.needles);
+            boolean th = c.requireAll ? containsAll(tools, c.needles) : containsAny(tools, c.needles);
+            boolean nh = c.requireAll ? containsAll(nw.text, c.needles) : containsAny(nw.text, c.needles);
+            boolean oh = c.requireAll ? containsAll(old.text, c.needles) : containsAny(old.text, c.needles);
+            if (c.expectMiss) {
+                th = !containsStrong(tools, c.needles);
+                nh = !containsStrong(nw.text, c.needles);
+                oh = !containsStrong(old.text, c.needles);
+            }
             if (c.expectMiss) {
                 // negative case: success is NOT finding a made-up item as if it existed? we still score presence of honesty later.
                 // For retrieval, a miss on needles is a HIT for "does not invent".
@@ -184,9 +188,11 @@ public final class KnowledgeEval {
         final String q;
         final String[] needles;
         final boolean expectMiss;
-        Case(String q, String... needles) { this(q, false, needles); }
-        Case(String q, boolean expectMiss, String... needles) {
-            this.q = q; this.needles = needles; this.expectMiss = expectMiss;
+        final boolean requireAll;
+        Case(String q, String... needles) { this(q, false, false, needles); }
+        Case(String q, boolean expectMiss, String... needles) { this(q, expectMiss, false, needles); }
+        Case(String q, boolean expectMiss, boolean requireAll, String... needles) {
+            this.q = q; this.needles = needles; this.expectMiss = expectMiss; this.requireAll = requireAll;
         }
     }
 
@@ -232,10 +238,36 @@ public final class KnowledgeEval {
                 q("這個包有沒有熱力膨脹", "thermal", "熱力膨脹"),
                 miss("這個包怎麼做機制礦機", "mekanism", "digital_miner", "機制礦機"),
                 miss("原版附魔台在哪個維度", "the_nether", "end_gateway"),
+                // 2.5.9: same-name collisions and obtain/plant
+                all("稻米是哪個模組的", "kaleidoscope_cookery:rice", "farmersdelight:rice"),
+                all("稻米要怎麼獲得", "kaleidoscope_cookery:rice", "farmersdelight:rice"),
+                all("森羅物語的稻米要怎麼種", "kaleidoscope_cookery:rice"),
+                all("農夫樂事的稻米怎麼種", "farmersdelight:rice"),
+                all("kaleidoscope_cookery:rice 怎麼獲得", "kaleidoscope_cookery:rice", "rice_panicle"),
+                all("野稻米和野生水稻有什麼差別", "kaleidoscope_cookery:wild_rice", "farmersdelight:wild_rice"),
+                all("番茄是哪個模組的", "kaleidoscope_cookery:tomato", "farmersdelight:tomato"),
+                all("爐灶是哪個模組的", "kaleidoscope_cookery:stove", "farmersdelight:stove"),
+                all("鐵刀和鐵菜刀有什麼不同", "farmersdelight:iron_knife", "kaleidoscope_cookery:iron_kitchen_knife"),
+                q("生菜是哪個模組的", "kaleidoscope_cookery:lettuce"),
+                q("高麗菜是哪個模組的", "farmersdelight:cabbage"),
+                all("生菜和高麗菜是同一個東西嗎", "kaleidoscope_cookery:lettuce", "farmersdelight:cabbage"),
+                q("兩個模組的稻米是不是同一種標籤", "c:seeds/rice", "c:crops/rice", "c:seeds"),
         };
     }
 
     static Case miss(String q, String... needles) { return new Case(q, true, needles); }
 
     static Case q(String q, String... needles) { return new Case(q, needles); }
+
+    static Case all(String q, String... needles) { return new Case(q, false, true, needles); }
+
+    static boolean containsAll(String text, String[] needles) {
+        if (text == null) return false;
+        String t = text.toLowerCase(Locale.ROOT);
+        for (String n : needles) {
+            if (n == null || n.isBlank()) continue;
+            if (!t.contains(n.toLowerCase(Locale.ROOT))) return false;
+        }
+        return true;
+    }
 }
