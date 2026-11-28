@@ -246,6 +246,7 @@ public final class AskService {
         if (session == null) {
             return KnowledgeBase.localAnswer(question, ctx);
         }
+        session.ensureLists();
         if ("local".equalsIgnoreCase(cfg.backend)) {
             session.lastUsedLocalFallback = true;
             return KnowledgeBase.localAnswer(question, ctx);
@@ -259,13 +260,8 @@ public final class AskService {
                     + "。請在開服電腦安裝對應 CLI 並登入，或在 config/lunchtime-ai/config.json 設定 backend 與 cliPath。可選 wsl: 前綴。）";
         }
 
-        String snippets = KnowledgeBase.retrieve(question, ctx.interestIds, cfg.topK);
-        String prompt = buildPrompt(question, ctx, snippets, recipeContext, playerId, images);
+        try { McpSupport.writeProjectConfig(cfg.workDir()); } catch (Exception ignored) {}
 
-        // Do not --resume a bloated CLI session: each ask is a fresh process with
-        // only the last few truncated text turns. That is what keeps a typical
-        // request under ~8K tokens and never resends past images.
-        String resume = null;
         StringBuilder thinkingBuf = new StringBuilder();
         StreamEvents.Progress progress = new StreamEvents.Progress() {
             private void send(String op, String text) {
@@ -286,67 +282,121 @@ public final class AskService {
                 send("tool", line);
             }
         };
-        CliBackend.Result result = CliBackend.ask(cli, prompt, resume, images, progress);
+
+        boolean compactBefore = false;
+        if (session.hasGrokSession() && session.tokensUsed >= cfg.compactThresholdTokens()) {
+            progress.stage("正在壓縮對話以騰出上下文…");
+            compactBefore = compactNow(cli, session, question, ctx);
+        }
+
+        QueryRewriter.Result rw = QueryRewriter.rewrite(question, SessionPrompt.extraIds(question, ctx, session, playerId));
+        boolean first = !session.hasGrokSession();
+        String memo = first && session.lastMemo != null && !session.lastMemo.isBlank() ? session.lastMemo : "";
+        // Do not dump KB into the prompt. Local prefetch only if this backend cannot call MCP.
+        String toolFacts = "";
+        boolean prefetch = "mock".equalsIgnoreCase(kind) ? false : false;
+        // Real CLIs get MCP; the mock CLI calls tools itself. Prefetch stays off.
+        SessionPrompt.Built built = SessionPrompt.build(
+                question, ctx, new KnowledgeIndex.RetrieveResult(), recipeContext, playerId,
+                images, session, first, memo, rw, toolFacts);
+
+        String resume = first ? null : session.grokSessionId;
+        CliBackend.Result result = CliBackend.ask(cli, built.prompt, resume, built.attachImages, progress);
+        boolean resumeFail = false;
+        if (!result.ok() && resume != null && CliBackend.isResumeMiss(result)) {
+            resumeFail = true;
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] resume miss on {}: {}", resume, result.problem());
+            String seedMemo = SessionPrompt.localSummary(playerId, question);
+            session.beginFreshCliSession();
+            session.lastMemo = seedMemo;
+            session.ensureLists();
+            first = true;
+            built = SessionPrompt.build(question, ctx, new KnowledgeIndex.RetrieveResult(), recipeContext,
+                    playerId, images, session, true, seedMemo, rw, toolFacts);
+            result = CliBackend.ask(cli, built.prompt, null, built.attachImages, progress);
+        }
         if (out != null) {
             out[0] = result.text == null ? "" : result.text;
             out[1] = thinkingBuf.toString();
         }
-        int estimated = Tokens.estimate(prompt) + Tokens.estimate(result.text);
+        int estimated = Tokens.estimate(built.prompt) + Tokens.estimate(result.text);
         if (result.ok()) {
             if (result.sessionId != null && !result.sessionId.isBlank()) {
                 session.grokSessionId = result.sessionId;
             }
             session.turns++;
             session.lastUsedLocalFallback = false;
-            if (result.usageTotal > 0) {
+            if (result.usageSession > 0) {
+                session.tokensUsed = result.usageSession;
+                session.lastCliUsage = result.usageTotal > 0 ? result.usageTotal : result.usageSession;
+            } else if (result.usageTotal > 0) {
                 session.lastCliUsage = result.usageTotal;
                 session.tokensUsed += result.usageTotal;
             } else {
                 session.lastCliUsage = 0;
                 session.tokensUsed += estimated;
             }
+            SessionPrompt.markSent(session, built);
+            SessionPrompt.rememberFocus(session, built.kb, question, result.text);
+            for (String id : rw.resolvedIds) {
+                if (id != null && !id.isBlank() && !session.focusIds.contains(id)) session.focusIds.add(0, id);
+            }
+            SessionPrompt.logTurn(session, built,
+                    resume == null ? "" : resume,
+                    resume != null && !resumeFail,
+                    compactBefore, resumeFail,
+                    result.usageTotal, result.usageSession, session.tokensUsed,
+                    shorten(result.text, 120));
             return result.text.trim();
         }
         session.lastUsedLocalFallback = true;
         String note = result.problem();
         LunchtimeAi.LOGGER.warn("[lunchtime-ai] CLI failed: {}", note);
+        SessionPrompt.logTurn(session, built, resume == null ? "" : resume, false, compactBefore, resumeFail,
+                result.usageTotal, result.usageSession, session.tokensUsed, note);
         return note + "\n\n" + KnowledgeBase.localAnswer(question, ctx);
+    }
+
+    private static boolean compactNow(CliResolver.Resolved cli, PlayerSession session, String question, GameContext ctx) {
+        String old = session.grokSessionId;
+        String extra = "";
+        if (session.focusIds != null && !session.focusIds.isEmpty()) {
+            extra = "焦點物品（請用 get_item / get_recipe 自行查詢，不必等我們重貼全文）："
+                    + String.join("、", session.focusIds);
+        }
+        CliBackend.Result c = CliBackend.compact(cli, old, extra);
+        session.compactCount++;
+        session.lastCompactEpochMs = System.currentTimeMillis();
+        if (!c.ok()) {
+            // Local memo + new session seed.
+            String memo = SessionPrompt.localSummary(session.uuid(), question);
+            session.beginFreshCliSession();
+            session.lastMemo = memo;
+            session.lastCompactNote = "本地摘要後開新 session（CLI compact 失敗：" + c.problem() + "）";
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] compact failed, will seed next ask: {}", c.problem());
+            return true;
+        }
+        boolean fresh = c.usedCompactFallback
+                || (c.sessionId != null && !c.sessionId.isBlank() && !c.sessionId.equals(old));
+        if (c.sessionId != null && !c.sessionId.isBlank()) session.grokSessionId = c.sessionId;
+        if (fresh) {
+            session.sentKbIds.clear();
+            session.sentImagePaths.clear();
+            session.lastMemo = SessionPrompt.localSummary(session.uuid(), question);
+        }
+        if (c.usageSession > 0) session.tokensUsed = c.usageSession;
+        else if (c.usageTotal > 0 && !c.usedCompactFallback) session.tokensUsed = c.usageTotal;
+        else session.tokensUsed = Math.min(session.tokensUsed, AiConfig.get().compactRemainderTokens());
+        session.lastCliUsage = c.usageTotal;
+        session.lastCompactNote = (c.usedCompactFallback ? "摘要後新 session " : "原生 /compact ")
+                + (session.grokSessionId == null ? "" : session.grokSessionId)
+                + " tokensUsed=" + session.tokensUsed;
+        LunchtimeAi.LOGGER.info("[lunchtime-ai] compact {}", session.lastCompactNote);
+        return true;
     }
 
     private static MinecraftServer playerServer() {
         return ServerEvents.server();
-    }
-
-    private static String buildPrompt(String question, GameContext ctx, String snippets,
-                                      String recipeContext, UUID playerId, List<Pictures.Saved> images) {
-        PromptSections sec = new PromptSections();
-        sec.system = "你是「午餐時光 Trim Create & Delight」（Minecraft 1.21.1 / NeoForge 21.1.266）的伺服器內諮詢助手。"
-                + "請一律用繁體中文（台灣用詞）回答，精簡實用。不要編造這個包沒有的模組。"
-                + "可用 Markdown（標題、清單、粗體、程式碼、表格、連結）。提到遊戲物品時可用 [item:modid:id] 語法。"
-                + "回覆時若用到知識庫片段，請點出「來源」。最近幾輪文字會附在下方；不要假設還有更早的對話。\n\n";
-        sec.context = "【玩家狀態】\n" + (ctx == null ? "" : ctx.format()) + "\n";
-        sec.knowledge = "【知識庫片段（請優先採用，並保留來源；已精選、已截斷）】\n"
-                + (snippets == null ? "（沒有對到知識庫片段）\n" : snippets);
-        sec.history = PromptSections.formatRecentHistory(playerId, question,
-                PromptSections.HISTORY_TURNS, PromptSections.HISTORY_TOKENS_PER_TURN);
-        if (recipeContext != null && !recipeContext.isBlank()) {
-            sec.recipe = "【遊戲內實際配方（來自配方管理器 / EMI，請以此為準，勿編造材料）】\n"
-                    + PromptSections.trimTokens(recipeContext.trim(), PromptSections.RECIPE_TOKEN_CAP) + "\n";
-        }
-        sec.question = "【玩家這次的問題】\n" + question + "\n";
-        if (images != null && !images.isEmpty()) {
-            StringBuilder note = new StringBuilder();
-            note.append("\n【玩家這次附上的圖片】共 ").append(images.size()).append(" 張，請直接查看檔案後再回答。\n");
-            for (Pictures.Saved img : images) {
-                if (img == null || img.path == null) continue;
-                note.append("- ").append(img.path.toAbsolutePath().normalize())
-                        .append(" (").append(img.mime).append(", ")
-                        .append(img.width).append("x").append(img.height).append(")\n");
-            }
-            sec.imageNote = note.toString();
-        }
-        sec.log(question == null ? "" : question.replace('\n', ' '));
-        return sec.build();
     }
 
     private static void waitForKb(long timeoutMs) {

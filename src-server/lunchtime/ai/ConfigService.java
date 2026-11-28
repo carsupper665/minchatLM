@@ -57,6 +57,7 @@ public final class ConfigService {
         o.addProperty("modelContextWindow", c.modelContextWindow);
         o.addProperty("compactThresholdPercent", c.compactThresholdPercent);
         o.addProperty("compactRemainderPercent", c.compactRemainderPercent);
+        o.addProperty("compactMaxTokens", c.compactMaxTokens);
         o.addProperty("timeoutSeconds", c.timeoutSeconds);
         o.addProperty("whitelistEnabled", Whitelist.isEnabled());
         JsonArray wl = new JsonArray();
@@ -106,6 +107,7 @@ public final class ConfigService {
         if (has(o, "modelContextWindow")) c.modelContextWindow = num(o, "modelContextWindow", c.modelContextWindow);
         if (has(o, "compactThresholdPercent")) c.compactThresholdPercent = num(o, "compactThresholdPercent", c.compactThresholdPercent);
         if (has(o, "compactRemainderPercent")) c.compactRemainderPercent = num(o, "compactRemainderPercent", c.compactRemainderPercent);
+        if (has(o, "compactMaxTokens")) c.compactMaxTokens = num(o, "compactMaxTokens", c.compactMaxTokens);
         if (has(o, "timeoutSeconds")) c.timeoutSeconds = num(o, "timeoutSeconds", c.timeoutSeconds);
         c.sanitize();
         AiConfig.save();

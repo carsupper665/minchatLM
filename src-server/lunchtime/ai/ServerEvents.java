@@ -57,6 +57,7 @@ public final class ServerEvents {
     public static void onStopping(ServerStoppingEvent event) {
         SessionStore.save();
         AskService.shutdown();
+        KbGateway.stop();
         SERVER = null;
     }
 

@@ -40,6 +40,23 @@ public final class Tokens {
      * Prefer {@code usage.total_tokens} when present; otherwise sum the documented
      * input + cache + output fields. Returns 0 if nothing usable is in the object.
      */
+    /**
+     * Cumulative session tokens when the CLI reports them ({@code usage.session_tokens}).
+     * Returns 0 if absent.
+     */
+    public static int parseSessionTokens(JsonObject root) {
+        if (root == null) return 0;
+        int direct = intField(root, "session_tokens");
+        if (direct <= 0) direct = intField(root, "sessionTokens");
+        JsonObject usage = obj(root, "usage");
+        if (usage != null) {
+            int s = intField(usage, "session_tokens");
+            if (s <= 0) s = intField(usage, "sessionTokens");
+            if (s > 0) return s;
+        }
+        return Math.max(0, direct);
+    }
+
     public static int parseUsageTotal(JsonObject root) {
         if (root == null) {
             return 0;

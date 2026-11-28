@@ -1,0 +1,358 @@
+package lunchtime.ai;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * 2.5.8 session policy: resume the same CLI session, inject only new KB entries
+ * and first-seen images, and seed a fresh session with a short memo on compact
+ * or resume failure.
+ */
+public final class SessionPrompt {
+    public static final int FIRST_KB_TOKEN_CAP = KnowledgeIndex.DEFAULT_TOKEN_CAP;
+    public static final int DELTA_KB_TOKEN_CAP = 1800;
+    public static final int FOCUS_CAP = 12;
+    public static final int SUMMARY_TURNS = 8;
+    public static final int SUMMARY_TOKENS_PER_TURN = 180;
+
+    private static final Pattern ITEM_TAG = Pattern.compile(
+            "\\[item:([a-z0-9_.-]+:[a-z0-9_./-]+)\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BARE_ID = Pattern.compile(
+            "\\b([a-z0-9_.-]+:[a-z0-9_./-]+)\\b", Pattern.CASE_INSENSITIVE);
+    private static final DateTimeFormatter TS =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withZone(java.time.ZoneId.of("Asia/Taipei"));
+
+    private SessionPrompt() {}
+
+    public static final class Built {
+        public String prompt = "";
+        public PromptSections sections = new PromptSections();
+        public List<Pictures.Saved> attachImages = new ArrayList<>();
+        public List<String> imageRefs = new ArrayList<>();
+        public KnowledgeIndex.RetrieveResult kb = new KnowledgeIndex.RetrieveResult();
+        public boolean firstTurn;
+        public boolean seededWithMemo;
+        public String recipeKey = "";
+        public boolean recipeNew;
+        public List<String> extraIds = new ArrayList<>();
+        public int bytes;
+        public int tokensEst;
+    }
+
+    public static String systemPrompt() {
+        return "你是「午餐時光 Trim Create & Delight」（Minecraft 1.21.1 / NeoForge 21.1.266）的伺服器內諮詢助手。"
+                + "請一律用繁體中文（台灣用詞）回答，精簡實用。不要編造這個包沒有的模組。"
+                + "可用 Markdown（標題、清單、粗體、程式碼、表格、連結）。提到遊戲物品時可用 [item:modid:id] 語法。\n"
+                + "請用工具查這個包裡的事實，不要靠訓練記憶猜配方："
+                + "search_items、get_item、get_recipe（以該物品為產物的配方）、get_usage（當材料的用法）、"
+                + "search_docs、get_doc。工具回傳的【遊戲內實際配方】與文件請優先採用，用到時標出「來源」。"
+                + "資料不足或工具找不到時，請直說不知道或不确定，不要編造。\n"
+                + "這是一段會延續的對話（同一 CLI session）。請記住先前的問題、你的思考與結論。"
+                + "遇到「那個」「它」「這碗」「剛剛」「上一題」等指示詞，請用 session 裡已出現的事物來理解；"
+                + "若仍不清楚，再向玩家確認或再呼叫工具。\n\n";
+    }
+
+    public static String continuePrefix() {
+        return "【延續同一段對話】請用先前的對話與思考理解指示詞。"
+                + "需要事實時再呼叫工具；不要重送已查過的整段資料。已看過的圖片不會再附檔。\n\n";
+    }
+
+    public static List<String> extractItemIds(String text) {
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        if (text == null || text.isBlank()) return new ArrayList<>();
+        Matcher m = ITEM_TAG.matcher(text);
+        while (m.find()) ids.add(m.group(1).toLowerCase(Locale.ROOT));
+        KnowledgeIndex idx = KnowledgeBase.index();
+        Matcher b = BARE_ID.matcher(text);
+        while (b.find()) {
+            String id = b.group(1).toLowerCase(Locale.ROOT);
+            if (idx != null && idx.item(id) != null) ids.add(id);
+        }
+        return new ArrayList<>(ids);
+    }
+
+    public static List<String> extraIds(String question, GameContext ctx, PlayerSession session, UUID playerId) {
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        if (ctx != null && ctx.interestIds != null) {
+            for (String id : ctx.interestIds) if (id != null && !id.isBlank()) ids.add(id);
+        }
+        if (session != null && session.focusIds != null) {
+            for (String id : session.focusIds) if (id != null && !id.isBlank()) ids.add(id);
+        }
+        ids.addAll(extractItemIds(question));
+        if (playerId != null) {
+            List<ConversationStore.Msg> all = ConversationStore.get(playerId);
+            int n = 0;
+            for (int i = all.size() - 1; i >= 0 && n < 6; i--) {
+                ConversationStore.Msg msg = all.get(i);
+                if (msg == null) continue;
+                String role = msg.role == null ? "" : msg.role;
+                if (!"user".equals(role) && !"assistant".equals(role)) continue;
+                ids.addAll(extractItemIds(msg.text));
+                n++;
+            }
+        }
+        return new ArrayList<>(ids);
+    }
+
+    public static void rememberFocus(PlayerSession session, KnowledgeIndex.RetrieveResult kb,
+                                     String question, String answer) {
+        if (session == null) return;
+        session.ensureLists();
+        LinkedHashSet<String> next = new LinkedHashSet<>();
+        if (kb != null) {
+            for (KnowledgeIndex.Hit h : kb.selected) addFocusFromHit(next, h);
+            for (KnowledgeIndex.Hit h : kb.skipped) addFocusFromHit(next, h);
+        }
+        for (String id : extractItemIds(question)) next.add(id);
+        for (String id : extractItemIds(answer)) next.add(id);
+        // Keep previous focus after the newly resolved ones, then trim.
+        if (session.focusIds != null) {
+            for (String id : session.focusIds) if (id != null && !id.isBlank()) next.add(id);
+        }
+        List<String> list = new ArrayList<>(next);
+        if (list.size() > FOCUS_CAP) list = new ArrayList<>(list.subList(0, FOCUS_CAP));
+        session.focusIds = list;
+    }
+
+    private static void addFocusFromHit(Set<String> into, KnowledgeIndex.Hit h) {
+        if (h == null || h.key == null || h.key.isBlank()) return;
+        if ("item".equals(h.kind) || "recipe".equals(h.kind)) into.add(h.key);
+    }
+
+    public static String localSummary(UUID playerId, String currentQuestion) {
+        List<ConversationStore.Msg> all = playerId == null ? List.of() : ConversationStore.get(playerId);
+        List<ConversationStore.Msg> picked = new ArrayList<>();
+        for (int i = all.size() - 1; i >= 0 && picked.size() < SUMMARY_TURNS * 2; i--) {
+            ConversationStore.Msg m = all.get(i);
+            if (m == null) continue;
+            String role = m.role == null ? "" : m.role;
+            if (!"user".equals(role) && !"assistant".equals(role)) continue;
+            if ("user".equals(role) && currentQuestion != null && currentQuestion.equals(m.text) && picked.isEmpty()) {
+                continue;
+            }
+            picked.add(0, m);
+        }
+        if (picked.isEmpty()) return "（尚無先前對話可摘要）";
+        StringBuilder sb = new StringBuilder();
+        for (ConversationStore.Msg m : picked) {
+            String role = "user".equals(m.role) ? "玩家" : "助手";
+            String body = PromptSections.trimTokens(m.text == null ? "" : m.text.replace('\n', ' '),
+                    SUMMARY_TOKENS_PER_TURN);
+            sb.append("- ").append(role).append("：").append(body);
+            if (m.images != null && !m.images.isEmpty()) {
+                sb.append("（曾附圖：").append(String.join("、", m.images)).append("）");
+            }
+            sb.append("\n");
+        }
+        return sb.toString().trim();
+    }
+
+    public static String recipeKey(String recipeContext) {
+        if (recipeContext == null || recipeContext.isBlank()) return "";
+        return "recipe-ctx:" + Integer.toHexString(recipeContext.hashCode());
+    }
+
+    public static String imageKey(Pictures.Saved img) {
+        if (img == null || img.path == null) return "";
+        return img.path.toAbsolutePath().normalize().toString();
+    }
+
+    public static Built build(String question, GameContext ctx, KnowledgeIndex.RetrieveResult kb,
+                              String recipeContext, UUID playerId, List<Pictures.Saved> images,
+                              PlayerSession session, boolean firstTurn, String memo) {
+        return build(question, ctx, kb, recipeContext, playerId, images, session, firstTurn, memo, null, "");
+    }
+
+    public static Built build(String question, GameContext ctx, KnowledgeIndex.RetrieveResult kb,
+                              String recipeContext, UUID playerId, List<Pictures.Saved> images,
+                              PlayerSession session, boolean firstTurn, String memo,
+                              QueryRewriter.Result rewrite, String toolFacts) {
+        if (session != null) session.ensureLists();
+        Built b = new Built();
+        b.firstTurn = firstTurn;
+        b.kb = kb == null ? new KnowledgeIndex.RetrieveResult() : kb;
+        b.seededWithMemo = memo != null && !memo.isBlank();
+        b.extraIds = extraIds(question, ctx, session, playerId);
+
+        List<Pictures.Saved> incoming = images == null ? List.of() : images;
+        Collection<String> alreadyImg = session == null || session.sentImagePaths == null
+                ? Set.of() : session.sentImagePaths;
+        for (Pictures.Saved img : incoming) {
+            String key = imageKey(img);
+            if (key.isEmpty()) continue;
+            if (alreadyImg.contains(key)) {
+                b.imageRefs.add(img.path.getFileName().toString());
+            } else {
+                b.attachImages.add(img);
+            }
+        }
+
+        PromptSections sec = new PromptSections();
+        if (firstTurn) {
+            sec.system = systemPrompt();
+        } else {
+            sec.system = continuePrefix();
+        }
+        sec.context = "【玩家狀態】\n" + (ctx == null ? "" : ctx.format()) + "\n";
+        if (b.seededWithMemo) {
+            sec.history = "【先前對話摘要（因壓縮或無法續用舊 session 而寫入）】\n" + memo.trim() + "\n";
+        } else if (firstTurn && playerId != null) {
+            // Fresh CLI session but we still have chat history (e.g. after undo): seed a short recap only.
+            String recap = PromptSections.formatRecentHistory(playerId, question,
+                    PromptSections.HISTORY_TURNS, PromptSections.HISTORY_TOKENS_PER_TURN);
+            if (recap != null && !recap.isBlank()) sec.history = recap;
+        }
+        String kbText = b.kb.text == null ? "" : b.kb.text;
+        if (!kbText.isBlank()) {
+            String label = firstTurn
+                    ? "【知識庫片段（請優先採用，並保留來源；已精選、已截斷）】\n"
+                    : "【新知識庫片段（這一輪尚未寄過，請優先採用並保留來源）】\n";
+            sec.knowledge = label + kbText;
+        }
+        b.recipeKey = recipeKey(recipeContext);
+        boolean recipeAlready = !b.recipeKey.isEmpty() && session != null
+                && session.sentKbIds != null && session.sentKbIds.contains(b.recipeKey);
+        if (recipeContext != null && !recipeContext.isBlank() && !recipeAlready) {
+            sec.recipe = "【遊戲內實際配方（來自配方管理器 / EMI，請以此為準，勿編造材料）】\n"
+                    + PromptSections.trimTokens(recipeContext.trim(), PromptSections.RECIPE_TOKEN_CAP) + "\n";
+            b.recipeNew = true;
+        }
+        sec.question = "【玩家這次的問題】\n" + question + "\n";
+        if (rewrite != null && rewrite.followUp && rewrite.rewritten != null && !rewrite.rewritten.equals(question)) {
+            sec.question += "【改寫提示】" + rewrite.rewritten + "\n";
+        }
+        if (toolFacts != null && !toolFacts.isBlank()) {
+            sec.knowledge = (sec.knowledge == null ? "" : sec.knowledge)
+                    + "【工具查詢結果（CLI 無法自行呼叫工具時的本地後備，請優先採用並標來源）】\n"
+                    + toolFacts.trim() + "\n";
+        }
+        StringBuilder note = new StringBuilder();
+        if (!b.attachImages.isEmpty()) {
+            note.append("\n【玩家這次附上的圖片】共 ").append(b.attachImages.size())
+                    .append(" 張，請直接查看檔案後再回答。\n");
+            for (Pictures.Saved img : b.attachImages) {
+                note.append("- ").append(img.path.toAbsolutePath().normalize())
+                        .append(" (").append(img.mime).append(", ")
+                        .append(img.width).append("x").append(img.height).append(")\n");
+            }
+        }
+        if (!b.imageRefs.isEmpty()) {
+            note.append("\n【先前已附上的圖片仍可參考（未重送檔案）】")
+                    .append(String.join("、", b.imageRefs)).append("\n");
+        } else if ((b.attachImages.isEmpty()) && session != null && session.sentImagePaths != null
+                && !session.sentImagePaths.isEmpty() && !firstTurn) {
+            List<String> names = new ArrayList<>();
+            for (String p : session.sentImagePaths) {
+                try { names.add(Path.of(p).getFileName().toString()); } catch (Exception e) { names.add(p); }
+            }
+            note.append("\n【先前已附上的圖片仍可參考（未重送檔案）】")
+                    .append(String.join("、", names)).append("\n");
+        }
+        sec.imageNote = note.toString();
+        sec.log(question == null ? "" : question.replace('\n', ' '));
+        b.sections = sec;
+        b.prompt = sec.build();
+        b.bytes = sec.bytes(b.prompt);
+        b.tokensEst = sec.tokens(b.prompt);
+        return b;
+    }
+
+    public static String stillRelevantKb(PlayerSession session, String question, GameContext ctx, int topK) {
+        if (session != null) session.ensureLists();
+        List<String> extra = extraIds(question, ctx, session, null);
+        KnowledgeIndex.RetrieveResult r = KnowledgeBase.index()
+                .retrieveDelta(question, extra, Math.max(4, topK), DELTA_KB_TOKEN_CAP, Set.of());
+        return r == null || r.text == null ? "" : r.text;
+    }
+
+    public static void markSent(PlayerSession session, Built b) {
+        if (session == null || b == null) return;
+        session.ensureLists();
+        if (b.kb != null) {
+            for (KnowledgeIndex.Hit h : b.kb.selected) {
+                String id = h.id();
+                if (!id.isBlank() && !session.sentKbIds.contains(id)) session.sentKbIds.add(id);
+            }
+        }
+        if (b.recipeNew && b.recipeKey != null && !b.recipeKey.isBlank()
+                && !session.sentKbIds.contains(b.recipeKey)) {
+            session.sentKbIds.add(b.recipeKey);
+        }
+        for (Pictures.Saved img : b.attachImages) {
+            String key = imageKey(img);
+            if (!key.isBlank() && !session.sentImagePaths.contains(key)) session.sentImagePaths.add(key);
+        }
+    }
+
+    public static List<String> kbIds(List<KnowledgeIndex.Hit> hits) {
+        List<String> ids = new ArrayList<>();
+        if (hits == null) return ids;
+        for (KnowledgeIndex.Hit h : hits) ids.add(h.id());
+        return ids;
+    }
+
+    public static void logTurn(PlayerSession session, Built b, String resumeId, boolean resumed,
+                               boolean compactBefore, boolean resumeFail, int usageTotal, int usageSession,
+                               int tokensCum, String answerHint) {
+        JsonObject o = new JsonObject();
+        o.addProperty("ts", TS.format(ZonedDateTime.now(java.time.ZoneId.of("Asia/Taipei"))) + " Asia/Taipei");
+        o.addProperty("player", session == null ? "" : session.playerName);
+        o.addProperty("resume", resumed);
+        o.addProperty("resumeId", resumeId == null ? "" : resumeId);
+        o.addProperty("sessionId", session != null && session.grokSessionId != null ? session.grokSessionId : "");
+        o.addProperty("firstTurn", b != null && b.firstTurn);
+        o.addProperty("compactBefore", compactBefore);
+        o.addProperty("resumeFail", resumeFail);
+        o.addProperty("bytes", b == null ? 0 : b.bytes);
+        o.addProperty("tokensEst", b == null ? 0 : b.tokensEst);
+        o.addProperty("tokensCum", tokensCum);
+        o.addProperty("usageTotal", usageTotal);
+        o.addProperty("usageSession", usageSession);
+        o.addProperty("recipeNew", b != null && b.recipeNew);
+        o.addProperty("imagesNew", b == null ? 0 : b.attachImages.size());
+        o.addProperty("imagesRef", b == null ? 0 : b.imageRefs.size());
+        o.addProperty("sections", b == null || b.sections == null ? "" : b.sections.report());
+        o.addProperty("answerHint", answerHint == null ? "" : answerHint);
+        JsonArray neu = new JsonArray();
+        JsonArray skip = new JsonArray();
+        if (b != null && b.kb != null) {
+            for (String id : kbIds(b.kb.selected)) neu.add(id);
+            for (String id : kbIds(b.kb.skipped)) skip.add(id);
+        }
+        o.add("kbNew", neu);
+        o.add("kbSkip", skip);
+        if (session != null) {
+            o.addProperty("sentKbCount", session.sentKbIds == null ? 0 : session.sentKbIds.size());
+            o.addProperty("sentImageCount", session.sentImagePaths == null ? 0 : session.sentImagePaths.size());
+            o.addProperty("compactCount", session.compactCount);
+        }
+        String line = o.toString();
+        LunchtimeAi.LOGGER.info("[lunchtime-ai] turn {}", line);
+        try {
+            Path root = AiConfig.root();
+            if (root == null) return;
+            Path f = root.resolve("work").resolve("session-turns.jsonl");
+            Files.createDirectories(f.getParent());
+            Files.writeString(f, line + "\n", StandardCharsets.UTF_8,
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        } catch (Exception e) {
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] session-turns log failed: {}", e.toString());
+        }
+    }
+}

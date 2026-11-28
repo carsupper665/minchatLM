@@ -23,12 +23,21 @@ public final class StreamEvents {
         public final StringBuilder answer = new StringBuilder();
         public String session;
         public int usage;
+        public int sessionUsage;
         public String error = "";
         public boolean failed;
         public boolean sawJson;
     }
 
     private StreamEvents() {}
+
+    static void ingestUsage(Acc acc, JsonObject obj) {
+        int u = Tokens.parseUsageTotal(obj);
+        if (u > 0) acc.usage = u;
+        int s = Tokens.parseSessionTokens(obj);
+        if (s > 0) acc.sessionUsage = s;
+    }
+
 
     public static void applyLine(String kind, String line, Acc acc, Progress progress) {
         if (line == null) return;
@@ -68,7 +77,7 @@ public final class StreamEvents {
             return;
         }
         if ("turn.completed".equals(type)) {
-            acc.usage = Tokens.parseUsageTotal(obj);
+            ingestUsage(acc, obj);
             stage(p, "回合完成");
             return;
         }
@@ -175,7 +184,7 @@ public final class StreamEvents {
             return;
         }
         if ("result".equals(type)) {
-            acc.usage = Tokens.parseUsageTotal(obj);
+            ingestUsage(acc, obj);
             if (obj.has("is_error") && obj.get("is_error").isJsonPrimitive()
                     && obj.get("is_error").getAsBoolean()) {
                 acc.failed = true;
@@ -288,7 +297,7 @@ public final class StreamEvents {
             if (obj.has("sessionId") && obj.get("sessionId").isJsonPrimitive()) {
                 acc.session = obj.get("sessionId").getAsString();
             }
-            acc.usage = Tokens.parseUsageTotal(obj);
+            ingestUsage(acc, obj);
             if (obj.has("text") && obj.get("text").isJsonPrimitive() && acc.answer.length() == 0) {
                 String text = obj.get("text").getAsString();
                 acc.answer.append(text);
@@ -334,7 +343,7 @@ public final class StreamEvents {
             if (obj.has("sessionId") && obj.get("sessionId").isJsonPrimitive()) {
                 acc.session = obj.get("sessionId").getAsString();
             }
-            acc.usage = Tokens.parseUsageTotal(obj);
+            ingestUsage(acc, obj);
             stage(p, "完成");
             return;
         }

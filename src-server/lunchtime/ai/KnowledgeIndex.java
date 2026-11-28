@@ -70,6 +70,7 @@ public final class KnowledgeIndex {
             this.key = key;
             this.text = text;
         }
+        public String id() { return (kind == null ? "text" : kind) + ":" + (key == null ? "" : key); }
     }
 
     public static final class RetrieveResult {
@@ -78,6 +79,7 @@ public final class KnowledgeIndex {
         public int bytes = 0;
         public int tokens = 0;
         public final List<Hit> selected = new ArrayList<>();
+        public final List<Hit> skipped = new ArrayList<>();
     }
 
     private final Map<String, ItemInfo> items = new LinkedHashMap<>();
@@ -96,6 +98,17 @@ public final class KnowledgeIndex {
     public String status() { return status; }
     public ItemInfo item(String id) { return items.get(id); }
     public Map<String, ItemInfo> items() { return items; }
+    public List<RecipeInfo> recipes() { return recipes; }
+    public List<Chunk> docs() { return chunks; }
+    public List<RecipeInfo> usagesFor(String itemId) {
+        if (itemId == null || itemId.isBlank()) return List.of();
+        return recipesByIngredient.getOrDefault(itemId, List.of());
+    }
+    public Chunk doc(String source) {
+        if (source == null || source.isBlank()) return null;
+        for (Chunk c : chunks) if (source.equals(c.source)) return c;
+        return null;
+    }
 
     public void setStatus(String s) { this.status = s; }
 
@@ -207,6 +220,11 @@ public final class KnowledgeIndex {
 
     /** Improved retrieval: name/id/BM25 scoring, dedupe, token cap. */
     public RetrieveResult retrieve(String question, List<String> extraIds, int topK, int tokenCap) {
+        return retrieve(question, extraIds, topK, tokenCap, java.util.Set.of());
+    }
+
+    public RetrieveResult retrieve(String question, List<String> extraIds, int topK, int tokenCap,
+                                   java.util.Collection<String> alreadySent) {
         if (topK < 1) topK = DEFAULT_TOP_K;
         if (tokenCap < 400) tokenCap = 400;
         RetrieveResult out = new RetrieveResult();
@@ -284,9 +302,14 @@ public final class KnowledgeIndex {
         Set<String> seen = new LinkedHashSet<>();
         int n = 0;
         int tokens = 0;
+        java.util.Set<String> already = alreadySent == null ? java.util.Set.of() : new java.util.HashSet<>(alreadySent);
         for (Hit h : hits) {
             if (h.score < minScore(h.kind)) continue;
-            String key = h.kind + ":" + h.key;
+            String key = h.id();
+            if (already.contains(key)) {
+                out.skipped.add(h);
+                continue;
+            }
             if (!seen.add(key) && !seen.add(h.text)) continue;
             int add = Tokens.estimate(h.text);
             if (n >= topK && tokens + add > tokenCap) break;
@@ -307,7 +330,7 @@ public final class KnowledgeIndex {
             if (n >= topK && tokens >= Math.min(tokenCap, 1200)) break;
             if (tokens >= tokenCap) break;
         }
-        if (n == 0) sb.append("（沒有對到知識庫片段）\n");
+        if (n == 0 && out.skipped.isEmpty()) sb.append("（沒有對到知識庫片段）\n");
         out.text = sb.toString();
         out.hits = n;
         out.bytes = out.text.getBytes(StandardCharsets.UTF_8).length;
@@ -317,6 +340,15 @@ public final class KnowledgeIndex {
 
     public String retrieveText(String question, List<String> extraIds, int topK, int tokenCap) {
         return retrieve(question, extraIds, topK, tokenCap).text;
+    }
+
+    /**
+     * Same as {@link #retrieve}, but drops entries whose {@link Hit#id()} is already
+     * in {@code alreadySent} so a resumed CLI session is not re-fed the same KB.
+     */
+    public RetrieveResult retrieveDelta(String question, List<String> extraIds, int topK, int tokenCap,
+                                        java.util.Collection<String> alreadySent) {
+        return retrieve(question, extraIds, topK, tokenCap, alreadySent);
     }
 
     /**
@@ -753,6 +785,9 @@ public final class KnowledgeIndex {
         addSyn("小火爐", "烈焰人燃燒室", "烈焰人熔爐", "blaze burner", "blaze_burner");
         addSyn("燧石刀", "flint knife", "flint_knife");
         addSyn("爐灶", "農夫樂事的爐子", "farmersdelight:stove", "stove");
+        addSyn("廚鍋", "cooking pot", "cooking_pot", "烹飪鍋");
+        addSyn("刀具台", "cutting board", "cutting_board", "砧板");
+        addSyn("風力發電機", "風車", "windmill", "windmill_bearing", "windmill bearing");
         addSyn("配方", "合成", "製作", "craft", "recipe", "怎麼合成", "怎么合成");
     }
 

@@ -1,6 +1,8 @@
 package lunchtime.ai;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 
 public class PlayerSession {
@@ -21,6 +23,14 @@ public class PlayerSession {
     public long lastCompactEpochMs = 0;
     public boolean lastUsedLocalFallback = false;
     public int imagesToday = 0;
+    /** KnowledgeIndex hit ids (kind:key) already injected into the current CLI session. */
+    public List<String> sentKbIds = new ArrayList<>();
+    /** Absolute image paths already attached to the current CLI session. */
+    public List<String> sentImagePaths = new ArrayList<>();
+    /** Recently resolved item ids, used as extra retrieval interest for follow-ups. */
+    public List<String> focusIds = new ArrayList<>();
+    /** Last compact / resume-fail memo written into a new session. */
+    public String lastMemo = "";
 
     public UUID uuid() {
         return UUID.fromString(playerUuid);
@@ -39,7 +49,30 @@ public class PlayerSession {
         lastCompactNote = "";
         lastCompactEpochMs = 0;
         lastUsedLocalFallback = false;
+        lastMemo = "";
+        if (sentKbIds != null) sentKbIds.clear(); else sentKbIds = new ArrayList<>();
+        if (sentImagePaths != null) sentImagePaths.clear(); else sentImagePaths = new ArrayList<>();
+        if (focusIds != null) focusIds.clear(); else focusIds = new ArrayList<>();
         // imagesToday / asksToday are daily caps, not reset with the CLI session
+    }
+
+    public void ensureLists() {
+        if (sentKbIds == null) sentKbIds = new ArrayList<>();
+        if (sentImagePaths == null) sentImagePaths = new ArrayList<>();
+        if (focusIds == null) focusIds = new ArrayList<>();
+        if (lastMemo == null) lastMemo = "";
+    }
+
+    /** After compact-fallback or resume-miss we start a new CLI session but keep focus ids. */
+    public void beginFreshCliSession() {
+        grokSessionId = "";
+        tokensUsed = 0;
+        lastCliUsage = 0;
+        lastUsedLocalFallback = false;
+        lastMemo = "";
+        if (sentKbIds != null) sentKbIds.clear(); else sentKbIds = new ArrayList<>();
+        if (sentImagePaths != null) sentImagePaths.clear(); else sentImagePaths = new ArrayList<>();
+        ensureLists();
     }
 
     public void rollDaily(String today) {

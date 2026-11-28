@@ -46,6 +46,12 @@ public final class KnowledgeBase {
                     + "  " + (System.currentTimeMillis() - t0) + " ms";
             built.setStatus(status);
             LunchtimeAi.LOGGER.info("[lunchtime-ai] KB {}", status);
+            try {
+                KbTools.writeSnapshot(AiConfig.root().resolve("kb").resolve("snapshot"));
+                KbGateway.start();
+            } catch (Exception hook) {
+                LunchtimeAi.LOGGER.warn("[lunchtime-ai] KB snapshot/gateway hook: {}", hook.toString());
+            }
         } catch (Exception e) {
             status = "抽取失敗：" + e;
             LunchtimeAi.LOGGER.warn("[lunchtime-ai] KB extract failed", e);
@@ -68,12 +74,26 @@ public final class KnowledgeBase {
         return INDEX.retrieve(question, extraIds, topK, KnowledgeIndex.DEFAULT_TOKEN_CAP);
     }
 
+    public static KnowledgeIndex.RetrieveResult retrieveDelta(String question, List<String> extraIds, int topK,
+                                                              int tokenCap, java.util.Collection<String> alreadySent) {
+        KnowledgeIndex.RetrieveResult r = INDEX.retrieveDelta(question, extraIds, topK, tokenCap, alreadySent);
+        LunchtimeAi.LOGGER.info("[lunchtime-ai] KB delta q='{}' new={} skip={} bytes={} ~{} tokens (cap {})",
+                shorten(question, 40), r.hits, r.skipped.size(), r.bytes, r.tokens, tokenCap);
+        return r;
+    }
+
+    public static void setIndexForTests(KnowledgeIndex idx) {
+        INDEX = idx == null ? new KnowledgeIndex() : idx;
+        READY.set(true);
+    }
+
     public static String localAnswer(String question, GameContext ctx) {
-        String retrieved = retrieve(question, ctx == null ? List.of() : ctx.interestIds,
-                Math.max(6, AiConfig.get().topK));
+        java.util.List<String> extra = ctx == null || ctx.interestIds == null ? java.util.List.of() : ctx.interestIds;
+        QueryRewriter.Result rw = QueryRewriter.rewrite(question, extra);
+        String facts = KbTools.gatherText(rw.rewritten, rw.resolvedIds);
         StringBuilder sb = new StringBuilder();
-        sb.append("【本地知識庫】CLI 不可用時，只根據伺服器上的模組語言檔、配方、Ponder／提示／成就與策展 FAQ 回答。\n\n");
-        sb.append(retrieved);
+        sb.append("【本地知識庫】CLI 不可用時，只根據工具查到的物品／配方／文件回答，不編造。\n\n");
+        sb.append(facts);
         sb.append("\n索引：").append(status);
         return sb.toString().trim();
     }

@@ -52,6 +52,14 @@ public final class CliBackend {
             this.usedCompactFallback = usedCompactFallback;
         }
 
+        /** Cumulative session tokens from the CLI, if reported. 0 means unknown. */
+        public int usageSession = 0;
+
+        public Result withSessionUsage(int n) {
+            this.usageSession = Math.max(0, n);
+            return this;
+        }
+
         public boolean ok() {
             return !missing && !timedOut && exitCode == 0 && !text.isBlank();
         }
@@ -100,7 +108,25 @@ public final class CliBackend {
                 + "登入後會使用 SuperGrok／X Subscription 週配額，不必另外買 API Key。";
     }
 
+    public static boolean isResumeMiss(Result r) {
+        if (r == null) return false;
+        String combined = ((r.stderr == null ? "" : r.stderr) + "\n"
+                + (r.stdout == null ? "" : r.stdout) + "\n"
+                + (r.text == null ? "" : r.text) + "\n"
+                + (r.problem() == null ? "" : r.problem())).toLowerCase(Locale.ROOT);
+        return combined.contains("session not found")
+                || combined.contains("unknown session")
+                || combined.contains("no such session")
+                || combined.contains("invalid session")
+                || combined.contains("cannot resume")
+                || combined.contains("resume failed")
+                || combined.contains("session does not exist")
+                || combined.contains("thread not found")
+                || combined.contains("unable to resume");
+    }
+
     public static Result ask(Path cli, String prompt, String resumeSessionId) {
+
         return ask(wrap(cli), prompt, resumeSessionId, List.of());
     }
 
@@ -134,6 +160,10 @@ public final class CliBackend {
      * fallback is used for the other backends too.
      */
     public static Result compact(CliResolver.Resolved cli, String resumeSessionId) {
+        return compact(cli, resumeSessionId, "");
+    }
+
+    public static Result compact(CliResolver.Resolved cli, String resumeSessionId, String extraSeed) {
         if (resumeSessionId == null || resumeSessionId.isBlank()) {
             return new Result(false, false, 1, "", "沒有 session 可 compact。", "", null, 0, false);
         }
@@ -148,14 +178,19 @@ public final class CliBackend {
                         ? slash.sessionId : resumeSessionId;
                 return new Result(slash.missing, slash.timedOut, slash.exitCode, slash.stdout, slash.stderr,
                         slash.text.isBlank() ? "（已 compact）" : slash.text,
-                        sid, slash.usageTotal, slash.json, kind, false);
+                        sid, slash.usageTotal, slash.json, kind, false)
+                        .withSessionUsage(slash.usageSession > 0 ? slash.usageSession : slash.usageTotal);
             }
             LunchtimeAi.LOGGER.warn("[lunchtime-ai] native /compact failed for {}: {}", kind, slash.problem());
         }
-        return compactFallback(cli, kind, resumeSessionId);
+        return compactFallback(cli, kind, resumeSessionId, extraSeed);
     }
 
     static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId) {
+        return compactFallback(cli, kind, resumeSessionId, "");
+    }
+
+    static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId, String extraSeed) {
         String sumPrompt = "請用繁體中文寫一份精簡的會話摘要，涵蓋先前對話的關鍵結論、玩家偏好與未完成事項。"
                 + "只要摘要正文，不要開場白、不要再回答舊問題。";
         Result sum = invoke(cli, kind, sumPrompt, resumeSessionId, List.of(), false, null);
@@ -165,19 +200,24 @@ public final class CliBackend {
                     "無法產生摘要以開新 session：" + sum.problem(),
                     resumeSessionId, 0, sum.json, kind, true);
         }
-        String seed = "你是「午餐時光 Trim Create & Delight」（Minecraft 1.21.1 / NeoForge 21.1.266）的伺服器內諮詢助手。"
-                + "請一律用繁體中文（台灣用詞）回答，精簡實用。以下是先前對話的摘要，請延續這個上下文，不要再從頭自我介紹。\n\n"
+        String seed = SessionPrompt.systemPrompt()
+                + "以下是先前對話的摘要，請延續這個上下文，不要再從頭自我介紹。\n\n"
                 + "【先前對話摘要】\n" + sum.text.trim();
+        if (extraSeed != null && !extraSeed.isBlank()) {
+            seed += "\n【仍相關的知識庫片段】\n" + extraSeed.trim();
+        }
         Result fresh = invoke(cli, kind, seed, null, List.of(), false, null);
         if (!fresh.ok()) {
             return new Result(fresh.missing, fresh.timedOut, fresh.exitCode == 0 ? 1 : fresh.exitCode,
                     fresh.stdout, fresh.stderr,
                     "摘要成功，但開新 session 失敗：" + fresh.problem(),
-                    resumeSessionId, fresh.usageTotal, fresh.json, kind, true);
+                    resumeSessionId, fresh.usageTotal, fresh.json, kind, true)
+                    .withSessionUsage(fresh.usageSession);
         }
         String note = "此後端沒有可用的 headless /compact，已將舊 session 摘要後開新對話。";
         return new Result(false, false, 0, fresh.stdout, fresh.stderr, note,
-                fresh.sessionId, fresh.usageTotal, fresh.json, kind, true);
+                fresh.sessionId, fresh.usageTotal, fresh.json, kind, true)
+                .withSessionUsage(fresh.usageSession);
     }
 
     private static Result invoke(CliResolver.Resolved cli, String kind, String prompt,
@@ -189,6 +229,7 @@ public final class CliBackend {
         Path stdinFile = null;
         try {
             Files.createDirectories(work);
+            try { McpSupport.writeProjectConfig(work); } catch (Exception ignored) {}
             List<String> argv;
             boolean useStdin = false;
             if (!compact && cfg.command != null && !cfg.command.isBlank() && "custom".equals(cfg.backend)) {
@@ -253,6 +294,8 @@ public final class CliBackend {
         c.add("dontAsk");
         c.add("--no-plan");
         c.add("--disable-web-search");
+        c.add("--allow");
+        c.add("MCPTool(lunchtime_kb__*)");
         addResume(c, resume);
         addModel(c, "-m");
         addEffort(c, "grok");
@@ -542,7 +585,8 @@ public final class CliBackend {
         }
         if (streamed != null && r.text.isBlank() && !streamed.text.isBlank()) r = streamed;
         return new Result(r.missing, r.timedOut, r.exitCode, r.stdout, r.stderr, r.text,
-                r.sessionId, r.usageTotal, r.json, k, r.usedCompactFallback);
+                r.sessionId, r.usageTotal, r.json, k, r.usedCompactFallback)
+                .withSessionUsage(r.usageSession);
     }
 
     /** Backward-compatible entry used by tests: auto-detect format. */
@@ -573,10 +617,12 @@ public final class CliBackend {
         if (acc.failed) {
             String err = acc.error == null || acc.error.isBlank() ? "" : acc.error;
             return new Result(false, false, code, stdout, (stderr == null ? "" : stderr) + (err.isBlank() ? "" : "\n" + err),
-                    err.isBlank() ? text : err, session, acc.usage, acc.sawJson, kind, false);
+                    err.isBlank() ? text : err, session, acc.usage, acc.sawJson, kind, false)
+                    .withSessionUsage(acc.sessionUsage);
         }
         if (!text.isBlank() || acc.sawJson) {
-            return new Result(false, false, code, stdout, stderr, text, session, acc.usage, acc.sawJson, kind, false);
+            return new Result(false, false, code, stdout, stderr, text, session, acc.usage, acc.sawJson, kind, false)
+                    .withSessionUsage(acc.sessionUsage);
         }
         return null;
     }
@@ -585,6 +631,7 @@ public final class CliBackend {
         String trimmed = stdout == null ? "" : stdout.strip();
         String session = fallbackSession;
         int usage = 0;
+        int sessionUsage = 0;
         String text = trimmed;
         boolean json = false;
         int objStart = trimmed.indexOf('{');
@@ -603,6 +650,7 @@ public final class CliBackend {
                     session = obj.get("sessionId").getAsString();
                 }
                 usage = Tokens.parseUsageTotal(obj);
+                sessionUsage = Tokens.parseSessionTokens(obj);
                 if (obj.has("text") && obj.get("text").isJsonPrimitive()) {
                     text = obj.get("text").getAsString();
                 }
@@ -610,7 +658,8 @@ public final class CliBackend {
                 json = false;
             }
         }
-        return new Result(false, false, exit, stdout, stderr, text, session, usage, json, "grok", false);
+        return new Result(false, false, exit, stdout, stderr, text, session, usage, json, "grok", false)
+                .withSessionUsage(sessionUsage);
     }
 
     /**
@@ -621,6 +670,7 @@ public final class CliBackend {
         String session = fallbackSession;
         String text = "";
         int usage = 0;
+        int sessionUsage = 0;
         boolean json = false;
         String error = "";
         boolean failed = false;
@@ -645,6 +695,8 @@ public final class CliBackend {
                 }
                 if ("turn.completed".equals(type)) {
                     usage = Tokens.parseUsageTotal(obj);
+                    int s = Tokens.parseSessionTokens(obj);
+                    if (s > 0) sessionUsage = s;
                 }
                 if ("error".equals(type)) {
                     error = prim(obj, "message", t);
@@ -665,9 +717,10 @@ public final class CliBackend {
         if (failed && code == 0) code = 1;
         if (failed) {
             return new Result(false, false, code, stdout, stderr + (error.isBlank() ? "" : "\n" + error),
-                    error, session, usage, json, "codex", false);
+                    error, session, usage, json, "codex", false).withSessionUsage(sessionUsage);
         }
-        return new Result(false, false, code, stdout, stderr, text, session, usage, json, "codex", false);
+        return new Result(false, false, code, stdout, stderr, text, session, usage, json, "codex", false)
+                .withSessionUsage(sessionUsage);
     }
 
     /**
@@ -679,6 +732,7 @@ public final class CliBackend {
         String trimmed = stdout == null ? "" : stdout.strip();
         String session = fallbackSession;
         int usage = 0;
+        int sessionUsage = 0;
         String text = trimmed;
         boolean json = false;
         boolean isError = false;
@@ -694,6 +748,7 @@ public final class CliBackend {
                     session = obj.get("sessionId").getAsString();
                 }
                 usage = Tokens.parseUsageTotal(obj);
+                sessionUsage = Tokens.parseSessionTokens(obj);
                 if (obj.has("result") && obj.get("result").isJsonPrimitive()) {
                     text = obj.get("result").getAsString();
                 } else if (obj.has("text") && obj.get("text").isJsonPrimitive()) {
@@ -709,7 +764,8 @@ public final class CliBackend {
         }
         int code = exit;
         if (isError && code == 0) code = 1;
-        return new Result(false, false, code, stdout, stderr, text, session, usage, json, "claude", false);
+        return new Result(false, false, code, stdout, stderr, text, session, usage, json, "claude", false)
+                .withSessionUsage(sessionUsage);
     }
 
     static List<String> expand(String template, Path cli, Path promptFile, String resumeSessionId) {

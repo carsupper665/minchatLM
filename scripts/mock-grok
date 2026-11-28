@@ -54,6 +54,8 @@ def dump_invocation(prompt_text="", stdin_bytes=0, extra=None):
     cwd = Path(os.getcwd())
     (cwd / "mock-cli-argv.txt").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
     (cwd / "mock-cli-prompt.txt").write_text(prompt_text or "", encoding="utf-8")
+    with (cwd / "mock-cli-argv.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     try:
         log("ARGV " + json.dumps(rec, ensure_ascii=False))
     except Exception:
@@ -63,6 +65,80 @@ def log(msg):
     path = Path(os.getcwd()) / "mock-cli.log"
     with path.open("a", encoding="utf-8") as fh:
         fh.write(msg.rstrip() + "\n")
+
+def user_question(text):
+    if not text:
+        return ""
+    marker = "【玩家這次的問題】"
+    if marker in text:
+        part = text.split(marker, 1)[1]
+        lines = [ln.strip() for ln in part.splitlines() if ln.strip() and not ln.strip().startswith("【")]
+        return lines[0] if lines else part.strip().splitlines()[0]
+    return text.strip().splitlines()[-1]
+
+def mcp_script():
+    env = os.environ.get("LUNCHTIME_SCRIPTS")
+    cands = []
+    if env:
+        cands.append(Path(env) / "lunchtime-kb-mcp")
+    cands.append(Path(__file__).resolve().parent / "lunchtime-kb-mcp")
+    cands.append(Path(os.getcwd()) / "lunchtime-kb-mcp")
+    for c in cands:
+        if c.is_file():
+            return c
+    return None
+
+def call_tools(question):
+    import subprocess
+    script = mcp_script()
+    rec = {"question": question, "script": str(script) if script else "", "calls": []}
+    if not script or not question:
+        return rec
+    def run(args):
+        try:
+            proc = subprocess.run(
+                [os.environ.get("PYTHON", "python3"), str(script), "--call", *args],
+                capture_output=True, text=True, timeout=12,
+                env=os.environ.copy(),
+            )
+            raw = proc.stdout or ""
+            rec["calls"].append({"args": args, "rc": proc.returncode, "out": raw[:4000]})
+            try:
+                return json.loads(raw)
+            except Exception:
+                return {"ok": False, "raw": raw, "err": proc.stderr[-500:]}
+        except Exception as e:
+            rec["calls"].append({"args": args, "error": str(e)})
+            return {"ok": False, "error": str(e)}
+    rec["search_items"] = run(["search_items", "--query", question, "--limit", "5"])
+    items = (rec["search_items"] or {}).get("items") or []
+    if items and items[0].get("id"):
+        iid = items[0]["id"]
+        rec["get_recipe"] = run(["get_recipe", "--id", iid, "--limit", "4"])
+        rec["top_id"] = iid
+    rec["search_docs"] = run(["search_docs", "--query", question, "--limit", "3"])
+    return rec
+
+def format_tools(rec):
+    if not rec or not rec.get("calls"):
+        return "【工具】未能呼叫知識庫工具。"
+    lines = ["【工具】"]
+    items = (rec.get("search_items") or {}).get("items") or []
+    if items:
+        shown = []
+        for it in items[:4]:
+            shown.append((it.get("name") or it.get("id") or "") + " [" + (it.get("id") or "") + "]")
+        lines.append("search_items：" + "；".join(shown))
+    recs = ((rec.get("get_recipe") or {}).get("recipes")) or []
+    if recs:
+        for r in recs[:2]:
+            lines.append("get_recipe：" + (r.get("formatted") or r.get("result") or json.dumps(r, ensure_ascii=False)[:200]))
+    docs = (rec.get("search_docs") or {}).get("docs") or []
+    if docs:
+        lines.append("search_docs：" + "；".join((d.get("source") or "") for d in docs[:3]))
+    if rec.get("top_id"):
+        lines.append("來源：item:" + rec["top_id"])
+    return "\n".join(lines)
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "models":
@@ -144,23 +220,37 @@ def main():
         log(f"COMPACT session={state['id']} compacted={state['compacted']} usage={state['usage']}")
     else:
         state["messages"].append({"role": "user", "content": text})
-        prior = [m["content"] for m in state["messages"] if m["role"] == "user"][:-1]
-        # Pull a short hint from the last user prompt so follow-ups can be checked.
-        last = prior[-1] if prior else "（這是此 session 的第一問）"
-        # Keep only a short excerpt of the previous prompt's last line
-        last_line = last.strip().splitlines()[-1][:80] if last else ""
+        prior_raw = [m["content"] for m in state["messages"] if m["role"] == "user"][:-1]
+        prior_q = [user_question(x) or x.strip().splitlines()[-1][:80] for x in prior_raw]
+        this_q = user_question(text) or text.strip().splitlines()[-1][:120]
+        tools = call_tools(this_q)
+        try:
+            (Path(os.getcwd()) / "mock-cli-tools.jsonl").open("a", encoding="utf-8").write(
+                json.dumps({"session": state["id"], "q": this_q, "tools": tools}, ensure_ascii=False) + "\n"
+            )
+        except Exception:
+            pass
+        mem_lines = []
+        if not prior_q:
+            mem_lines.append("（這是此 session 的第一問）")
+        else:
+            for i, q in enumerate(prior_q, 1):
+                mem_lines.append(f"{i}. {q}")
+        first_q = prior_q[0] if prior_q else this_q
         reply = (
-            f"【模擬 Grok・session {state['id'][:8]}・第 {len(prior)+1} 問】\n"
-            f"上一題結尾：「{last_line}」\n"
-            f"這次我看到的問題結尾：「{text.strip().splitlines()[-1][:80]}」\n"
-            f"若上一題要我記住什麼，這裡會沿用同一 session。"
+            f"【模擬 Grok・session {state['id'][:8]}・第 {len(prior_q)+1} 問】\n"
+            f"【session 記憶】先前的問題：\n" + "\n".join(mem_lines) + "\n"
+            f"第一個問題是：「{first_q}」\n"
+            f"這次的問題：「{this_q}」\n"
+            + format_tools(tools) + "\n"
+            + "我會用同一 session 的先前對話與思考來理解「那個」「它」「剛剛」。"
             + (("\n" + images_note) if images_note else "")
             + "\nWrap test: The NeoForge modid lunchtime_ai uses supported_reasoning_levels without mid-word breaks."
             + "\n\n遠端圖測試：\n![demo](https://httpbin.org/image/png)\n"
         )
         state["messages"].append({"role": "assistant", "content": reply})
         state["usage"] = state.get("usage", 0) + turn_tokens
-        log(f"ASK session={state['id']} turn={len(prior)+1} usage={state['usage']}")
+        log(f"ASK session={state['id']} turn={len(prior_q)+1} usage={state['usage']}")
     save(state)
     payload = {
         "text": reply,

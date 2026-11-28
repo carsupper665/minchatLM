@@ -53,9 +53,14 @@ public class AiConfig {
     /** Model context window we compare our running token count against. */
     public int modelContextWindow = 128000;
     /** When our tracked usage reaches this percent of {@link #modelContextWindow}, run CLI {@code /compact}. */
-    public int compactThresholdPercent = 80;
+    public int compactThresholdPercent = 60;
     /** After a successful compact, if the CLI does not report a new total, set usage to this percent of the window. */
     public int compactRemainderPercent = 20;
+    /**
+     * Absolute compact threshold in tokens. 0 means use {@link #compactThresholdPercent}
+     * of {@link #modelContextWindow} (default 60% of 128000 ≈ 76800).
+     */
+    public int compactMaxTokens = 0;
     public int timeoutSeconds = 120;
     public String workingDirectory = "";
     public boolean fallbackToLocal = true;
@@ -147,6 +152,8 @@ public class AiConfig {
         if (compactThresholdPercent > 99) compactThresholdPercent = 99;
         if (compactRemainderPercent < 1) compactRemainderPercent = 1;
         if (compactRemainderPercent > 90) compactRemainderPercent = 90;
+        if (compactMaxTokens < 0) compactMaxTokens = 0;
+        if (compactMaxTokens > 0 && compactMaxTokens < 200) compactMaxTokens = 200;
         if (cooldownSeconds < 0) cooldownSeconds = 0;
         if (dailyCap < 0) dailyCap = 0;
         if (topK < 1) topK = 1;
@@ -215,6 +222,7 @@ public class AiConfig {
     }
 
     public int compactThresholdTokens() {
+        if (compactMaxTokens > 0) return compactMaxTokens;
         return (int) (modelContextWindow * (compactThresholdPercent / 100.0));
     }
 

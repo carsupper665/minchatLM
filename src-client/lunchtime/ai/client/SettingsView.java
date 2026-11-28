@@ -46,8 +46,9 @@ public final class SettingsView {
     String maxImageBytes = "4000000";
     String maxImageDimension = "1600";
     String modelContextWindow = "128000";
-    String compactThresholdPercent = "80";
-    String compactRemainderPercent = "50";
+    String compactThresholdPercent = "60";
+    String compactRemainderPercent = "20";
+    String compactMaxTokens = "0";
     String timeoutSeconds = "180";
     boolean whitelistEnabled = true;
     final List<WlRow> whitelist = new ArrayList<>();
@@ -327,6 +328,7 @@ public final class SettingsView {
             modelContextWindow = num(o, "modelContextWindow", modelContextWindow);
             compactThresholdPercent = num(o, "compactThresholdPercent", compactThresholdPercent);
             compactRemainderPercent = num(o, "compactRemainderPercent", compactRemainderPercent);
+            compactMaxTokens = num(o, "compactMaxTokens", compactMaxTokens);
             timeoutSeconds = num(o, "timeoutSeconds", timeoutSeconds);
             whitelistEnabled = bool(o, "whitelistEnabled", whitelistEnabled);
             resolvedCli = str(o, "resolvedCli", "");
@@ -388,8 +390,9 @@ public final class SettingsView {
         o.addProperty("maxImageBytes", parseInt(maxImageBytes, 4_000_000));
         o.addProperty("maxImageDimension", parseInt(maxImageDimension, 1600));
         o.addProperty("modelContextWindow", parseInt(modelContextWindow, 128000));
-        o.addProperty("compactThresholdPercent", parseInt(compactThresholdPercent, 80));
-        o.addProperty("compactRemainderPercent", parseInt(compactRemainderPercent, 50));
+        o.addProperty("compactThresholdPercent", parseInt(compactThresholdPercent, 60));
+        o.addProperty("compactRemainderPercent", parseInt(compactRemainderPercent, 20));
+        o.addProperty("compactMaxTokens", parseInt(compactMaxTokens, 0));
         o.addProperty("timeoutSeconds", parseInt(timeoutSeconds, 180));
         o.addProperty("whitelistEnabled", whitelistEnabled);
         return GSON.toJson(o);
@@ -522,7 +525,10 @@ public final class SettingsView {
         leftBottom = numCell(g, cx, rowY, col, "modelContextWindow", "上下文視窗（token）", modelContextWindow);
         rightBottom = numCell(g, cx + col + 12, rowY, col, "compactThresholdPercent", "壓縮門檻（%）", compactThresholdPercent);
         cy = Math.max(leftBottom, rightBottom);
-        cy = fieldRow(g, cx, cy, cw, "compactRemainderPercent", "壓縮後保留（%）", compactRemainderPercent, true);
+        rowY = cy;
+        leftBottom = numCell(g, cx, rowY, col, "compactRemainderPercent", "壓縮後保留（%）", compactRemainderPercent);
+        rightBottom = numCell(g, cx + col + 12, rowY, col, "compactMaxTokens", "壓縮門檻（token，0=用%）", compactMaxTokens);
+        cy = Math.max(leftBottom, rightBottom);
         cy += 8;
         cy = section(g, cx, cy, cw, "白名單");
         cy = checkbox(g, cx, cy, cw, "whitelistEnabled", "啟用白名單（關閉後所有人可用）", whitelistEnabled, mx, my);
@@ -1003,6 +1009,7 @@ public final class SettingsView {
             case "modelContextWindow" -> modelContextWindow;
             case "compactThresholdPercent" -> compactThresholdPercent;
             case "compactRemainderPercent" -> compactRemainderPercent;
+            case "compactMaxTokens" -> compactMaxTokens;
             case "timeoutSeconds" -> timeoutSeconds;
             case "addName" -> addName;
             default -> "";
@@ -1025,6 +1032,7 @@ public final class SettingsView {
             case "modelContextWindow" -> modelContextWindow = v;
             case "compactThresholdPercent" -> compactThresholdPercent = v;
             case "compactRemainderPercent" -> compactRemainderPercent = v;
+            case "compactMaxTokens" -> compactMaxTokens = v;
             case "timeoutSeconds" -> timeoutSeconds = v;
             case "addName" -> addName = v;
             default -> {}
@@ -1035,7 +1043,7 @@ public final class SettingsView {
         return id.equals("cooldownSeconds") || id.equals("dailyCap") || id.equals("imagesPerDay")
                 || id.equals("maxImagesPerAsk") || id.equals("maxImageBytes") || id.equals("maxImageDimension")
                 || id.equals("modelContextWindow") || id.equals("compactThresholdPercent")
-                || id.equals("compactRemainderPercent") || id.equals("timeoutSeconds");
+                || id.equals("compactRemainderPercent") || id.equals("compactMaxTokens") || id.equals("timeoutSeconds");
     }
 
     private static String backendLabel(String v) {

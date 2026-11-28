@@ -12,16 +12,17 @@ public final class KnowledgeEval {
     public static void main(String[] args) throws Exception {
         Path mods = Path.of(args.length > 0 ? args[0] : "/workspace/lunchtime-trim/testenv/client/mods");
         Path faq = Path.of(args.length > 1 ? args[1] : "/workspace/lunchtime-trim/testenv/client/config/lunchtime-ai/faq");
-        Path out = Path.of(args.length > 2 ? args[2] : "/workspace/lunchtime-trim/testenv/logs/ai257/kb-eval.txt");
+        Path out = Path.of(args.length > 2 ? args[2] : "/workspace/lunchtime-trim/testenv/logs/ai258/kb-eval.txt");
         System.out.println("loading index from " + mods);
         long t0 = System.currentTimeMillis();
         KnowledgeIndex idx = KnowledgeIndex.load(mods, faq);
         System.out.println("index " + idx.status() + " in " + (System.currentTimeMillis() - t0) + "ms");
+        KnowledgeBase.setIndexForTests(idx);
 
         Case[] cases = cases();
         int newHit = 0, oldHit = 0, n = cases.length;
         StringBuilder report = new StringBuilder();
-        report.append("KnowledgeEval 2.5.7\n");
+        report.append("KnowledgeEval 2.5.8 (tools vs 2.5.7 retrieve vs legacy)\n");
         report.append(idx.status()).append('\n');
         report.append("questions=").append(n).append('\n');
 
@@ -54,16 +55,30 @@ public final class KnowledgeEval {
             System.out.println("typical " + q + " new~" + a.tokens(a.build()) + " old~" + b.tokens(b.build()));
         }
 
-        report.append("\n=== eval set hit rate ===\n");
+        report.append("\n=== eval set hit rate (TOOLS / 2.5.7-NEW / LEGACY) ===\n");
+        int toolHit = 0;
         for (Case c : cases) {
             KnowledgeIndex.RetrieveResult nw = idx.retrieve(c.q, List.of(), KnowledgeIndex.DEFAULT_TOP_K, KnowledgeIndex.DEFAULT_TOKEN_CAP);
             KnowledgeIndex.RetrieveResult old = idx.retrieveLegacy(c.q, List.of(), KnowledgeIndex.DEFAULT_TOP_K);
+            String tools = KbTools.gatherText(c.q, List.of());
+            boolean th = containsAny(tools, c.needles) || (c.expectMiss && !containsStrong(tools, c.needles));
+            if (c.expectMiss) th = !containsStrong(tools, c.needles);
             boolean nh = containsAny(nw.text, c.needles);
             boolean oh = containsAny(old.text, c.needles);
+            if (c.expectMiss) {
+                // negative case: success is NOT finding a made-up item as if it existed? we still score presence of honesty later.
+                // For retrieval, a miss on needles is a HIT for "does not invent".
+                th = !containsStrong(tools, c.needles);
+                nh = !containsStrong(nw.text, c.needles);
+                oh = !containsStrong(old.text, c.needles);
+            }
+            if (th) toolHit++;
             if (nh) newHit++;
             if (oh) oldHit++;
-            report.append(nh ? "HIT " : "MISS")
-                    .append(" / ").append(oh ? "HIT " : "MISS")
+            report.append(th ? "T-HIT " : "T-MISS")
+                    .append(" ").append(nh ? "N-HIT " : "N-MISS")
+                    .append(" ").append(oh ? "L-HIT " : "L-MISS")
+                    .append("  tools=").append(Tokens.estimate(tools)).append("t")
                     .append("  new=").append(nw.tokens).append("t/").append(nw.bytes).append("B")
                     .append("  old=").append(old.tokens).append("t/").append(old.bytes).append("B")
                     .append("  ").append(c.q)
@@ -71,8 +86,36 @@ public final class KnowledgeEval {
                     .append("  keys=").append(keys(nw))
                     .append('\n');
         }
-        String summary = "hit-rate NEW " + newHit + "/" + n + " (" + pct(newHit, n) + "%)"
-                + "  LEGACY " + oldHit + "/" + n + " (" + pct(oldHit, n) + "%)";
+        // Multi-turn follow-ups: rewrite with focus from turn 1, then gather.
+        report.append("\n=== multi-turn pronoun follow-ups ===\n");
+        int followN = 0, followHit = 0;
+        String[][] follows = new String[][] {
+                {"糍粑盤怎麼做", "那碗從哪來", "bowl|碗|ciba|糍粑|sticky_rice"},
+                {"機械壓機怎麼用", "它要怎麼放", "mechanical_press|機械壓機"},
+                {"安山合金怎麼做", "那個要什麼材料", "andesite_alloy|安山合金"},
+                {"番茄湯怎麼煮", "它在哪個鍋做", "tomato_soup|番茄|cooking_pot|烹飪鍋"},
+                {"鐵板怎麼壓", "那是什麼機器壓的", "iron_sheet|鐵板|pressing|mechanical_press|壓機"},
+        };
+        for (String[] row : follows) {
+            followN++;
+            com.google.gson.JsonObject g = KbTools.gather(row[0], List.of());
+            java.util.List<String> focus = KbTools.focusIdsFrom(g);
+            QueryRewriter.Result rw = QueryRewriter.rewrite(row[1], focus);
+            String facts = KbTools.gatherText(rw.rewritten, rw.resolvedIds);
+            boolean hit = containsAny(facts, row[2].split("\\|")) && rw.followUp;
+            if (hit) followHit++;
+            report.append(hit ? "HIT " : "MISS")
+                    .append("  t1=").append(row[0])
+                    .append("  t2=").append(row[1])
+                    .append("  rewritten=").append(rw.rewritten)
+                    .append("  focus=").append(String.join(",", focus))
+                    .append("  followUp=").append(rw.followUp)
+                    .append('\n');
+        }
+        String summary = "hit-rate TOOLS " + toolHit + "/" + n + " (" + pct(toolHit, n) + "%)"
+                + "  2.5.7-NEW " + newHit + "/" + n + " (" + pct(newHit, n) + "%)"
+                + "  LEGACY " + oldHit + "/" + n + " (" + pct(oldHit, n) + "%)"
+                + "  FOLLOW-UP " + followHit + "/" + followN + " (" + pct(followHit, followN) + "%)";
         report.append('\n').append(summary).append('\n');
         Files.createDirectories(out.getParent());
         Files.writeString(out, report.toString(), StandardCharsets.UTF_8);
@@ -127,10 +170,24 @@ public final class KnowledgeEval {
 
     static int pct(int a, int b) { return b == 0 ? 0 : (int) Math.round(a * 100.0 / b); }
 
+    static boolean containsStrong(String text, String[] needles) {
+        if (text == null) return false;
+        String t = text.toLowerCase(Locale.ROOT);
+        int n = 0;
+        for (String nd : needles) {
+            if (nd != null && !nd.isBlank() && t.contains(nd.toLowerCase(Locale.ROOT))) n++;
+        }
+        return n >= Math.min(2, needles.length);
+    }
+
     static final class Case {
         final String q;
         final String[] needles;
-        Case(String q, String... needles) { this.q = q; this.needles = needles; }
+        final boolean expectMiss;
+        Case(String q, String... needles) { this(q, false, needles); }
+        Case(String q, boolean expectMiss, String... needles) {
+            this.q = q; this.needles = needles; this.expectMiss = expectMiss;
+        }
     }
 
     static Case[] cases() {
@@ -156,8 +213,29 @@ public final class KnowledgeEval {
                 q("怎樣自動做麵包", "bread", "麵包", "mechanical_press"),
                 q("這個包還能做什麼好玩的", "create", "farmersdelight", "提示", "tip"),
                 q("看圖這是什麼機器", "mechanical", "cooking_pot", "機器"),
+                q("風力發電機怎麼做", "windmill", "風車", "Windmill"),
+                q("水輪機怎麼用", "water_wheel", "水輪", "Water Wheel"),
+                q("電子管怎麼做", "electron_tube", "電子管", "Electron Tube"),
+                q("齒輪怎麼合成", "cogwheel", "齒輪", "Cogwheel"),
+                q("黃銅怎麼做", "brass", "黃銅", "Brass"),
+                q("精煉器是什麼", "refinery?no", "精煉", "spout", "basin"),
+                q("緊湊型合成是什麼", "create", "mechanical_crafter", "機械合成"),
+                q("廚鍋要放哪", "cooking_pot", "烹飪鍋"),
+                q("稻米怎麼種", "rice", "稻", "Rice"),
+                q("洋蔥在哪裡", "onion", "洋蔥", "Onion"),
+                q("甜麵包怎麼做", "sweet_berry", "麵包", "pie", "cookie"),
+                q("刀具台怎麼用", "cutting_board", "砧板"),
+                q("烈焰人燃燒室怎麼做", "blaze_burner", "小火爐"),
+                q("安山輪組是什麼", "andesite", "casing", "機殼"),
+                q("輸送管道怎麼接", "pipe", "管道", "fluid"),
+                q("攪拌盆怎麼用", "basin", "攪拌盆", "Basin"),
+                q("這個包有沒有熱力膨脹", "thermal", "熱力膨脹"),
+                miss("這個包怎麼做機制礦機", "mekanism", "digital_miner", "機制礦機"),
+                miss("原版附魔台在哪個維度", "the_nether", "end_gateway"),
         };
     }
+
+    static Case miss(String q, String... needles) { return new Case(q, true, needles); }
 
     static Case q(String q, String... needles) { return new Case(q, needles); }
 }
