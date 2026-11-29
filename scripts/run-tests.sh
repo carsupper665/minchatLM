@@ -77,23 +77,16 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/lunchtime/ai/InspectionFactsTest.java" \
     "$ROOT/src-server/lunchtime/ai/Tokens.java" \
     "$ROOT/src-server/lunchtime/ai/KbFacts.java" \
-    "$ROOT/src-server/lunchtime/ai/KbObtain.java" \
     "$ROOT/src-server/lunchtime/ai/KnowledgeIndex.java" \
     "$ROOT/src-server/lunchtime/ai/KbExtractor.java" \
-    "$ROOT/src-server/lunchtime/ai/KbReadSource.java" \
     "$ROOT/src-server/lunchtime/ai/StreamEvents.java" \
     "$ROOT/src-client/lunchtime/ai/client/ItemNames.java" \
-    "$ROOT/src-client/lunchtime/ai/client/BareItemIds.java" \
-    "$ROOT/tests/lunchtime/ai/client/BareItemIdsTest.java" \
     "$ROOT/src-client/lunchtime/ai/client/SlashCommands.java" \
     "$ROOT/src-client/lunchtime/ai/client/WindowsDib.java" \
     "$ROOT/tests/lunchtime/ai/text/ZhConvTest.java" \
     "$ROOT/tests/lunchtime/ai/TokensTest.java" \
     "$ROOT/tests/lunchtime/ai/ModVersionTest.java" \
     "$ROOT/tests/lunchtime/ai/KnowledgeIndexTest.java" \
-    "$ROOT/tests/lunchtime/ai/KnowledgeDocsTest.java" \
-    "$ROOT/tests/lunchtime/ai/KbObtainTest.java" \
-    "$ROOT/tests/lunchtime/ai/KbVanillaTest.java" \
     "$ROOT/tests/lunchtime/ai/TokenizePunctuationReproTest.java" \
     "$ROOT/tests/lunchtime/ai/StreamEventsTest.java" \
     "$ROOT/tests/lunchtime/ai/McpScriptSyncTest.java" \
@@ -106,7 +99,6 @@ if [ "$PURE" = 1 ]; then
   for c in \
     lunchtime.ai.text.ZhConvTest \
     lunchtime.ai.client.ItemNamesTest \
-    lunchtime.ai.client.BareItemIdsTest \
     lunchtime.ai.client.SendLagReproTest \
     lunchtime.ai.client.SlashCommandsTest \
     lunchtime.ai.client.WindowsDibTest \
@@ -118,9 +110,6 @@ if [ "$PURE" = 1 ]; then
     lunchtime.ai.TokensTest \
     lunchtime.ai.ModVersionTest \
     lunchtime.ai.KnowledgeIndexTest \
-    lunchtime.ai.KnowledgeDocsTest \
-    lunchtime.ai.KbObtainTest \
-    lunchtime.ai.KbVanillaTest \
     lunchtime.ai.TokenizePunctuationReproTest \
     lunchtime.ai.StreamEventsTest
   do
@@ -181,7 +170,6 @@ run lunchtime.ai.CliInvokeTest
 run lunchtime.ai.ImageFitTest
 run lunchtime.ai.CliResidentTest
 run lunchtime.ai.client.ItemNamesTest
-run lunchtime.ai.client.BareItemIdsTest
 run lunchtime.ai.client.SendLagReproTest
 run lunchtime.ai.client.SlashCommandsTest
 # 新增行為保護測試（對應 docs/tickets/T-01 ~ T-08）
@@ -192,10 +180,6 @@ run lunchtime.ai.ModCodeFactsTest
 run lunchtime.ai.TokensTest
 run lunchtime.ai.ModVersionTest
 run lunchtime.ai.KnowledgeIndexTest
-run lunchtime.ai.KnowledgeDocsTest
-run lunchtime.ai.CreatePonderTest
-run lunchtime.ai.KbObtainTest
-run lunchtime.ai.KbVanillaTest
 run lunchtime.ai.StreamEventsTest
 run lunchtime.ai.McpScriptSyncTest
 run lunchtime.ai.ImageFitSelfTest

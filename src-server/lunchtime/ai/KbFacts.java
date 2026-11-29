@@ -25,6 +25,17 @@ import java.util.regex.Pattern;
  * derivable from lang and datapacks (no invented farming rules).
  */
 final class KbFacts {
+    static final class LootRef {
+        final String kind; // block, chest, entity, gameplay, other
+        final String source;
+        final String note;
+        LootRef(String kind, String source, String note) {
+            this.kind = kind == null ? "other" : kind;
+            this.source = source == null ? "" : source;
+            this.note = note == null ? "" : note;
+        }
+    }
+
     private static final Pattern TOML_MOD = Pattern.compile(
             "modId\\s*=\\s*\"([^\"]+)\"");
     private static final Pattern TOML_NAME = Pattern.compile(
@@ -44,7 +55,8 @@ final class KbFacts {
     private final Map<String, LinkedHashSet<String>> tagRaw = new HashMap<>();
     /** resolved item/block id -> tags. */
     final Map<String, LinkedHashSet<String>> tagsOf = new HashMap<>();
-    private final KbObtain obtain = new KbObtain();
+    /** item id -> loot refs */
+    final Map<String, List<LootRef>> lootOf = new HashMap<>();
     /** ids that have a block (lang block.* or blockstate). */
     final Set<String> blocks = new HashSet<>();
     /** lang key -> text for later plant-hint attachment. */
@@ -56,10 +68,11 @@ final class KbFacts {
         try {
             if (isModMeta(lower)) indexModMeta(in);
             else if (isItemOrBlockTag(lower)) indexTag(path, in);
+            else if (isLoot(lower)) indexLoot(path, in);
             else if (isBlockstate(lower)) {
                 String id = blockstateId(path);
                 if (id != null) blocks.add(id);
-            } else obtain.indexEntry(path, in);
+            }
         } catch (Exception ignored) {}
     }
 
@@ -95,12 +108,8 @@ final class KbFacts {
     }
 
     void finish(KnowledgeIndex idx) {
-        modEn.put("minecraft", "Minecraft");
-        modZhTw.remove("minecraft");
-        modZhCn.remove("minecraft");
-        modZh.remove("minecraft");
         resolveTags();
-        applyToItems(idx, obtain.routes());
+        applyToItems(idx);
     }
 
     String modDisplay(String modId) {
@@ -131,6 +140,10 @@ final class KbFacts {
     static boolean isItemOrBlockTag(String lower) {
         return lower.contains("/tags/item/") || lower.contains("/tags/items/")
                 || lower.contains("/tags/block/") || lower.contains("/tags/blocks/");
+    }
+
+    static boolean isLoot(String lower) {
+        return (lower.contains("/loot_table/") || lower.contains("/loot_tables/")) && lower.endsWith(".json");
     }
 
     static boolean isBlockstate(String lower) {
@@ -189,6 +202,29 @@ final class KbFacts {
         }
     }
 
+    private void indexLoot(String path, InputStream in) {
+        JsonElement root;
+        try { root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)); }
+        catch (Exception e) { return; }
+        if (root == null || !root.isJsonObject()) return;
+        JsonObject obj = root.getAsJsonObject();
+        String type = textOf(obj, "type");
+        String kind = lootKind(type, path);
+        String source = lootSourceId(path);
+        boolean aged = lootText(obj).contains("\"age\"");
+        Set<String> items = new LinkedHashSet<>();
+        collectLootItems(root, items);
+        String note = aged ? "含成熟（age）條件" : "";
+        for (String id : items) {
+            if (!id.contains(":")) continue;
+            List<LootRef> list = lootOf.computeIfAbsent(id, k -> new ArrayList<>());
+            if (list.size() >= 12) continue;
+            boolean dup = false;
+            for (LootRef r : list) if (r.source.equals(source) && r.kind.equals(kind)) { dup = true; break; }
+            if (!dup) list.add(new LootRef(kind, source, note));
+        }
+    }
+
     private void resolveTags() {
         // Expand #tag references a few times, then invert to tagsOf.
         Map<String, LinkedHashSet<String>> resolved = new HashMap<>();
@@ -221,7 +257,7 @@ final class KbFacts {
         }
     }
 
-    private void applyToItems(KnowledgeIndex idx, Map<String, List<KbObtain.Route>> routes) {
+    private void applyToItems(KnowledgeIndex idx) {
         for (KnowledgeIndex.ItemInfo info : idx.items().values()) {
             info.modId = namespace(info.id);
             String tw = modZhTw.getOrDefault(info.modId, "");
@@ -246,7 +282,13 @@ final class KbFacts {
                 if (info.tags.size() > 10) info.tags.subList(10, info.tags.size()).clear();
             }
             inferTypes(info);
-            info.obtainRoutes = routes.getOrDefault(info.id, List.of());
+            List<LootRef> loot = lootOf.get(info.id);
+            if (loot != null) {
+                for (LootRef r : loot) {
+                    if (info.loot.size() >= 8) break;
+                    info.loot.add(r);
+                }
+            }
         }
         attachHints(idx);
         idx.rebuildCollisions();
@@ -459,6 +501,39 @@ final class KbFacts {
         return "";
     }
 
+    static String lootKind(String type, String path) {
+        String t = type == null ? "" : type.toLowerCase(Locale.ROOT);
+        String p = path.toLowerCase(Locale.ROOT);
+        if (t.contains("chest") || p.contains("/chests/") || p.contains("/chest/")) return "chest";
+        if (t.contains("entity") || p.contains("/entities/") || p.contains("/entity/")) return "entity";
+        if (t.contains("block") || p.contains("/blocks/")) return "block";
+        if (t.contains("archaeology") || p.contains("/archaeology/")) return "archaeology";
+        if (t.contains("gift") || p.contains("/gameplay/") || p.contains("/gift")) return "gameplay";
+        return "other";
+    }
+
+    static String lootSourceId(String path) {
+        String p = path.replace('\\', '/');
+        int i = p.toLowerCase(Locale.ROOT).indexOf("/loot_table/");
+        int skip = "/loot_table/".length();
+        if (i < 0) {
+            i = p.toLowerCase(Locale.ROOT).indexOf("/loot_tables/");
+            skip = "/loot_tables/".length();
+        }
+        if (i < 0) return path;
+        // data/ns/loot_table/blocks/foo.json -> ns:blocks/foo
+        int data = p.toLowerCase(Locale.ROOT).indexOf("data/");
+        String ns = "";
+        if (data >= 0) {
+            String after = p.substring(data + 5);
+            int sl = after.indexOf('/');
+            if (sl > 0) ns = after.substring(0, sl);
+        }
+        String rest = p.substring(i + skip);
+        if (rest.toLowerCase(Locale.ROOT).endsWith(".json")) rest = rest.substring(0, rest.length() - 5);
+        return ns.isBlank() ? rest : ns + ":" + rest;
+    }
+
     static String blockstateId(String path) {
         String p = path.replace('\\', '/');
         int i = p.toLowerCase(Locale.ROOT).indexOf("/blockstates/");
@@ -474,6 +549,31 @@ final class KbFacts {
         if (rest.toLowerCase(Locale.ROOT).endsWith(".json")) rest = rest.substring(0, rest.length() - 5);
         rest = rest.replace('/', '_');
         return ns + ":" + rest;
+    }
+
+    private static void collectLootItems(JsonElement el, Set<String> out) {
+        if (el == null) return;
+        if (el.isJsonArray()) {
+            for (JsonElement c : el.getAsJsonArray()) collectLootItems(c, out);
+            return;
+        }
+        if (!el.isJsonObject()) return;
+        JsonObject o = el.getAsJsonObject();
+        String type = textOf(o, "type");
+        if (type.toLowerCase(Locale.ROOT).endsWith(":item") || type.equals("item")) {
+            String name = textOf(o, "name");
+            if (name.isBlank()) name = textOf(o, "id");
+            if (!name.isBlank()) out.add(name);
+        }
+        for (var e : o.entrySet()) {
+            String k = e.getKey();
+            if ("name".equals(k) || "id".equals(k) || "type".equals(k)) continue;
+            collectLootItems(e.getValue(), out);
+        }
+    }
+
+    private static String lootText(JsonObject o) {
+        try { return o.toString(); } catch (Exception e) { return ""; }
     }
 
     private static String textOf(JsonObject o, String key) {

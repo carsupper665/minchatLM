@@ -10,7 +10,6 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
-import net.minecraft.server.MinecraftServer;
 import net.neoforged.fml.loading.FMLPaths;
 
 /**
@@ -55,22 +54,11 @@ public final class KnowledgeBase {
             try {
                 seedFaq();
                 Path mods = FMLPaths.GAMEDIR.get().resolve("mods");
-                Path faq = AiConfig.root().resolve("faq");
-                KnowledgeIndex built = new KnowledgeIndex();
-                String vanillaFingerprint = "";
-                try {
-                    Path vanilla = KbReadSource.findVanilla(MinecraftServer.class.getClassLoader());
-                    vanillaFingerprint = KbExtractor.indexVanilla(built, vanilla);
-                    LunchtimeAi.LOGGER.info("[lunchtime-ai] KB Minecraft data: {}", vanilla);
-                } catch (Exception e) {
-                    LunchtimeAi.LOGGER.warn("[lunchtime-ai] KB Minecraft data unavailable, indexing mods only", e);
-                    built = new KnowledgeIndex();
-                }
-                String fingerprint = fingerprint(mods, vanillaFingerprint);
+                String fingerprint = fingerprint(mods);
                 Path marker = AiConfig.root().resolve("kb").resolve("fingerprint.txt");
                 boolean same = Files.isRegularFile(marker)
                         && fingerprint.equals(Files.readString(marker, StandardCharsets.UTF_8).trim());
-                KnowledgeIndex.load(built, mods, faq, augment);
+                KnowledgeIndex built = KnowledgeIndex.load(mods, AiConfig.root().resolve("faq"), augment);
                 if (cancelled != null && cancelled.getAsBoolean()) {
                     publish = false;
                     return;
@@ -145,15 +133,12 @@ public final class KnowledgeBase {
         }
     }
 
-    private static String fingerprint(Path mods, String vanilla) throws Exception {
+    private static String fingerprint(Path mods) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
+        if (!Files.isDirectory(mods)) return "none";
         List<Path> jars = new java.util.ArrayList<>();
-        if (Files.isDirectory(mods)) {
-            try (DirectoryStream<Path> stream = Files.newDirectoryStream(mods, "*.jar")) {
-                for (Path p : stream) jars.add(p);
-            }
-        } else if (vanilla.isEmpty()) {
-            return "none";
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(mods, "*.jar")) {
+            for (Path p : stream) jars.add(p);
         }
         jars.sort(Path::compareTo);
         for (Path p : jars) {
@@ -161,7 +146,6 @@ public final class KnowledgeBase {
             md.update(Long.toString(Files.size(p)).getBytes(StandardCharsets.UTF_8));
             md.update(Long.toString(Files.getLastModifiedTime(p).toMillis()).getBytes(StandardCharsets.UTF_8));
         }
-        if (!vanilla.isEmpty()) md.update(("\0minecraft\0" + vanilla).getBytes(StandardCharsets.UTF_8));
         byte[] d = md.digest();
         StringBuilder sb = new StringBuilder();
         for (byte b : d) sb.append(String.format("%02x", b));

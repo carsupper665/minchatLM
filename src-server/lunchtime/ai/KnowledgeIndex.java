@@ -42,7 +42,7 @@ public final class KnowledgeIndex {
         public final java.util.ArrayList<String> types = new java.util.ArrayList<>();
         public final java.util.ArrayList<String> tags = new java.util.ArrayList<>();
         public final java.util.ArrayList<String> plantHints = new java.util.ArrayList<>();
-        List<KbObtain.Route> obtainRoutes = List.of();
+        public final java.util.ArrayList<KbFacts.LootRef> loot = new java.util.ArrayList<>();
         ItemInfo(String id) {
             this.id = id;
             int c = id.indexOf(':');
@@ -73,7 +73,6 @@ public final class KnowledgeIndex {
         public String title = "";
         public String body = "";
         public String kind = "text"; // faq, ponder, tooltip, tip, advancement, book
-        String scene = ""; // Translation key shared by the localized copies of a Ponder scene.
     }
 
     public static final class Hit {
@@ -189,7 +188,6 @@ public final class KnowledgeIndex {
     }
     public Chunk doc(String source) {
         if (source == null || source.isBlank()) return null;
-        source = KbExtractor.ponderSceneSource(source);
         for (Chunk c : chunks) if (source.equals(c.source)) return c;
         return null;
     }
@@ -206,11 +204,7 @@ public final class KnowledgeIndex {
     /** @param beforeFinish runs after jar/FAQ scan and before maps/facts are finalised. */
     public static KnowledgeIndex load(Path modsDir, Path faqDir,
                                       java.util.function.Function<KnowledgeIndex, String> beforeFinish) {
-        return load(new KnowledgeIndex(), modsDir, faqDir, beforeFinish);
-    }
-
-    static KnowledgeIndex load(KnowledgeIndex idx, Path modsDir, Path faqDir,
-                               java.util.function.Function<KnowledgeIndex, String> beforeFinish) {
+        KnowledgeIndex idx = new KnowledgeIndex();
         idx.addStaticSynonyms();
         if (modsDir != null && Files.isDirectory(modsDir)) {
             try (DirectoryStream<Path> stream = Files.newDirectoryStream(modsDir, "*.jar")) {
@@ -373,9 +367,22 @@ public final class KnowledgeIndex {
         if (topK < 1) topK = DEFAULT_TOP_K;
         if (tokenCap < 400) tokenCap = 400;
         RetrieveResult out = new RetrieveResult();
-        Set<String> terms = queryTerms(question, extraIds);
+        Set<String> rawTerms = expandTerms(tokenize(question));
+        Set<String> terms = dropStop(rawTerms);
+        if (extraIds != null) {
+            for (String id : extraIds) {
+                if (id == null || id.isBlank()) continue;
+                terms.add(id.toLowerCase(Locale.ROOT));
+                ItemInfo info = items.get(id);
+                if (info != null) {
+                    if (!info.zh.isBlank()) terms.add(info.zh.toLowerCase(Locale.ROOT));
+                    if (!info.en.isBlank()) terms.add(info.en.toLowerCase(Locale.ROOT));
+                }
+            }
+        }
         String asked = question == null ? "" : question.toLowerCase(Locale.ROOT);
         List<Hit> hits = new ArrayList<>();
+
         // Item name / id matches (strongest signal).
         List<ItemInfo> matchedItems = new ArrayList<>();
         for (ItemInfo info : items.values()) {
@@ -413,7 +420,15 @@ public final class KnowledgeIndex {
             }
         }
 
-        hits.addAll(documentHits(terms, asked));
+        // Text chunks: FAQ / ponder / tooltip / advancement, BM25-ish + name boost.
+        int N = Math.max(1, chunks.size());
+        for (Chunk c : chunks) {
+            int score = scoreChunk(c, terms, asked, N);
+            if (score <= 0) continue;
+            String kind = c.kind == null ? "text" : c.kind;
+            String text = "來源：" + c.source + "\n" + c.title + "\n" + trim(c.body, CHUNK_CHAR_CAP);
+            hits.add(new Hit(score, kind, c.source, text));
+        }
 
         hits.sort((a, b) -> {
             int cmp = Integer.compare(b.score, a.score);
@@ -466,49 +481,6 @@ public final class KnowledgeIndex {
         return retrieve(question, extraIds, topK, tokenCap).text;
     }
 
-    /** Rank document excerpts without spending the retrieval budget on items or recipes. */
-    List<Hit> searchDocs(String question, List<String> extraIds, int limit) {
-        String asked = question == null ? "" : question.strip().toLowerCase(Locale.ROOT);
-        List<Hit> matches = documentHits(queryTerms(question, extraIds), asked);
-        matches.sort(Comparator.comparingInt((Hit h) -> h.score).reversed().thenComparingInt(h -> kindRank(h.kind)));
-        return matches.subList(0, Math.min(limit, matches.size()));
-    }
-
-    private Set<String> queryTerms(String question, List<String> extraIds) {
-        Set<String> terms = dropStop(expandTerms(tokenize(question)));
-        if (extraIds == null) return terms;
-        for (String id : extraIds) {
-            if (id == null || id.isBlank()) continue;
-            terms.add(id.toLowerCase(Locale.ROOT));
-            ItemInfo info = items.get(id);
-            if (info != null) {
-                if (!info.zh.isBlank()) terms.add(info.zh.toLowerCase(Locale.ROOT));
-                if (!info.en.isBlank()) terms.add(info.en.toLowerCase(Locale.ROOT));
-            }
-        }
-        return terms;
-    }
-
-    private List<Hit> documentHits(Set<String> queryTerms, String asked) {
-        Set<String> terms = new LinkedHashSet<>(queryTerms);
-        // The Create zh_tw resource calls the mechanical press 機械衝壓機.
-        String phrase = asked.replace("機械壓床", "機械衝壓機").replace("機械壓機", "機械衝壓機");
-        if (!phrase.equals(asked)) terms.addAll(tokenize("機械衝壓機"));
-        List<Hit> hits = new ArrayList<>();
-        Map<String, Hit> scenes = new LinkedHashMap<>();
-        int count = Math.max(1, chunks.size());
-        for (Chunk c : chunks) {
-            int score = scoreChunk(c, terms, phrase, count);
-            if (score < minScore(c.kind)) continue;
-            String text = "來源：" + c.source + "\n" + c.title + "\n" + trim(c.body, CHUNK_CHAR_CAP);
-            Hit hit = new Hit(score, c.kind, c.source, text);
-            if (c.scene.isEmpty()) hits.add(hit);
-            else scenes.merge(c.scene, hit, (a, b) -> a.score >= b.score ? a : b);
-        }
-        hits.addAll(scenes.values());
-        return hits;
-    }
-
     /**
      * Same as {@link #retrieve}, but drops entries whose {@link Hit#id()} is already
      * in {@code alreadySent} so a resumed CLI session is not re-fed the same KB.
@@ -544,14 +516,15 @@ public final class KnowledgeIndex {
     }
 
     private int scoreChunk(Chunk c, Set<String> terms, String asked, int N) {
-        String title = c.title == null ? "" : c.title.toLowerCase(Locale.ROOT);
-        String body = c.body == null ? "" : c.body.toLowerCase(Locale.ROOT);
+        String title = c.title == null ? "" : c.title;
+        String body = c.body == null ? "" : c.body;
+        String lower = (title + "\n" + body).toLowerCase(Locale.ROOT);
         int score = 0;
         // BM25-ish: tf * idf, title boosted.
         for (String term : terms) {
             if (term.length() < 2) continue;
-            int tfTitle = countOcc(title, term);
-            int tfBody = countOcc(body, term);
+            int tfTitle = countOcc(title.toLowerCase(Locale.ROOT), term);
+            int tfBody = countOcc(body.toLowerCase(Locale.ROOT), term);
             if (tfTitle == 0 && tfBody == 0) continue;
             int df = termDf.getOrDefault(term, 1);
             double idf = Math.log((N - df + 0.5) / (df + 0.5) + 1.0);
@@ -560,17 +533,11 @@ public final class KnowledgeIndex {
             double tf = tfTitle * 3.2 + Math.min(8, tfBody);
             score += (int) Math.round(tf * idf * 18);
         }
-        if (asked.length() >= 2 && title.contains(asked)) score += 200;
-        if (!c.scene.isEmpty()) {
-            int separator = c.scene.indexOf(".ponder.");
-            String topic = c.scene.substring(separator + ".ponder.".length());
-            String words = topic.replace('_', ' ');
-            String id = c.scene.substring(0, separator) + ":" + topic;
-            if (asked.equals(words) || terms.contains(topic) || terms.contains(id)) score += 200;
-        }
-        if (score == 0) return 0;
         if ("faq".equals(c.kind)) score += 25;
         if ("ponder".equals(c.kind)) score += 10;
+        if ("book".equals(c.kind)) score -= 8; // raw book json is noisy
+        // Require at least one real term hit; don't keep near-zero scores.
+        if (score < 8) return 0;
         return score;
     }
 

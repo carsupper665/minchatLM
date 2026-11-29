@@ -132,7 +132,6 @@ public final class KbTools {
         out.add("recipes", recipeArr(idx, idx.recipesFor(id), 3));
         out.add("usages", recipeArr(idx, idx.usagesFor(id), 3));
         cap(out, RESULT_TOKEN_CAP + 400);
-        capObtain(out);
         return out;
     }
 
@@ -162,7 +161,6 @@ public final class KbTools {
         }
         out.add("usages", recipeArr(idx, idx.usagesFor(id), limit));
         cap(out, RESULT_TOKEN_CAP + 400);
-        capObtain(out);
         return out;
     }
 
@@ -172,13 +170,16 @@ public final class KbTools {
         JsonArray docs = new JsonArray();
         if (idx != null) {
             if (limit < 1) limit = DOC_LIMIT;
-            for (KnowledgeIndex.Hit h : idx.searchDocs(query, extraIds, limit)) {
+            KnowledgeIndex.RetrieveResult r = idx.retrieve(query, extraIds, Math.max(limit * 2, 8), 2000);
+            for (KnowledgeIndex.Hit h : r.selected) {
+                if ("item".equals(h.kind) || "recipe".equals(h.kind)) continue;
                 JsonObject o = new JsonObject();
                 o.addProperty("source", h.key);
                 o.addProperty("kind", h.kind);
                 o.addProperty("score", h.score);
                 o.addProperty("text", trim(h.text, 400));
                 docs.add(o);
+                if (docs.size() >= limit) break;
             }
         }
         out.add("docs", docs);
@@ -197,10 +198,9 @@ public final class KbTools {
         o.addProperty("source", c.source);
         o.addProperty("kind", c.kind);
         o.addProperty("title", c.title);
-        boolean full = !c.scene.isEmpty() || "book".equals(c.kind);
-        o.addProperty("text", full ? c.body : trim(c.body, 800));
+        o.addProperty("text", trim(c.body, 800));
         out.add("doc", o);
-        if (!full) cap(out);
+        cap(out);
         return out;
     }
 
@@ -412,53 +412,42 @@ public final class KbTools {
     }
 
     private static JsonArray obtainArr(KnowledgeIndex idx, KnowledgeIndex.ItemInfo info, int limit) {
-        var routes = new ArrayList<>(info.obtainRoutes);
-        routes.addAll(KbTradeRoutes.forItem(info.id));
-        routes.sort(KbObtain.Route.ORDER);
-        // Chest loot alone can fill the limit; keep at least one entry per kind (ore drop, recipe, trade...).
-        List<JsonObject> all = new ArrayList<>();
-        for (KbObtain.Route route : routes) {
-            JsonObject entry = obtainEntry(route.kind(), route.source(), route.chance(), route.conditions());
-            if ("block".equals(route.kind()) || "entity".equals(route.kind())) {
-                entry.addProperty("name", idx.displayName(route.source()));
+        JsonArray a = new JsonArray();
+        if (info == null) return a;
+        int n = 0;
+        for (String h : info.plantHints) {
+            if (n >= limit) break;
+            JsonObject o = new JsonObject();
+            o.addProperty("kind", "hint");
+            o.addProperty("text", h);
+            a.add(o);
+            n++;
+        }
+        for (KbFacts.LootRef r : info.loot) {
+            if (n >= limit) break;
+            JsonObject o = new JsonObject();
+            o.addProperty("kind", r.kind);
+            o.addProperty("source", r.source);
+            if (!r.note.isBlank()) o.addProperty("note", r.note);
+            if (idx != null && ("block".equals(r.kind) || "entity".equals(r.kind))) {
+                o.addProperty("name", idx.displayName(r.source.contains(":") && !r.source.contains("/") ? r.source : r.source));
             }
-            all.add(entry);
+            a.add(o);
+            n++;
         }
-        for (KnowledgeIndex.RecipeInfo recipe : idx.recipesFor(info.id)) {
-            JsonObject entry = obtainEntry("recipe", recipe.source, null, List.of());
-            entry.addProperty("type", recipe.type);
-            entry.addProperty("text", idx.formatRecipe(recipe));
-            all.add(entry);
+        if (idx != null) {
+            for (KnowledgeIndex.RecipeInfo rec : idx.recipesFor(info.id)) {
+                if (n >= limit) break;
+                JsonObject o = new JsonObject();
+                o.addProperty("kind", "recipe");
+                o.addProperty("type", rec.type);
+                o.addProperty("text", idx.formatRecipe(rec));
+                o.addProperty("source", rec.source);
+                a.add(o);
+                n++;
+            }
         }
-        for (String hint : info.plantHints) {
-            JsonObject entry = obtainEntry("hint", "語系提示", null, List.of());
-            entry.addProperty("text", hint);
-            all.add(entry);
-        }
-        JsonArray result = new JsonArray();
-        KbObtain.diverse(all, e -> e.get("kind").getAsString(), limit).forEach(result::add);
-        return result;
-    }
-
-    private static JsonObject obtainEntry(String kind, String source, Double chance, List<String> conditions) {
-        JsonObject entry = new JsonObject();
-        entry.addProperty("kind", kind);
-        entry.addProperty("source", source);
-        if (chance == null) entry.addProperty("chance", "unknown");
-        else entry.addProperty("chance", chance);
-        JsonArray details = new JsonArray();
-        conditions.forEach(details::add);
-        entry.add("conditions", details);
-        return entry;
-    }
-
-    private static void capObtain(JsonObject result) {
-        JsonArray routes = result.getAsJsonArray("obtain");
-        if (routes == null) return;
-        while (!routes.isEmpty() && Tokens.estimate(GSON.toJson(result)) > RESULT_TOKEN_CAP) {
-            routes.remove(routes.size() - 1);
-            result.addProperty("truncated", true);
-        }
+        return a;
     }
 
     private static JsonArray recipeArr(KnowledgeIndex idx, List<KnowledgeIndex.RecipeInfo> list, int limit) {

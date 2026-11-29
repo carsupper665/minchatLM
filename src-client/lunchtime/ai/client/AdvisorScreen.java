@@ -45,8 +45,6 @@ public class AdvisorScreen extends Screen {
     private int maxScroll;
     /** Chat tab: follow new content only while the user is at the bottom. */
     private boolean stickToBottom = true;
-    private int laidBodyW = -1;
-    private String laidFontEnv = "";
     private static final int HIT_SLASH = 260; // + index
     private String inputText = "";
     private int caret;
@@ -395,23 +393,6 @@ public class AdvisorScreen extends Screen {
             return;
         }
         laidHash = hash;
-        // Width/font change reflows text: remember which bubble is at the top and where inside it.
-        ClientState.Msg anchorMsg = null;
-        double anchorFrac = 0;
-        boolean reflow = tab == 0 && !stickToBottom && !bubbles.isEmpty()
-                && (bodyW != laidBodyW || !fontEnv.equals(laidFontEnv));
-        if (reflow) {
-            for (Bubble b : bubbles) {
-                if (b.bubbleY + b.bubbleH > scroll || b == bubbles.get(bubbles.size() - 1)) {
-                    anchorMsg = b.msg;
-                    anchorFrac = b.bubbleH <= 0 ? 0
-                            : Math.max(0, Math.min(1, (scroll - b.bubbleY) / (double) b.bubbleH));
-                    break;
-                }
-            }
-        }
-        laidBodyW = bodyW;
-        laidFontEnv = fontEnv;
         bubbles.clear();
         bubbleCache.keySet().retainAll(ClientState.history);
         if (tab == 0) {
@@ -476,14 +457,6 @@ public class AdvisorScreen extends Screen {
             maxScroll = settingsMaxScroll();
         }
         // tab 1 (status): renderStatus updates maxScroll after laying out wrapped lines.
-        if (anchorMsg != null) {
-            for (Bubble b : bubbles) {
-                if (b.msg == anchorMsg) {
-                    scroll = b.bubbleY + (int) Math.round(anchorFrac * b.bubbleH);
-                    break;
-                }
-            }
-        }
         pinIfSticky();
     }
 
@@ -555,7 +528,6 @@ public class AdvisorScreen extends Screen {
         if (maxScroll > 0 && (tab == 0 || tab == 1 || tab == 2)) {
             drawScrollBar(g);
         }
-        if (jumpBottomVisible()) drawJumpBottom(g, mx, my);
 
         if (System.currentTimeMillis() < toastUntil && !toast.isBlank()) {
             // Composer chrome only — never centered over the message list.
@@ -703,26 +675,6 @@ public class AdvisorScreen extends Screen {
         }
         g.disableScissor();
         renderChatItemTooltip(g, mx, my);
-    }
-
-    private static final int JUMP_D = 34;
-
-    private boolean jumpBottomVisible() {
-        return tab == 0 && scroll < maxScroll - 24;
-    }
-
-    private int jumpX() { return bodyX + bodyW - JUMP_D - 14; }
-
-    private int jumpY() { return bodyY + bodyH - JUMP_D - 8; }
-
-    private void drawJumpBottom(GuiGraphics g, int mx, int my) {
-        int x = jumpX(), y = jumpY();
-        boolean hot = in(mx, my, x, y, JUMP_D, JUMP_D);
-        UiDraw.circle(g, x, y, JUMP_D, hot ? UiTheme.ACCENT : UiTheme.CHIP_BG);
-        int aw = UiFonts.width("\u2193", UiFonts.Style.BOLD, UiTheme.BODY);
-        int lh = UiFonts.lineHeight(UiFonts.Style.BOLD, UiTheme.BODY);
-        UiFonts.draw(g, "\u2193", x + (JUMP_D - aw) / 2, y + (JUMP_D - lh) / 2,
-                UiFonts.Style.BOLD, UiTheme.BODY, hot ? 0xFF1A1A1A : UiTheme.TEXT_MUTED);
     }
 
     private void drawScrollBar(GuiGraphics g) {
@@ -1123,11 +1075,6 @@ public class AdvisorScreen extends Screen {
     @Override
     public boolean mouseClicked(double mx, double my, int button) {
         int fmx = UiPx.toFb(mx), fmy = UiPx.toFb(my);
-        if (button == 0 && jumpBottomVisible() && in(fmx, fmy, jumpX(), jumpY(), JUMP_D, JUMP_D)) {
-            scroll = maxScroll;
-            stickToBottom = true;
-            return true;
-        }
         // Header tabs first, before the focused EditBox or recipe panel can eat
         // the first click. Also remember the press so mouseReleased can finish it.
         int header = hitTest(fmx, fmy);

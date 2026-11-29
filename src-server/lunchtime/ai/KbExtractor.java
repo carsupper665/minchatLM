@@ -3,91 +3,38 @@ package lunchtime.ai;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HexFormat;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.TreeMap;
-import java.util.regex.Pattern;
 
 /**
  * Jar / FAQ / datapack extraction for {@link KnowledgeIndex}. Package-private:
  * the index keeps storage, collision tables, and retrieval.
  */
 final class KbExtractor {
-    private static final Pattern PONDER_PART = Pattern.compile("(.+\\.ponder\\..+)\\.(header|text_([0-9]{1,9}))");
-    private static final Pattern MODONOMICON_PAGE =
-            Pattern.compile("(data/[^/]+/modonomicon/books/[^/]+)/pages/(.+)/[^/]+\\.json");
-
     private KbExtractor() {}
 
-    static String ponderSceneSource(String source) {
-        int hash = source.indexOf('#');
-        if (hash < 0) return source;
-        var part = PONDER_PART.matcher(source.substring(hash + 1));
-        return part.matches() ? source.substring(0, hash + 1) + part.group(1) : source;
-    }
-
     static void indexJar(KnowledgeIndex idx, Path jar) {
-        try {
-            indexSource(idx, jar, null);
-        } catch (Exception ignored) {}
-    }
-
-    static String indexVanilla(KnowledgeIndex idx, Path path) throws IOException, NoSuchAlgorithmException {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        indexSource(idx, path, digest);
-        return HexFormat.of().formatHex(digest.digest());
-    }
-
-    private static void indexSource(KnowledgeIndex idx, Path path, MessageDigest vanillaDigest) throws IOException {
-        Map<String, JsonObject> languages = new LinkedHashMap<>();
-        Map<String, JsonObject> books = new TreeMap<>();
-        KbReadSource.scan(path, vanillaDigest != null, (name, entry) -> {
-            try (InputStream in = entry.open()) {
-                if (vanillaDigest == null) {
-                    indexEntry(idx, name, in, languages, books);
-                } else {
-                    byte[] content = in.readAllBytes();
-                    vanillaDigest.update(name.getBytes(StandardCharsets.UTF_8));
-                    vanillaDigest.update((byte) 0);
-                    vanillaDigest.update(ByteBuffer.allocate(Integer.BYTES).putInt(content.length).array());
-                    vanillaDigest.update(content);
-                    indexEntry(idx, name, new ByteArrayInputStream(content), languages, books);
-                }
-            } catch (IOException | RuntimeException e) {
-                if (vanillaDigest != null) throw e;
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
+            var entries = zip.entries();
+            while (entries.hasMoreElements()) {
+                java.util.zip.ZipEntry entry = entries.nextElement();
+                if (entry.isDirectory()) continue;
+                String name = entry.getName();
+                String lower = name.toLowerCase(Locale.ROOT);
+                try (InputStream in = zip.getInputStream(entry)) {
+                    if (isLang(lower)) indexLang(idx, name, in);
+                    else if (isRecipe(lower)) indexRecipe(idx, name, in);
+                    else if (isAdvancement(lower)) indexAdvancement(idx, name, in);
+                    else if (isPatchouliOrBook(lower)) indexBookPage(idx, name, in);
+                    else idx.facts.indexEntry(name, in);
+                } catch (Exception ignored) {}
             }
-        });
-        indexBooks(idx, books, languages);
-    }
-
-    private static void indexEntry(KnowledgeIndex idx, String name, InputStream in,
-                                   Map<String, JsonObject> languages, Map<String, JsonObject> books) {
-        String lower = name.toLowerCase(Locale.ROOT);
-        try {
-            if (isLang(lower)) indexLang(idx, name, in, languages);
-            else if (isRecipe(lower)) indexRecipe(idx, name, in);
-            else if (isAdvancement(lower)) indexAdvancement(idx, name, in);
-            else if (isPatchouliOrBook(lower)) {
-                JsonElement book = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-                if (book.isJsonObject()) books.put(name, book.getAsJsonObject());
-            } else idx.facts.indexEntry(name, in);
         } catch (Exception ignored) {}
     }
 
@@ -124,46 +71,33 @@ final class KbExtractor {
 
     private static boolean isPatchouliOrBook(String lower) {
         if (!lower.endsWith(".json")) return false;
-        String[] parts = lower.split("/", 3);
-        if (parts.length < 3) return false;
-        String path = "/" + parts[2];
-        return path.contains("/patchouli_books/") || path.contains("/modonomicon/") || path.contains("/guidebook/");
+        return lower.contains("/patchouli_books/") || lower.contains("/modonomicon/") || lower.contains("/guidebook/");
     }
 
-    private static void indexLang(KnowledgeIndex idx, String path, InputStream in, Map<String, JsonObject> languages) {
+    private static void indexLang(KnowledgeIndex idx, String path, InputStream in) {
         JsonElement root;
         try { root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)); }
         catch (Exception e) { return; }
         if (!root.isJsonObject()) return;
-        boolean vanillaEnglish = KbReadSource.VANILLA_EN_US.equals(path);
         boolean zh = path.toLowerCase(Locale.ROOT).contains("zh_");
         boolean tw = path.toLowerCase(Locale.ROOT).contains("zh_tw");
         JsonObject obj = root.getAsJsonObject();
-        languages.put(path.toLowerCase(Locale.ROOT), obj);
-        var scenes = new LinkedHashMap<String, TreeMap<Integer, String>>();
         for (var e : obj.entrySet()) {
             if (!e.getValue().isJsonPrimitive()) continue;
             String key = e.getKey();
             String value = e.getValue().getAsString();
             if (value.isBlank()) continue;
             String id = KnowledgeIndex.langKeyToId(key);
-            // Vanilla suffixes such as banner.base.black describe variants or UI text.
-            if (id != null && (!vanillaEnglish || key.split("\\.", 4).length == 3)) {
+            if (id != null) {
                 KnowledgeIndex.ItemInfo info = idx.items().computeIfAbsent(id, KnowledgeIndex.ItemInfo::new);
                 if (zh) {
                     if (info.zh.isBlank() || tw) info.zh = stripSection(value);
-                } else if (info.en.isBlank() || vanillaEnglish && key.startsWith("item.minecraft.")) {
+                } else if (info.en.isBlank()) {
                     info.en = stripSection(value);
                 }
                 idx.facts.markBlockLang(key);
             }
             idx.facts.noteLang(key, stripSection(value), zh, tw);
-            var part = PONDER_PART.matcher(key);
-            if (part.matches()) {
-                int order = part.group(3) == null ? -1 : Integer.parseInt(part.group(3));
-                scenes.computeIfAbsent(part.group(1), unused -> new TreeMap<>()).put(order, stripSection(value));
-                continue;
-            }
             if (isNarrativeKey(key) && value.length() >= 8) {
                 KnowledgeIndex.Chunk c = new KnowledgeIndex.Chunk();
                 c.source = path + "#" + key;
@@ -172,15 +106,6 @@ final class KbExtractor {
                 c.kind = kindOfLangKey(key);
                 idx.addChunk(c);
             }
-        }
-        for (var scene : scenes.entrySet()) {
-            KnowledgeIndex.Chunk c = new KnowledgeIndex.Chunk();
-            c.source = path + "#" + scene.getKey();
-            c.scene = scene.getKey();
-            c.title = scene.getValue().getOrDefault(-1, scene.getKey());
-            c.body = String.join("\n", scene.getValue().values());
-            c.kind = "ponder";
-            idx.addChunk(c);
         }
     }
 
@@ -283,126 +208,23 @@ final class KbExtractor {
         idx.addChunk(c);
     }
 
-    private static void indexBooks(KnowledgeIndex idx, Map<String, JsonObject> books,
-                                   Map<String, JsonObject> languages) {
-        Map<String, List<JsonObject>> pageFiles = new LinkedHashMap<>();
-        var entries = books.entrySet().iterator();
-        while (entries.hasNext()) {
-            var entry = entries.next();
-            var page = MODONOMICON_PAGE.matcher(entry.getKey());
-            if (!page.matches()) continue;
-            String owner = page.group(1) + "/entries/" + page.group(2) + ".json";
-            pageFiles.computeIfAbsent(owner, unused -> new ArrayList<>()).add(entry.getValue());
-            entries.remove();
-        }
-        for (var book : books.entrySet()) {
-            String path = book.getKey();
-            indexBookEntry(idx, path, book.getValue(), pageFiles.getOrDefault(path, List.of()), languages);
-        }
-    }
-
-    private static void indexBookEntry(KnowledgeIndex idx, String path, JsonObject entry, List<JsonObject> pageFiles,
-                                       Map<String, JsonObject> languages) {
-        String langPath = "assets/" + path.split("/", 3)[1] + "/lang/";
-        var locales = new LinkedHashSet<String>();
-        for (String locale : List.of("zh_tw", "zh_cn", "en_us")) {
-            if (path.contains("/" + locale + "/")) locales.add(locale);
-        }
-        locales.addAll(List.of("zh_tw", "zh_cn", "en_us"));
-        List<JsonObject> translations = new ArrayList<>();
-        for (String locale : locales) {
-            JsonObject lang = languages.get(langPath + locale + ".json");
-            if (lang != null) translations.add(lang);
-        }
-        String title = bookText(entry.get("name"), translations);
-        if (title.isBlank()) title = bookText(entry.get("title"), translations);
-        StringBuilder body = new StringBuilder();
-        appendBookText(body, entry, translations);
-        for (JsonObject page : bookPages(entry, pageFiles)) {
-            JsonElement condition = page.get("load_condition");
-            if (condition != null && condition.isJsonObject()
-                    && "modonomicon:false".equals(text(condition.getAsJsonObject(), "type"))) {
-                continue;
-            }
-            appendBookText(body, page, translations);
-        }
+    private static void indexBookPage(KnowledgeIndex idx, String path, InputStream in) {
+        String raw;
+        try { raw = new String(in.readAllBytes(), StandardCharsets.UTF_8); }
+        catch (Exception e) { return; }
+        if (raw.length() < 40) return;
+        // Keep a short plain-text extract, not the raw JSON dump (that burned tokens).
+        String stripped = raw.replaceAll("\"[a-zA-Z0-9_./:-]+\"\\s*:", " ")
+                .replaceAll("[{}\\[\\],]", " ")
+                .replaceAll("\\s+", " ")
+                .strip();
+        if (stripped.length() < 40) return;
         KnowledgeIndex.Chunk c = new KnowledgeIndex.Chunk();
         c.source = path;
         c.kind = "book";
-        c.title = title.isBlank() ? path : title;
-        c.body = body.toString();
+        c.title = path;
+        c.body = stripped.length() > 800 ? stripped.substring(0, 800) : stripped;
         idx.addChunk(c);
-    }
-
-    private static List<JsonObject> bookPages(JsonObject entry, List<JsonObject> pageFiles) {
-        List<JsonObject> pages = new ArrayList<>();
-        JsonElement inline = entry.get("pages");
-        if (inline != null && inline.isJsonArray()) {
-            for (JsonElement page : inline.getAsJsonArray()) {
-                pages.add(page.isJsonObject() ? page.getAsJsonObject() : new JsonObject());
-            }
-        }
-        List<JsonObject> appended = new ArrayList<>();
-        for (JsonObject page : pageFiles) {
-            String id = text(page, "id");
-            String anchor = text(page, "anchor");
-            int target = -1;
-            if (!id.isBlank() || !anchor.isBlank()) {
-                String field = id.isBlank() ? "anchor" : "id";
-                String value = text(page, field);
-                for (int i = 0; i < pages.size(); i++) {
-                    if (value.equals(text(pages.get(i), field))) {
-                        target = i;
-                        break;
-                    }
-                }
-                if (id.isBlank() && target < 0) continue;
-            } else if (page.has("index")) {
-                target = bookNumber(page, "index", -1);
-                if (target < 0 || target >= pages.size()) continue;
-            }
-            if (target >= 0) pages.set(target, page);
-            else appended.add(page);
-        }
-        appended.sort(Comparator.comparingInt(page -> bookNumber(page, "sort_number", Integer.MAX_VALUE)));
-        pages.addAll(appended);
-        return pages;
-    }
-
-    private static int bookNumber(JsonObject page, String key, int fallback) {
-        try { return Integer.parseInt(text(page, key)); }
-        catch (NumberFormatException e) { return fallback; }
-    }
-
-    private static void appendBookText(StringBuilder body, JsonObject page, List<JsonObject> translations) {
-        for (String key : List.of("name", "title", "title1", "title2", "subtitle", "multiblock_name", "description", "text")) {
-            String value = bookText(page.get(key), translations);
-            if (value.isBlank()) continue;
-            if (!body.isEmpty()) body.append('\n');
-            body.append(value);
-        }
-    }
-
-    private static String bookText(JsonElement value, List<JsonObject> translations) {
-        if (value == null) return "";
-        if (value.isJsonArray()) {
-            StringBuilder body = new StringBuilder();
-            for (JsonElement part : value.getAsJsonArray()) body.append(bookText(part, translations));
-            return body.toString();
-        }
-        if (value.isJsonObject()) {
-            JsonObject component = value.getAsJsonObject();
-            String translate = text(component, "translate");
-            String content = translate.isBlank() ? text(component, "text") : bookText(component.get("translate"), translations);
-            return content + bookText(component.get("extra"), translations);
-        }
-        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) return "";
-        String key = value.getAsString();
-        for (JsonObject language : translations) {
-            String translated = text(language, key);
-            if (!translated.isBlank()) return translated;
-        }
-        return key;
     }
 
     private static String componentText(JsonElement el) {
