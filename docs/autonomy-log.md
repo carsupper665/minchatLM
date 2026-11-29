@@ -99,6 +99,8 @@
 ## T-17b resolve_tag／lookup_lang／find_references（進行中）
 - worker：codex `gpt-6.2-sol` medium。
 
+- 05:14 codex 額度用完（08:24 恢復），做到一半。已排 tmux `T-17b` 在 08:30 自動接續（同一張票，提示它沿用工作區裡已寫的部分）。
+
 ## 進度
-- 目前：T-17b 已派工（tmux `T-17b`）。
+- 目前：T-17b 等 codex 額度，08:30 自動接續（tmux `T-17b`）。
 - 下一張：T-17c。
