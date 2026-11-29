@@ -37,10 +37,11 @@ final class KbObtain {
     }
     private static final Pattern RESOURCE = Pattern.compile(
             "^data/([^/]+)/(loot_tables?|loot_modifiers|neoforge/biome_modifier|"
-                    + "worldgen/(?:placed_feature|configured_feature)|tags/worldgen/placed_feature)/(.+)\\.json$");
+                    + "worldgen/(?:biome|placed_feature|configured_feature)|tags/worldgen/placed_feature)/(.+)\\.json$");
     private final Map<String, JsonObject> tables = new LinkedHashMap<>();
     private final Map<String, JsonObject> modifiers = new LinkedHashMap<>();
     private final Map<String, JsonObject> biomes = new LinkedHashMap<>();
+    private final Map<String, JsonElement> biomeFeatures = new LinkedHashMap<>();
     private final Map<String, JsonObject> placed = new HashMap<>();
     private final Map<String, JsonObject> configured = new HashMap<>();
     private final Map<String, Set<String>> placedTags = new HashMap<>();
@@ -62,6 +63,7 @@ final class KbObtain {
                 } else modifiers.put(id, root);
             }
             case "neoforge/biome_modifier" -> biomes.put(id, root);
+            case "worldgen/biome" -> biomeFeatures.put(id, root.get("features"));
             case "worldgen/placed_feature" -> placed.put(id, root);
             case "worldgen/configured_feature" -> configured.put(id, root);
             case "tags/worldgen/placed_feature" -> {
@@ -83,9 +85,32 @@ final class KbObtain {
                 (item, gate) -> add.accept(item, gate.route(lootKind(table, source), source))));
         enabledModifiers.forEach(modifier -> modifierRoutes(modifier, add));
         biomes.forEach((source, modifier) -> worldgen(source, modifier, add));
+        Map<String, Set<String>> biomesByFeature = new LinkedHashMap<>();
+        biomeFeatures.forEach((biome, generationSteps) -> {
+            Set<String> features = new LinkedHashSet<>();
+            collectFeatureIds(generationSteps, features, new HashSet<>());
+            for (String feature : features) {
+                biomesByFeature.computeIfAbsent(feature, key -> new LinkedHashSet<>()).add(biome);
+            }
+        });
+        biomesByFeature.forEach((feature, names) ->
+                addPlacedRoutes(feature, List.of("生態域 " + String.join("、", names)), add));
         Map<String, List<Route>> result = new HashMap<>();
         found.forEach((item, routes) -> result.put(item, routes.stream().sorted(Route.ORDER).toList()));
         return result;
+    }
+    /** Keep the first item of every kind, then fill up to limit; original order is preserved. */
+    static <T> List<T> diverse(List<T> items, java.util.function.Function<T, String> kind, int limit) {
+        boolean[] keep = new boolean[items.size()];
+        Set<String> seen = new HashSet<>();
+        int kept = 0;
+        for (int i = 0; i < items.size() && kept < limit; i++)
+            if (seen.add(kind.apply(items.get(i)))) { keep[i] = true; kept++; }
+        for (int i = 0; i < items.size() && kept < limit; i++)
+            if (!keep[i]) { keep[i] = true; kept++; }
+        List<T> out = new ArrayList<>(kept);
+        for (int i = 0; i < items.size(); i++) if (keep[i]) out.add(items.get(i));
+        return out;
     }
     private static String lootKind(JsonObject table, String source) {
         String type = localType(table, "type");
@@ -329,9 +354,13 @@ final class KbObtain {
             conditions.add("生態域 " + modifier.get("biomes"));
             conditions.add("生態域修改器 " + source);
             if (modifier.has("neoforge:conditions")) conditions.add("載入條件 " + modifier.get("neoforge:conditions"));
-            placedFeature(placed.get(feature), conditions, new HashSet<>(),
-                    (block, details) -> add.accept(block, new Route("worldgen", feature, null, details)));
+            addPlacedRoutes(feature, conditions, add);
         }
+    }
+
+    private void addPlacedRoutes(String feature, List<String> conditions, BiConsumer<String, Route> add) {
+        placedFeature(placed.get(feature), conditions, new HashSet<>(),
+                (block, details) -> add.accept(block, new Route("worldgen", feature, null, details)));
     }
 
     private void collectFeatureIds(JsonElement holder, Set<String> features, Set<String> tags) {

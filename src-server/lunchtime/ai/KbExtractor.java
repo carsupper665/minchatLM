@@ -3,14 +3,20 @@ package lunchtime.ai;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -38,26 +44,50 @@ final class KbExtractor {
     }
 
     static void indexJar(KnowledgeIndex idx, Path jar) {
-        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
-            Map<String, JsonObject> languages = new LinkedHashMap<>();
-            Map<String, JsonObject> books = new TreeMap<>();
-            var entries = zip.entries();
-            while (entries.hasMoreElements()) {
-                java.util.zip.ZipEntry entry = entries.nextElement();
-                if (entry.isDirectory()) continue;
-                String name = entry.getName();
-                String lower = name.toLowerCase(Locale.ROOT);
-                try (InputStream in = zip.getInputStream(entry)) {
-                    if (isLang(lower)) indexLang(idx, name, in, languages);
-                    else if (isRecipe(lower)) indexRecipe(idx, name, in);
-                    else if (isAdvancement(lower)) indexAdvancement(idx, name, in);
-                    else if (isPatchouliOrBook(lower)) {
-                        JsonElement book = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8));
-                        if (book.isJsonObject()) books.put(name, book.getAsJsonObject());
-                    } else idx.facts.indexEntry(name, in);
-                } catch (Exception ignored) {}
+        try {
+            indexSource(idx, jar, null);
+        } catch (Exception ignored) {}
+    }
+
+    static String indexVanilla(KnowledgeIndex idx, Path path) throws IOException, NoSuchAlgorithmException {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        indexSource(idx, path, digest);
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static void indexSource(KnowledgeIndex idx, Path path, MessageDigest vanillaDigest) throws IOException {
+        Map<String, JsonObject> languages = new LinkedHashMap<>();
+        Map<String, JsonObject> books = new TreeMap<>();
+        KbReadSource.scan(path, vanillaDigest != null, (name, entry) -> {
+            try (InputStream in = entry.open()) {
+                if (vanillaDigest == null) {
+                    indexEntry(idx, name, in, languages, books);
+                } else {
+                    byte[] content = in.readAllBytes();
+                    vanillaDigest.update(name.getBytes(StandardCharsets.UTF_8));
+                    vanillaDigest.update((byte) 0);
+                    vanillaDigest.update(ByteBuffer.allocate(Integer.BYTES).putInt(content.length).array());
+                    vanillaDigest.update(content);
+                    indexEntry(idx, name, new ByteArrayInputStream(content), languages, books);
+                }
+            } catch (IOException | RuntimeException e) {
+                if (vanillaDigest != null) throw e;
             }
-            indexBooks(idx, books, languages);
+        });
+        indexBooks(idx, books, languages);
+    }
+
+    private static void indexEntry(KnowledgeIndex idx, String name, InputStream in,
+                                   Map<String, JsonObject> languages, Map<String, JsonObject> books) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        try {
+            if (isLang(lower)) indexLang(idx, name, in, languages);
+            else if (isRecipe(lower)) indexRecipe(idx, name, in);
+            else if (isAdvancement(lower)) indexAdvancement(idx, name, in);
+            else if (isPatchouliOrBook(lower)) {
+                JsonElement book = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+                if (book.isJsonObject()) books.put(name, book.getAsJsonObject());
+            } else idx.facts.indexEntry(name, in);
         } catch (Exception ignored) {}
     }
 
@@ -105,6 +135,7 @@ final class KbExtractor {
         try { root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)); }
         catch (Exception e) { return; }
         if (!root.isJsonObject()) return;
+        boolean vanillaEnglish = KbReadSource.VANILLA_EN_US.equals(path);
         boolean zh = path.toLowerCase(Locale.ROOT).contains("zh_");
         boolean tw = path.toLowerCase(Locale.ROOT).contains("zh_tw");
         JsonObject obj = root.getAsJsonObject();
@@ -116,11 +147,12 @@ final class KbExtractor {
             String value = e.getValue().getAsString();
             if (value.isBlank()) continue;
             String id = KnowledgeIndex.langKeyToId(key);
-            if (id != null) {
+            // Vanilla suffixes such as banner.base.black describe variants or UI text.
+            if (id != null && (!vanillaEnglish || key.split("\\.", 4).length == 3)) {
                 KnowledgeIndex.ItemInfo info = idx.items().computeIfAbsent(id, KnowledgeIndex.ItemInfo::new);
                 if (zh) {
                     if (info.zh.isBlank() || tw) info.zh = stripSection(value);
-                } else if (info.en.isBlank()) {
+                } else if (info.en.isBlank() || vanillaEnglish && key.startsWith("item.minecraft.")) {
                     info.en = stripSection(value);
                 }
                 idx.facts.markBlockLang(key);

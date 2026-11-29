@@ -415,28 +415,28 @@ public final class KbTools {
         var routes = new ArrayList<>(info.obtainRoutes);
         routes.addAll(KbTradeRoutes.forItem(info.id));
         routes.sort(KbObtain.Route.ORDER);
-        JsonArray result = new JsonArray();
+        // Chest loot alone can fill the limit; keep at least one entry per kind (ore drop, recipe, trade...).
+        List<JsonObject> all = new ArrayList<>();
         for (KbObtain.Route route : routes) {
-            if (result.size() >= limit) break;
             JsonObject entry = obtainEntry(route.kind(), route.source(), route.chance(), route.conditions());
             if ("block".equals(route.kind()) || "entity".equals(route.kind())) {
                 entry.addProperty("name", idx.displayName(route.source()));
             }
-            result.add(entry);
+            all.add(entry);
         }
         for (KnowledgeIndex.RecipeInfo recipe : idx.recipesFor(info.id)) {
-            if (result.size() >= limit) break;
             JsonObject entry = obtainEntry("recipe", recipe.source, null, List.of());
             entry.addProperty("type", recipe.type);
             entry.addProperty("text", idx.formatRecipe(recipe));
-            result.add(entry);
+            all.add(entry);
         }
         for (String hint : info.plantHints) {
-            if (result.size() >= limit) break;
             JsonObject entry = obtainEntry("hint", "語系提示", null, List.of());
             entry.addProperty("text", hint);
-            result.add(entry);
+            all.add(entry);
         }
+        JsonArray result = new JsonArray();
+        KbObtain.diverse(all, e -> e.get("kind").getAsString(), limit).forEach(result::add);
         return result;
     }
 
