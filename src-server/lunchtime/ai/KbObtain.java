@@ -90,8 +90,9 @@ final class KbObtain {
     private static String lootKind(JsonObject table, String source) {
         String type = localType(table, "type");
         for (String kind : List.of("chest", "entity", "block", "archaeology", "gameplay")) {
+            String plural = kind.equals("entity") ? "entities" : kind + "s";
             if (type.equals(kind) || source.contains(":" + kind + "/")
-                    || source.contains(":" + kind + "s/")) return kind;
+                    || source.contains(":" + plural + "/")) return kind;
         }
         return type.endsWith("gift") || source.contains(":gift") ? "gameplay" : "other";
     }

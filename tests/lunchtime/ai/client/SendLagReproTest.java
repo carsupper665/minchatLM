@@ -128,7 +128,7 @@ public final class SendLagReproTest {
     }
 
     private static void underBudget(String name, int budgetMs, Runnable action) {
-        for (int i = 0; i < 5; i++) action.run();
+        for (int i = 0; i < 20; i++) action.run();
         long[] times = new long[5];
         for (int i = 0; i < times.length; i++) {
             long start = System.nanoTime();

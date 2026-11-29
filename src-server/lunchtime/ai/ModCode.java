@@ -123,9 +123,10 @@ final class ModCode {
     }
 
     private static boolean isMenu(String name) {
+        if (name.contains(".client.")) return false;
         try {
             return AbstractContainerMenu.class.isAssignableFrom(Class.forName(name, false, ModCode.class.getClassLoader()));
-        } catch (ClassNotFoundException | LinkageError ignored) { return false; }
+        } catch (ClassNotFoundException | LinkageError | RuntimeException ignored) { return false; }
     }
 
     static JsonObject read(String name, String method) {
@@ -149,6 +150,15 @@ final class ModCode {
                     out.addProperty("source", path.getFileName() + "!/" + entry(name) + (method.isEmpty() ? "" : "#" + method));
                     addList(out, "references", ModCodeFacts.references(data, name, members(zip)));
                     int budget = Math.max(1, CAP - Tokens.estimate(out.toString()) - 32);
+                    if (method.isEmpty()) {
+                        while (true) {
+                            var excerpt = ModCodeFacts.classExcerpt(source, budget);
+                            if (excerpt.truncated()) out.addProperty("truncated", true);
+                            out.addProperty("code", excerpt.code());
+                            if (Tokens.estimate(out.toString()) <= CAP || budget == 1) return out;
+                            budget = Math.max(1, budget * 3 / 4);
+                        }
+                    }
                     String excerpt = ModCodeFacts.truncate(source, budget);
                     if (!excerpt.equals(source)) out.addProperty("truncated", true);
                     out.addProperty("code", excerpt);

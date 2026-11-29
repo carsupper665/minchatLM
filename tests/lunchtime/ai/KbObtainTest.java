@@ -13,11 +13,12 @@ import java.util.zip.ZipOutputStream;
 public final class KbObtainTest {
     public static void main(String[] args) throws Exception {
         lootConditionsAndChance();
+        lootKindsFromPaths();
         weightedLootAndRanking();
         modifierListAndTarget();
         biomePlacement();
         jarToItemInfo();
-        System.out.println("KbObtainTest ok (5 scenarios)");
+        System.out.println("KbObtainTest ok (6 scenarios)");
     }
 
     private static void lootConditionsAndChance() throws Exception {
@@ -53,6 +54,20 @@ public final class KbObtainTest {
         has(fallback, "前面的分支皆未通過", "minecraft:match_tool");
         require(fallback.chance() == null, "fallback depends on previous predicate");
         System.out.println("ok   loot chance, function scope, conditions and alternatives");
+    }
+
+    private static void lootKindsFromPaths() throws Exception {
+        KbObtain index = new KbObtain();
+        var kinds = Map.of("entities", "entity", "blocks", "block", "chests", "chest",
+                "archaeology", "archaeology", "gameplay", "gameplay", "gifts", "gameplay", "custom", "other");
+        for (String folder : kinds.keySet()) {
+            index(index, "data/demo/loot_table/" + folder + "/test.json", """
+                    {"pools":[{"rolls":1,"entries":[{"type":"item","name":"demo:%s"}]}]}
+                    """.formatted(folder));
+        }
+        var routes = index.routes();
+        kinds.forEach((folder, kind) -> one(routes, "demo:" + folder, kind, "demo:" + folder + "/test"));
+        System.out.println("ok   loot kinds from table paths without type");
     }
 
     private static void weightedLootAndRanking() throws Exception {
