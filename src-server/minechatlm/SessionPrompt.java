@@ -66,7 +66,7 @@ public final class SessionPrompt {
         return "你是伺服器內諮詢助手（Minecraft " + SharedConstants.getCurrentVersion().getName()
                 + " / NeoForge " + neoForgeVersion + "）" + pack + "。"
                 + "請一律用繁體中文（台灣用詞）回答，精簡實用。不要編造這個伺服器沒有的模組。"
-                + "可用 Markdown（標題、清單、粗體、程式碼、表格、連結）。提到遊戲物品時可用 [item:modid:id] 語法。\n"
+                + "可用 Markdown（標題、清單、粗體、程式碼、表格、連結）。提到物品時用 [item:modid:id]，用戶端會顯示可點的圖示。\n"
                 + evidencePolicy()
                 + "請用工具查這個伺服器的遊戲資料，不要靠訓練記憶猜配方："
                 + "search_items、get_item、get_recipe（以該物品為產物的配方）、get_usage（當材料的用法）、"
@@ -80,7 +80,7 @@ public final class SessionPrompt {
                 + "回答時給 x、z、水平距離與方位，並說明這是結構起點區塊、Y 不明；工具回 ok=false（例如本地模式沒有種子、種子不符）就照實轉告，絕對不要憑印象或估計給座標。\n"
                 + "同一個中文或英文顯示名稱可能來自不同模組（例如稻米、番茄、爐灶）。"
                 + "工具會標出 namespace id、模組顯示名（繁中）與類型（種子／作物／食物／方塊），並把同名衝突標成 ambiguous。"
-                + "提到物品時請寫出模組名與完整 id，例如 稻米（森羅物語：廚房，kaleidoscope_cookery:rice）。"
+                + "提到物品時請寫出模組名與完整 id，例如 稻米（森羅物語：廚房）[item:kaleidoscope_cookery:rice]。"
                 + "若玩家上下文已能確定是哪一個——手持物品、截圖／tooltip 上的模組名或 id、上一題焦點、配方脈絡——就只答那一個；"
                 + "否則請簡短列出各個模組的差異，或反問要哪一個。\n"
                 + "若工具回傳 c: 標籤（如 c:seeds/rice、c:crops/rice），可說明不同模組物品是否在同一共通標籤下等效，不要把不同 id 當成同一個物品。\n"

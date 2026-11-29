@@ -81,7 +81,8 @@ public class AdvisorScreen extends Screen {
             HIT_ATTACH = 3, HIT_SHOT = 4, HIT_SEND = 5, HIT_INPUT = 6,
             HIT_SCROLL = 7, HIT_CHIP_X = 8, HIT_DIVIDER = 9, HIT_TAB_SET = 200,
             HIT_CLEAR = 250, HIT_CLEAR_YES = 251, HIT_CLEAR_NO = 252, HIT_UNDO = 253,
-            HIT_THINK = 400;
+            HIT_LATEST = 254, HIT_THINK = 400;
+    private static final int LATEST_SIZE = 36;
     private static final int DIVIDER_W = 10;
     private static final int MIN_CHAT_FB = 240;
 
@@ -158,10 +159,7 @@ public class AdvisorScreen extends Screen {
         ClientDisplay.load();
         ClientNet.refresh();
         if (tab == 2) ClientNet.requestConfig();
-        layoutChrome();
-        stickToBottom = tab == 0;
         relayout(true);
-        if (stickToBottom) scroll = maxScroll;
         ensureComposerBox();
     }
 
@@ -393,6 +391,22 @@ public class AdvisorScreen extends Screen {
             return;
         }
         laidHash = hash;
+        Bubble anchor = null;
+        int anchorOffset = 0;
+        int anchorHeight = 0;
+        boolean reflow = tab == 0 && !bubbles.isEmpty()
+                && (bodyW != bubbles.getFirst().laidBodyW || !fontEnv.equals(bubbles.getFirst().laidFontEnv));
+        boolean pinReflow = reflow && scroll == maxScroll;
+        if (reflow && !pinReflow && !stickToBottom) {
+            for (Bubble b : bubbles) {
+                if (scroll < b.bubbleY + b.bubbleH) {
+                    anchor = b;
+                    anchorOffset = scroll - b.bubbleY;
+                    anchorHeight = b.bubbleH;
+                    break;
+                }
+            }
+        }
         bubbles.clear();
         bubbleCache.keySet().retainAll(ClientState.history);
         if (tab == 0) {
@@ -453,6 +467,12 @@ public class AdvisorScreen extends Screen {
                 if (!stream) y += 36;
             }
             maxScroll = Math.max(0, y + 8 - bodyH);
+            if (pinReflow) {
+                scroll = maxScroll;
+            } else if (anchor != null && bubbles.contains(anchor)) {
+                scroll = anchor.bubbleY + (anchorOffset < 0 ? anchorOffset
+                        : (int) Math.round(anchorOffset * (double) anchor.bubbleH / anchorHeight));
+            }
         } else if (tab == 2) {
             maxScroll = settingsMaxScroll();
         }
@@ -674,8 +694,21 @@ public class AdvisorScreen extends Screen {
             drawTyping(g, bx + 16, y + 10);
         }
         g.disableScissor();
-        renderChatItemTooltip(g, mx, my);
+        if (scroll < maxScroll) {
+            int x = latestX(), y = latestY();
+            int size = 20;
+            var style = UiFonts.Style.BOLD;
+            boolean hot = hover == HIT_LATEST;
+            UiDraw.circle(g, x, y, LATEST_SIZE, hot ? UiTheme.ACCENT : UiTheme.CHIP_BG);
+            UiFonts.draw(g, "↓", x + (LATEST_SIZE - UiFonts.width("↓", style, size)) / 2,
+                    y + (LATEST_SIZE - UiFonts.lineHeight(style, size)) / 2,
+                    style, size, hot ? UiTheme.BG : UiTheme.TEXT);
+        }
+        if (hover != HIT_LATEST) renderChatItemTooltip(g, mx, my);
     }
+
+    private int latestX() { return bodyX + bodyW - LATEST_SIZE - 12; }
+    private int latestY() { return bodyY + bodyH - LATEST_SIZE - 8; }
 
     private void drawScrollBar(GuiGraphics g) {
         if (maxScroll <= 0) return;
@@ -964,6 +997,7 @@ public class AdvisorScreen extends Screen {
         if (in(mx, my, px + 14, inputY, pw - 28, inputH)) return HIT_INPUT;
         }
         if (tab == 0) {
+            if (scroll < maxScroll && in(mx, my, latestX(), latestY(), LATEST_SIZE, LATEST_SIZE)) return HIT_LATEST;
             for (int i = 0; i < bubbles.size(); i++) {
                 Bubble b = bubbles.get(i);
                 if (!b.user && b.thinkH > 0) {
@@ -1102,6 +1136,13 @@ public class AdvisorScreen extends Screen {
             if (was && !recipes.isOpen()) relayout(true);
         }
         int chrome = hitTest(fmx, fmy);
+        if (chrome == HIT_LATEST) {
+            if (button == 0) {
+                stickToBottom = true;
+                pinIfSticky();
+            }
+            return true;
+        }
         // Tabs/composer must win: scrolled bubbles can draw under the header.
         if (tab == 0 && chrome == HIT_NONE && in(fmx, fmy, bodyX, bodyY, bodyW, bodyH)) {
             for (int i = 0; i < bubbles.size(); i++) {

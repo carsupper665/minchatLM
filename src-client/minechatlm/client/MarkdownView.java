@@ -1,6 +1,7 @@
 package minechatlm.client;
 
 import java.net.URI;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
@@ -489,12 +490,42 @@ public final class MarkdownView {
         String imageUrl;
         ItemStack item;
         static Tok text(String t) { Tok k = new Tok(); k.text = t; return k; }
+
+        Tok styledText(String text) {
+            Tok t = Tok.text(text);
+            t.bold = bold;
+            t.italic = italic;
+            return t;
+        }
+    }
+
+    private static void addBareItems(List<Tok> out, Tok text, int offset, ArrayDeque<BareItemIds.Match> ids) {
+        int from = 0;
+        while (!ids.isEmpty() && ids.peek().start() < offset + text.text.length()) {
+            var id = ids.remove();
+            int start = id.start() - offset;
+            int end = id.end() - offset;
+            if (start < 0 || end > text.text.length()) continue;
+            ItemStack stack = itemStack(text.text.substring(start, end));
+            if (stack.isEmpty() && id.endWithoutPeriods() < id.end()) {
+                stack = itemStack(text.text.substring(start, id.endWithoutPeriods() - offset));
+            }
+            if (stack.isEmpty()) continue;
+            if (start > from) out.add(text.styledText(text.text.substring(from, start)));
+            Tok icon = new Tok();
+            icon.item = stack;
+            out.add(icon);
+            from = start;
+        }
+        out.add(from == 0 ? text : text.styledText(text.text.substring(from)));
     }
 
     private static List<Tok> tokenize(String src) {
         List<Tok> out = new ArrayList<>();
+        var ids = new ArrayDeque<>(BareItemIds.find(src));
         String rest = src;
         while (!rest.isEmpty()) {
+            int offset = src.length() - rest.length();
             int nearest = rest.length();
             String kind = null;
             Matcher mItem = ITEM.matcher(rest);
@@ -510,10 +541,10 @@ public final class MarkdownView {
             if (mBold.find() && mBold.start() < nearest) { nearest = mBold.start(); kind = "bold"; }
             if (mItal.find() && mItal.start() < nearest) { nearest = mItal.start(); kind = "ital"; }
             if (kind == null) {
-                out.add(Tok.text(rest));
+                addBareItems(out, Tok.text(rest), offset, ids);
                 break;
             }
-            if (nearest > 0) out.add(Tok.text(rest.substring(0, nearest)));
+            if (nearest > 0) addBareItems(out, Tok.text(rest.substring(0, nearest)), offset, ids);
             String tail = rest.substring(nearest);
             mImg = IMG.matcher(tail);
             mItem = ITEM.matcher(tail);
@@ -545,12 +576,12 @@ public final class MarkdownView {
             } else if ("bold".equals(kind) && mBold.lookingAt()) {
                 Tok t = Tok.text(mBold.group(1));
                 t.bold = true;
-                out.add(t);
+                addBareItems(out, t, offset + nearest + mBold.start(1), ids);
                 rest = tail.substring(mBold.end());
             } else if ("ital".equals(kind) && mItal.lookingAt()) {
                 Tok t = Tok.text(mItal.group(1));
                 t.italic = true;
-                out.add(t);
+                addBareItems(out, t, offset + nearest + mItal.start(1), ids);
                 rest = tail.substring(mItal.end());
             } else {
                 out.add(Tok.text(tail.substring(0, 1)));
