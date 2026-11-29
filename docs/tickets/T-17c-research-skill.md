@@ -1,6 +1,6 @@
 # T-17c 通用 skill mine-chat-lm-research＋物品程式碼索引＋prompt 一句
 
-- 優先級：P1　級別：正常　依賴：T-17a、T-17b　worker：codex `gpt-6.2-sol` medium
+- 優先級：P1　級別：正常　依賴：T-17a、T-17b、T-24a～c（地圖查詢一節要寫到這些工具）　worker：codex `gpt-6.2-sol` medium
 
 ## 做什麼
 1. **通用 skill `mine-chat-lm-research`**（一份 `SKILL.md`，約 60 行，隨 jar 打包）。內容：
@@ -12,16 +12,17 @@
      - 某類配方全部列出：`list_files("data/*/recipe/**", "\"type\": \"create:pressing\"")`。
      - 找某效果／交易是誰加的：`find_references`。
      - 名稱：`lookup_lang`，zh_tw 沒有就退回 zh_cn、再退回 en_us。
+   - **地圖查詢**一節（對齊 Seed Map，見 `docs/gap-seed-map.md`）：結構用 `locate_structure`、生態域用 `locate_biome`、座標資訊用 `world_info`、史萊姆區塊用 `slime_chunks`、出生點 `world_spawn`、地牢／晶洞／化石等地物用 `locate_feature`、洞穴峽谷用 `locate_carver`；本地模式要先 `/ai seed <種子>`（F7 視窗或原版聊天欄都可）；精度說明（結構回起點區塊角落、地物可能不存在、Y 不一定有）；多條件查詢（例如「某結構附近有某生態域」「兩個女巫小屋靠很近」）用多次查詢組合。
 2. **寫 skill 到各 CLI 讀得到的地方**：`McpSupport.writeProjectConfig` 寫到工作資料夾的 Claude Code `.claude/skills/mine-chat-lm-research/SKILL.md`、Codex `.agents/skills/mine-chat-lm-research/SKILL.md`；grok 的專案 skill 位置用 `grok --help` 或官方文件確認，查不到就照實回報、不要猜。也要確認 mod 啟動 CLI 的參數不會擋掉專案 skill（有擋就回報，不要自己改啟動參數）。
 3. **物品程式碼索引**：玩家這則訊息裡有 `[item:modid:id]` 時，prompt 附上一小段：模組名、版本、jar，以及物品／方塊／方塊實體類別名。最多 3 個物品，每個一兩行。沿用 `ModCode` 既有的查找邏輯。
 4. **system prompt 加一句**：查機制、附魔、掉落、配方類型先照 mine-chat-lm-research skill 的流程，用通用工具。
 
 ## 版本號
-r48 → r49（五處，同前幾張）。
+版本號接在 T-24c 之後（r51 → r52，五處）。
 
 ## 驗收
 - 純 Java：skill 檔寫出到兩個位置、內容與 jar 內建一致；物品程式碼索引的格式與 3 個上限；放進 `--pure`。
-- 完整測試通過；`compile.sh` 產出 r49 jar，jar 裡有 SKILL.md。
+- 完整測試通過；`compile.sh` 產出 r52 jar，jar 裡有 SKILL.md。
 - 實機（使用者測）：再問一次鑽石菜刀附魔，AI 照 skill 查（含類別覆寫），不開終端機。
 
 ## 邊界
