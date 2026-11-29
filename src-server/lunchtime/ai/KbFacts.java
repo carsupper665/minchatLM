@@ -95,6 +95,10 @@ final class KbFacts {
     }
 
     void finish(KnowledgeIndex idx) {
+        modEn.put("minecraft", "Minecraft");
+        modZhTw.remove("minecraft");
+        modZhCn.remove("minecraft");
+        modZh.remove("minecraft");
         resolveTags();
         applyToItems(idx, obtain.routes());
     }

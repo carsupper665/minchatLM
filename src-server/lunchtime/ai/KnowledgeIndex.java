@@ -206,7 +206,11 @@ public final class KnowledgeIndex {
     /** @param beforeFinish runs after jar/FAQ scan and before maps/facts are finalised. */
     public static KnowledgeIndex load(Path modsDir, Path faqDir,
                                       java.util.function.Function<KnowledgeIndex, String> beforeFinish) {
-        KnowledgeIndex idx = new KnowledgeIndex();
+        return load(new KnowledgeIndex(), modsDir, faqDir, beforeFinish);
+    }
+
+    static KnowledgeIndex load(KnowledgeIndex idx, Path modsDir, Path faqDir,
+                               java.util.function.Function<KnowledgeIndex, String> beforeFinish) {
         idx.addStaticSynonyms();
         if (modsDir != null && Files.isDirectory(modsDir)) {
             try (DirectoryStream<Path> stream = Files.newDirectoryStream(modsDir, "*.jar")) {

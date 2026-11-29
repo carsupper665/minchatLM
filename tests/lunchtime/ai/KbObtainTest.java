@@ -18,7 +18,8 @@ public final class KbObtainTest {
         modifierListAndTarget();
         biomePlacement();
         jarToItemInfo();
-        System.out.println("KbObtainTest ok (6 scenarios)");
+        diverseKeepsEveryKind();
+        System.out.println("KbObtainTest ok (7 scenarios)");
     }
 
     private static void lootConditionsAndChance() throws Exception {
@@ -225,5 +226,14 @@ public final class KbObtainTest {
 
     private static void require(boolean value, String message) {
         if (!value) throw new AssertionError(message);
+    }
+
+    private static void diverseKeepsEveryKind() {
+        List<String> items = List.of("chest:a", "chest:b", "chest:c", "block:ore", "chest:d", "recipe:r");
+        List<String> got = KbObtain.diverse(items, x -> x.substring(0, x.indexOf(':')), 4);
+        if (!got.equals(List.of("chest:a", "chest:b", "block:ore", "recipe:r")))
+            throw new AssertionError("diverse: " + got);
+        if (!KbObtain.diverse(items, x -> x, 10).equals(items)) throw new AssertionError("diverse all");
+        if (!KbObtain.diverse(items, x -> x, 0).isEmpty()) throw new AssertionError("diverse zero");
     }
 }
