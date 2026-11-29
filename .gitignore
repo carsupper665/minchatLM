@@ -39,7 +39,7 @@ i18n-*/
 *.key
 credentials*
 secrets*
-config/lunchtime-ai/
+config/mine-chat-lm/
 whitelist.json
 **/config.json
 **/client-display.json

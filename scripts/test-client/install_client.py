@@ -4,9 +4,9 @@ import os, time
 from pathlib import Path
 from minecraft_launcher_lib.mod_loader import get_mod_loader
 
-MC = Path(os.environ.get("LUNCHTIME_CLIENT", os.environ.get("LUNCHTIME_TESTENV", "testenv") + "/client"))
+MC = Path(os.environ.get("MINE_CHAT_LM_CLIENT", os.environ.get("MINE_CHAT_LM_TESTENV", "testenv") + "/client"))
 JAVA = os.environ.get("JAVA_HOME", "")
-JAVA_BIN = os.environ.get("LUNCHTIME_JAVA", str(Path(JAVA) / "bin/java") if JAVA else "java")
+JAVA_BIN = os.environ.get("MINE_CHAT_LM_JAVA", str(Path(JAVA) / "bin/java") if JAVA else "java")
 MC.mkdir(parents=True, exist_ok=True)
 
 state = {"max": 0}

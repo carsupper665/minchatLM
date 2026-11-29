@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the single lunchtime-ai-v1.0.0-beta2.6r39.jar (server + client UI).
+# Build the single mine-chat-lm-1.0.0-beta2.6r40.jar (server + client UI).
 # This is a portable version of scripts/compile.box.sh (the original in-box script).
 set -euo pipefail
 
@@ -7,8 +7,8 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 SRC_SERVER="$ROOT/src-server"
 SRC_SHARED="$ROOT/src-shared"
 SRC_CLIENT="$ROOT/src-client"
-OUT="${LUNCHTIME_OUT:-$ROOT/out}"
-DEST="${LUNCHTIME_JAR:-$ROOT/lunchtime-ai-v1.0.0-beta2.6r39.jar}"
+OUT="${MINE_CHAT_LM_OUT:-$ROOT/out}"
+DEST="${MINE_CHAT_LM_JAR:-$ROOT/mine-chat-lm-1.0.0-beta2.6r40.jar}"
 
 pick_javac() {
   if [ -n "${JAVAC:-}" ] && [ -x "$JAVAC" ]; then
@@ -21,9 +21,9 @@ pick_javac() {
   fi
   for d in \
       /tmp/jdk21-full/jdk-21.0.13.1+2 \
-      /workspace/lunchtime-trim/tools/jdk-21-full \
-      /workspace/lunchtime-trim/tools/jdk-21 \
-      /workspace/lunchtime-trim/testenv/client/runtime/java-runtime-delta/linux/java-runtime-delta
+      /workspace/mine-chat-lm/tools/jdk-21-full \
+      /workspace/mine-chat-lm/tools/jdk-21 \
+      /workspace/mine-chat-lm/testenv/client/runtime/java-runtime-delta/linux/java-runtime-delta
   do
     if [ -x "$d/bin/javac" ]; then
       JAVAC="$d/bin/javac"
@@ -41,14 +41,14 @@ pick_javac() {
 }
 
 pick_testenv() {
-  if [ -n "${LUNCHTIME_TESTENV:-}" ]; then
-    TESTENV="$LUNCHTIME_TESTENV"
+  if [ -n "${MINE_CHAT_LM_TESTENV:-}" ]; then
+    TESTENV="$MINE_CHAT_LM_TESTENV"
     return 0
   fi
   for d in \
       "$ROOT/../testenv" \
       "$ROOT/testenv" \
-      /workspace/lunchtime-trim/testenv
+      /workspace/mine-chat-lm/testenv
   do
     if [ -d "$d/client/libraries" ] || [ -d "$d/dedicated/libraries" ]; then
       TESTENV="$d"
@@ -56,10 +56,10 @@ pick_testenv() {
     fi
   done
   echo "error: cannot find a NeoForge 1.21.1 testenv with client/libraries." >&2
-  echo "Set LUNCHTIME_TESTENV to a directory laid out like the development testenv:" >&2
-  echo "  \$LUNCHTIME_TESTENV/client/libraries     (NeoForge + Minecraft client libs)" >&2
-  echo "  \$LUNCHTIME_TESTENV/dedicated/libraries  (Minecraft server libs)" >&2
-  echo "  \$LUNCHTIME_TESTENV/client/mods          (EMI / Architectury / Cloth Config, optional)" >&2
+  echo "Set MINE_CHAT_LM_TESTENV to a directory laid out like the development testenv:" >&2
+  echo "  \$MINE_CHAT_LM_TESTENV/client/libraries     (NeoForge + Minecraft client libs)" >&2
+  echo "  \$MINE_CHAT_LM_TESTENV/dedicated/libraries  (Minecraft server libs)" >&2
+  echo "  \$MINE_CHAT_LM_TESTENV/client/mods          (EMI / Architectury / Cloth Config, optional)" >&2
   echo "See docs/TESTING.md." >&2
   return 1
 }
@@ -70,9 +70,9 @@ JAR="${JAR:-$(dirname "$JAVAC")/jar}"
 LIB="$TESTENV/dedicated/libraries"
 CLIB="$TESTENV/client/libraries"
 CMODS="$TESTENV/client/mods"
-XEI="${LUNCHTIME_XEI:-}"
+XEI="${MINE_CHAT_LM_XEI:-}"
 if [ -z "$XEI" ]; then
-  for d in "$ROOT/../tools/xei-jars" /workspace/lunchtime-trim/tools/xei-jars /tmp/xei-jars; do
+  for d in "$ROOT/../tools/xei-jars" /workspace/mine-chat-lm/tools/xei-jars /tmp/xei-jars; do
     if [ -d "$d" ]; then XEI="$d"; break; fi
   done
 fi
@@ -106,7 +106,7 @@ add "$CMODS/architectury-13.0.11-neoforge.jar"
 add "$CMODS/cloth-config-15.0.140-neoforge.jar"
 
 if [ -z "${CP#:}" ]; then
-  echo "error: classpath is empty; check LUNCHTIME_TESTENV libraries." >&2
+  echo "error: classpath is empty; check MINE_CHAT_LM_TESTENV libraries." >&2
   exit 1
 fi
 
@@ -122,17 +122,17 @@ echo "Compiling unified ${#SOURCES[@]} files with $JAVAC"
 echo "testenv: $TESTENV"
 "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "${CP#:}" -d "$OUT" "${SOURCES[@]}"
 echo javac_ok
-mkdir -p "$OUT/lunchtime/ai/kb"
-if [ -f "$ROOT/scripts/lunchtime-kb-mcp" ]; then
-  cp -a "$ROOT/scripts/lunchtime-kb-mcp" "$OUT/lunchtime/ai/kb/lunchtime-kb-mcp"
-  chmod +x "$OUT/lunchtime/ai/kb/lunchtime-kb-mcp" || true
+mkdir -p "$OUT/minechatlm/kb"
+if [ -f "$ROOT/scripts/mine-chat-lm-kb-mcp" ]; then
+  cp -a "$ROOT/scripts/mine-chat-lm-kb-mcp" "$OUT/minechatlm/kb/mine-chat-lm-kb-mcp"
+  chmod +x "$OUT/minechatlm/kb/mine-chat-lm-kb-mcp" || true
 fi
 
 # Offline builds may supply the Maven Central artifact via VINEFLOWER_JAR.
 VF_VERSION=1.11.1
 VF_NAME="vineflower-$VF_VERSION.jar"
 VF_URL="https://repo.maven.apache.org/maven2/org/vineflower/vineflower/$VF_VERSION/$VF_NAME"
-VF_DIR="$OUT/lunchtime/ai/decompiler"
+VF_DIR="$OUT/minechatlm/decompiler"
 mkdir -p "$VF_DIR"
 if [ -n "${VINEFLOWER_JAR:-}" ]; then
   cp "$VINEFLOWER_JAR" "$VF_DIR/vineflower.jar"
@@ -146,7 +146,7 @@ fi
   grep -Fx 'org/jetbrains/java/decompiler/main/decompiler/ConsoleDecompiler.class' >/dev/null
 
 rm -f "$DEST"
-(cd "$OUT" && "$JAR" cf "$DEST" META-INF assets lunchtime)
+(cd "$OUT" && "$JAR" cf "$DEST" META-INF assets minechatlm)
 sha256sum "$DEST"
 ls -la "$DEST"
 

@@ -1,24 +1,24 @@
-# lunchtime-ai (minchatLM)
+# Mine Chat LM
 
-In-game advisor mod for the **Lunchtime Trim Create & Delight** pack.
+In-game AI advisor mod for Minecraft servers and single-player worlds.
 
 - Game: Minecraft **1.21.1**
 - Loader: **NeoForge 21.1.266**
-- Mod id: `lunchtime_ai`
-- Version in this tree: **v1.0.0-beta2.6r39** (single jar for the dedicated server and the player client)
+- Mod id: `mine_chat_lm`
+- Version in this tree: **v1.0.0-beta2.6r40** (single jar for the dedicated server and the player client)
 - License: MIT (see `src-server/META-INF/neoforge.mods.toml`)
 
-This repository is the Java source that builds `lunchtime-ai-v1.0.0-beta2.6r39.jar`. The working tree on the development machine lived at `lunchtime-trim/jars/lunchtime-ai-2.4/` (the directory name is historical). This snapshot matches the 2.5.7 knowledge-base/token cap, grok image argv (`--prompt-file` + `--image`/`--add-dir`, never inline JSON), chat layout/thinking-leak, and “清空我自己當前 session” work, and the prerelease jar compiled at **2026-11-28 05:15 Asia/Taipei (UTC+8)**.
+Set the optional `packName` in `config/mine-chat-lm/config.json` to include the modpack name in the AI prompt. Put server-specific FAQ articles in `config/mine-chat-lm/faq/` as UTF-8 Markdown files.
 
 ## Layout
 
 ```
-src-server/   server + shared game logic, META-INF, knowledge-base / FAQ assets
-src-shared/   network packets used by both sides
+src-server/   server + shared game logic, META-INF, knowledge-base assets
+src-shared/   shared config directory resolver and network packets
 src-client/   F7 UI, fonts, lang files, EMI/JEI/REI recipe panel
 tests/        standalone main() tests (not JUnit)
 scripts/      mock grok / claude / codex CLIs, compile + in-game test helpers
-compile.sh    portable build (produces lunchtime-ai-v1.0.0-beta2.6r39.jar)
+compile.sh    portable build (produces mine-chat-lm-1.0.0-beta2.6r40.jar)
 docs/TESTING.md
 README-zh_tw.md   player-facing guide (written for 2.5.0; most of it still applies)
 ```
@@ -29,11 +29,11 @@ You need **JDK 21** and a NeoForge 1.21.1 library tree (the development testenv 
 
 ```bash
 export JAVA_HOME=/path/to/jdk-21
-export LUNCHTIME_TESTENV=/path/to/testenv
+export MINE_CHAT_LM_TESTENV=/path/to/testenv
 ./compile.sh
 ```
 
-The jar is written to `lunchtime-ai-v1.0.0-beta2.6r39.jar` in the repo root (gitignored). Unit tests:
+The jar is written to `mine-chat-lm-1.0.0-beta2.6r40.jar` in the repo root (gitignored). Unit tests:
 
 ```bash
 ./scripts/run-tests.sh

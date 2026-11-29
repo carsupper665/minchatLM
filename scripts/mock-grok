@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Minimal Grok CLI stand-in for lunchtime-ai 2.0 tests.
+"""Minimal Grok CLI stand-in for mine-chat-lm 2.0 tests.
 Supports: --prompt-file, --output-format json, --resume, --session-id, /compact,
   and `agent --always-approve --no-leader stdio` (ACP). Mirrors Grok 1.0.92:
   `--resume` cannot be used with `--add-dir` (exit 2).
-Persists session history under the process cwd (config/lunchtime-ai/work/mock-sessions).
+Persists session history under the process cwd (config/mine-chat-lm/work/mock-sessions).
 """
 import argparse, json, os, sys, time, uuid
 from pathlib import Path
@@ -79,12 +79,12 @@ def user_question(text):
     return text.strip().splitlines()[-1]
 
 def mcp_script():
-    env = os.environ.get("LUNCHTIME_SCRIPTS")
+    env = os.environ.get("MINE_CHAT_LM_SCRIPTS")
     cands = []
     if env:
-        cands.append(Path(env) / "lunchtime-kb-mcp")
-    cands.append(Path(os.getcwd()) / "lunchtime-kb-mcp")  # same file the real CLI is configured with
-    cands.append(Path(__file__).resolve().parent / "lunchtime-kb-mcp")
+        cands.append(Path(env) / "mine-chat-lm-kb-mcp")
+    cands.append(Path(os.getcwd()) / "mine-chat-lm-kb-mcp")  # same file the real CLI is configured with
+    cands.append(Path(__file__).resolve().parent / "mine-chat-lm-kb-mcp")
     for c in cands:
         if c.is_file():
             return c
@@ -115,8 +115,8 @@ def call_tools(question):
     sq = structure_query(question)
     if sq:
         # 2.6.1: structure questions go to locate_structure WITHOUT coordinates (the gateway must
-        # know the asking player). Also records whether LUNCHTIME_ASK_ID reached this process.
-        rec["ask_env"] = bool(os.environ.get("LUNCHTIME_ASK_ID"))
+        # know the asking player). Also records whether MINE_CHAT_LM_ASK_ID reached this process.
+        rec["ask_env"] = bool(os.environ.get("MINE_CHAT_LM_ASK_ID"))
         args = {"query": sq["query"]}
         if sq.get("count"):
             args["count"] = sq["count"]
@@ -297,7 +297,7 @@ def main():
             + format_tools(tools) + "\n"
             + "我會用同一 session 的先前對話與思考來理解「那個」「它」「剛剛」。"
             + (("\n" + images_note) if images_note else "")
-            + "\nWrap test: The NeoForge modid lunchtime_ai uses supported_reasoning_levels without mid-word breaks."
+            + "\nWrap test: The NeoForge modid mine_chat_lm uses supported_reasoning_levels without mid-word breaks."
             + "\n\n遠端圖測試：\n![demo](https://httpbin.org/image/png)\n"
         )
         state["messages"].append({"role": "assistant", "content": reply})
@@ -499,7 +499,7 @@ def acp_stdio():
                     + format_tools(tools)
                     + (f"\n【ACP 附圖】{n_img} 張" if n_img else "")
                     + "\n我會用同一常駐行程的先前對話來理解「那個」「它」「剛剛」。"
-                    + "\nWrap test: The NeoForge modid lunchtime_ai uses supported_reasoning_levels without mid-word breaks."
+                    + "\nWrap test: The NeoForge modid mine_chat_lm uses supported_reasoning_levels without mid-word breaks."
                     + "\n\n遠端圖測試：\n![demo](https://httpbin.org/image/png)\n"
                 )
                 session["messages"].append({"role": "assistant", "content": reply_text})

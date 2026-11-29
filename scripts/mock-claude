@@ -144,7 +144,7 @@ def main():
         img = ""
         if "【附圖】" in prompt or parsed.get("add_dirs"):
             img = " 已允許 Read，add-dir=" + ",".join(parsed.get("add_dirs") or [])
-        text = "（mock-claude）已收到。後端=claude。" + img + " 問題：" + pstrip.replace("\n", " ")[:180] + " Wrap test: The NeoForge modid lunchtime_ai uses supported_reasoning_levels without mid-word breaks."
+        text = "（mock-claude）已收到。後端=claude。" + img + " 問題：" + pstrip.replace("\n", " ")[:180] + " Wrap test: The NeoForge modid mine_chat_lm uses supported_reasoning_levels without mid-word breaks."
         # Real item links so the F7 recipe panel can be opened in SP (no fake data).
         text += (
             " 物品："

@@ -2,8 +2,8 @@
 # Compile and run the standalone unit/integration tests (main() runners, not JUnit).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-export LUNCHTIME_OUT="${LUNCHTIME_OUT:-$ROOT/out}"
-export LUNCHTIME_SCRIPTS="${LUNCHTIME_SCRIPTS:-$ROOT/scripts}"
+export MINE_CHAT_LM_OUT="${MINE_CHAT_LM_OUT:-$ROOT/out}"
+export MINE_CHAT_LM_SCRIPTS="${MINE_CHAT_LM_SCRIPTS:-$ROOT/scripts}"
 PURE=0
 if [ "${1:-}" = "--pure" ]; then PURE=1; fi
 
@@ -16,9 +16,9 @@ fi
 # shellcheck disable=SC1091
 # Source-less: re-invoke a tiny classpath helper by running compile in dry fashion is messy,
 # so we reconstruct the same roots here.
-TESTENV="${LUNCHTIME_TESTENV:-}"
+TESTENV="${MINE_CHAT_LM_TESTENV:-}"
 if [ -z "$TESTENV" ]; then
-  for d in "$ROOT/../testenv" "$ROOT/testenv" /workspace/lunchtime-trim/testenv; do
+  for d in "$ROOT/../testenv" "$ROOT/testenv" /workspace/mine-chat-lm/testenv; do
     if [ -d "$d/client/libraries" ] || [ -d "$d/dedicated/libraries" ]; then
       TESTENV="$d"
       break
@@ -26,7 +26,7 @@ if [ -z "$TESTENV" ]; then
   done
 fi
 if [ -z "${TESTENV:-}" ] && [ "$PURE" != 1 ]; then
-  echo "error: set LUNCHTIME_TESTENV (see docs/TESTING.md). Pure Java tests: $0 --pure" >&2
+  echo "error: set MINE_CHAT_LM_TESTENV (see docs/TESTING.md). Pure Java tests: $0 --pure" >&2
   exit 1
 fi
 
@@ -38,8 +38,8 @@ elif [ -n "${JAVAC:-}" ]; then
 else
   for d in \
       /tmp/jdk21-full/jdk-21.0.13.1+2 \
-      /workspace/lunchtime-trim/tools/jdk-21-full \
-      /workspace/lunchtime-trim/tools/jdk-21; do
+      /workspace/mine-chat-lm/tools/jdk-21-full \
+      /workspace/mine-chat-lm/tools/jdk-21; do
     if [ -x "$d/bin/javac" ]; then
       JAVAC="$d/bin/javac"
       JAVA="$d/bin/java"
@@ -65,55 +65,58 @@ if [ "$PURE" = 1 ]; then
   rm -rf "$PURE_OUT"
   mkdir -p "$PURE_OUT"
   "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$GSON" -d "$PURE_OUT" \
-    "$ROOT/src-shared/lunchtime/ai/text/ZhConv.java" \
-    "$ROOT/src-shared/lunchtime/ai/net/ImageFit.java" \
-    "$ROOT/src-shared/lunchtime/ai/util/JsonUtil.java" \
-    "$ROOT/src-server/lunchtime/ai/CliWebSearch.java" \
-    "$ROOT/tests/lunchtime/ai/CliWebSearchTest.java" \
-    "$ROOT/src-server/lunchtime/ai/InspectionFacts.java" \
-    "$ROOT/src-server/lunchtime/ai/ModCodeFacts.java" \
-    "$ROOT/tests/lunchtime/ai/ModCodeFactsTest.java" \
-    "$ROOT/tests/lunchtime/ai/InspectionFactsTest.java" \
-    "$ROOT/src-server/lunchtime/ai/Tokens.java" \
-    "$ROOT/src-server/lunchtime/ai/KbFacts.java" \
-    "$ROOT/src-server/lunchtime/ai/KnowledgeIndex.java" \
-    "$ROOT/src-server/lunchtime/ai/KbExtractor.java" \
-    "$ROOT/src-server/lunchtime/ai/StreamEvents.java" \
-    "$ROOT/src-client/lunchtime/ai/client/ItemNames.java" \
-    "$ROOT/src-client/lunchtime/ai/client/SlashCommands.java" \
-    "$ROOT/src-client/lunchtime/ai/client/WindowsDib.java" \
-    "$ROOT/tests/lunchtime/ai/text/ZhConvTest.java" \
-    "$ROOT/tests/lunchtime/ai/TokensTest.java" \
-    "$ROOT/tests/lunchtime/ai/ModVersionTest.java" \
-    "$ROOT/tests/lunchtime/ai/KnowledgeIndexTest.java" \
-    "$ROOT/tests/lunchtime/ai/TokenizePunctuationReproTest.java" \
-    "$ROOT/tests/lunchtime/ai/StreamEventsTest.java" \
-    "$ROOT/tests/lunchtime/ai/McpScriptSyncTest.java" \
-    "$ROOT/tests/lunchtime/ai/ImageFitSelfTest.java" \
-    "$ROOT/tests/lunchtime/ai/client/ItemNamesTest.java" \
-    "$ROOT/tests/lunchtime/ai/client/SendLagReproTest.java" \
-    "$ROOT/tests/lunchtime/ai/client/SlashCommandsTest.java" \
-    "$ROOT/tests/lunchtime/ai/client/WindowsDibTest.java"
-  export LUNCHTIME_ROOT="$ROOT"
+    "$ROOT/src-shared/minechatlm/text/ZhConv.java" \
+    "$ROOT/src-shared/minechatlm/net/ImageFit.java" \
+    "$ROOT/src-shared/minechatlm/util/JsonUtil.java" \
+    "$ROOT/src-shared/minechatlm/ConfigDir.java" \
+    "$ROOT/tests/minechatlm/ConfigDirTest.java" \
+    "$ROOT/src-server/minechatlm/CliWebSearch.java" \
+    "$ROOT/tests/minechatlm/CliWebSearchTest.java" \
+    "$ROOT/src-server/minechatlm/InspectionFacts.java" \
+    "$ROOT/src-server/minechatlm/ModCodeFacts.java" \
+    "$ROOT/tests/minechatlm/ModCodeFactsTest.java" \
+    "$ROOT/tests/minechatlm/InspectionFactsTest.java" \
+    "$ROOT/src-server/minechatlm/Tokens.java" \
+    "$ROOT/src-server/minechatlm/KbFacts.java" \
+    "$ROOT/src-server/minechatlm/KnowledgeIndex.java" \
+    "$ROOT/src-server/minechatlm/KbExtractor.java" \
+    "$ROOT/src-server/minechatlm/StreamEvents.java" \
+    "$ROOT/src-client/minechatlm/client/ItemNames.java" \
+    "$ROOT/src-client/minechatlm/client/SlashCommands.java" \
+    "$ROOT/src-client/minechatlm/client/WindowsDib.java" \
+    "$ROOT/tests/minechatlm/text/ZhConvTest.java" \
+    "$ROOT/tests/minechatlm/TokensTest.java" \
+    "$ROOT/tests/minechatlm/ModVersionTest.java" \
+    "$ROOT/tests/minechatlm/KnowledgeIndexTest.java" \
+    "$ROOT/tests/minechatlm/TokenizePunctuationReproTest.java" \
+    "$ROOT/tests/minechatlm/StreamEventsTest.java" \
+    "$ROOT/tests/minechatlm/McpScriptSyncTest.java" \
+    "$ROOT/tests/minechatlm/ImageFitSelfTest.java" \
+    "$ROOT/tests/minechatlm/client/ItemNamesTest.java" \
+    "$ROOT/tests/minechatlm/client/SendLagReproTest.java" \
+    "$ROOT/tests/minechatlm/client/SlashCommandsTest.java" \
+    "$ROOT/tests/minechatlm/client/WindowsDibTest.java"
+  export MINE_CHAT_LM_ROOT="$ROOT"
   for c in \
-    lunchtime.ai.text.ZhConvTest \
-    lunchtime.ai.client.ItemNamesTest \
-    lunchtime.ai.client.SendLagReproTest \
-    lunchtime.ai.client.SlashCommandsTest \
-    lunchtime.ai.client.WindowsDibTest \
-    lunchtime.ai.McpScriptSyncTest \
-    lunchtime.ai.ImageFitSelfTest \
-    lunchtime.ai.CliWebSearchTest \
-    lunchtime.ai.InspectionFactsTest \
-    lunchtime.ai.ModCodeFactsTest \
-    lunchtime.ai.TokensTest \
-    lunchtime.ai.ModVersionTest \
-    lunchtime.ai.KnowledgeIndexTest \
-    lunchtime.ai.TokenizePunctuationReproTest \
-    lunchtime.ai.StreamEventsTest
+    minechatlm.text.ZhConvTest \
+    minechatlm.client.ItemNamesTest \
+    minechatlm.client.SendLagReproTest \
+    minechatlm.client.SlashCommandsTest \
+    minechatlm.client.WindowsDibTest \
+    minechatlm.ConfigDirTest \
+    minechatlm.McpScriptSyncTest \
+    minechatlm.ImageFitSelfTest \
+    minechatlm.CliWebSearchTest \
+    minechatlm.InspectionFactsTest \
+    minechatlm.ModCodeFactsTest \
+    minechatlm.TokensTest \
+    minechatlm.ModVersionTest \
+    minechatlm.KnowledgeIndexTest \
+    minechatlm.TokenizePunctuationReproTest \
+    minechatlm.StreamEventsTest
   do
     echo "======= $c ======="
-    "$JAVA" -Dlunchtime.root="$ROOT" -cp "$PURE_OUT:$GSON" "$c"
+    "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$GSON" "$c"
   done
   echo "pure tests ok"
   exit 0
@@ -122,15 +125,15 @@ fi
 LIB="$TESTENV/dedicated/libraries"
 CLIB="$TESTENV/client/libraries"
 CMODS="$TESTENV/client/mods"
-XEI="${LUNCHTIME_XEI:-}"
+XEI="${MINE_CHAT_LM_XEI:-}"
 if [ -z "$XEI" ]; then
-  for d in "$ROOT/../tools/xei-jars" /workspace/lunchtime-trim/tools/xei-jars /tmp/xei-jars; do
+  for d in "$ROOT/../tools/xei-jars" /workspace/mine-chat-lm/tools/xei-jars /tmp/xei-jars; do
     if [ -d "$d" ]; then XEI="$d"; break; fi
   done
 fi
 add() { [ -n "${1:-}" ] && [ -f "$1" ] && CP="$CP:$1"; return 0; }
 findjar() { find "$CLIB" "$LIB" -name "$1" 2>/dev/null | head -1 || true; }
-CP="$LUNCHTIME_OUT"
+CP="$MINE_CHAT_LM_OUT"
 add "$CLIB/net/neoforged/neoforge/21.1.266/neoforge-21.1.266-universal.jar"
 add "$CLIB/net/minecraft/client/1.21.1-20240808.144430/client-1.21.1-20240808.144430-srg.jar"
 add "$LIB/net/minecraft/server/1.21.1-20240808.144430/server-1.21.1-20240808.144430-srg.jar"
@@ -158,37 +161,39 @@ echo "Compiling ${#TESTS[@]} test files"
 
 run() {
   echo "======= $* ======="
-  "$JAVA" -Dlunchtime.root="$ROOT" -cp "$TEST_OUT:${CP#:}" "$@"
+  "$JAVA" -Dminechatlm.root="$ROOT" -cp "$TEST_OUT:${CP#:}" "$@"
 }
 
-run lunchtime.ai.CliParseTest
-run lunchtime.ai.GrokArgvTest
-run lunchtime.ai.client.WindowsDibTest
-run lunchtime.ai.CliInvokeTest
+run minechatlm.CliParseTest
+run minechatlm.GrokArgvTest
+run minechatlm.client.WindowsDibTest
+run minechatlm.CliInvokeTest
 # REV-13 補齊既有漏跑測試
-run lunchtime.ai.ImageFitTest
-run lunchtime.ai.CliResidentTest
-run lunchtime.ai.client.ItemNamesTest
-run lunchtime.ai.client.SendLagReproTest
-run lunchtime.ai.client.SlashCommandsTest
+run minechatlm.ImageFitTest
+run minechatlm.CliResidentTest
+run minechatlm.client.ItemNamesTest
+run minechatlm.client.SendLagReproTest
+run minechatlm.client.SlashCommandsTest
 # 新增行為保護測試（對應 docs/tickets/T-01 ~ T-08）
-run lunchtime.ai.text.ZhConvTest
-run lunchtime.ai.CliWebSearchTest
-run lunchtime.ai.InspectionFactsTest
-run lunchtime.ai.ModCodeFactsTest
-run lunchtime.ai.TokensTest
-run lunchtime.ai.ModVersionTest
-run lunchtime.ai.KnowledgeIndexTest
-run lunchtime.ai.StreamEventsTest
-run lunchtime.ai.McpScriptSyncTest
-run lunchtime.ai.ImageFitSelfTest
-run lunchtime.ai.AiConfigAndWslTest
-run lunchtime.ai.locate.StructureLogicTest
-run lunchtime.ai.client.recipe.UnifiedRecipeBookTest
-run lunchtime.ai.client.AdvisorScreenThinkTest
+run minechatlm.text.ZhConvTest
+run minechatlm.CliWebSearchTest
+run minechatlm.InspectionFactsTest
+run minechatlm.ModCodeFactsTest
+run minechatlm.TokensTest
+run minechatlm.ModVersionTest
+run minechatlm.KnowledgeIndexTest
+run minechatlm.StreamEventsTest
+run minechatlm.McpScriptSyncTest
+run minechatlm.ImageFitSelfTest
+run minechatlm.AiConfigAndWslTest
+run minechatlm.ConfigDirTest
+run minechatlm.SessionPromptTest
+run minechatlm.locate.StructureLogicTest
+run minechatlm.client.recipe.UnifiedRecipeBookTest
+run minechatlm.client.AdvisorScreenThinkTest
 # 問題重現測試：T-01 / T-02 / T-06 修正後納入必跑。
-run lunchtime.ai.AskQuotaReproTest
-run lunchtime.ai.KbGatewayTest
-run lunchtime.ai.TokenizePunctuationReproTest
-run lunchtime.ai.CliExecTimeoutTest
+run minechatlm.AskQuotaReproTest
+run minechatlm.KbGatewayTest
+run minechatlm.TokenizePunctuationReproTest
+run minechatlm.CliExecTimeoutTest
 echo "all tests ok"
