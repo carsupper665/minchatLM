@@ -69,6 +69,12 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-shared/lunchtime/ai/text/ZhConv.java" \
     "$ROOT/src-shared/lunchtime/ai/net/ImageFit.java" \
     "$ROOT/src-shared/lunchtime/ai/util/JsonUtil.java" \
+    "$ROOT/src-server/lunchtime/ai/CliWebSearch.java" \
+    "$ROOT/tests/lunchtime/ai/CliWebSearchTest.java" \
+    "$ROOT/src-server/lunchtime/ai/InspectionFacts.java" \
+    "$ROOT/src-server/lunchtime/ai/ModCodeFacts.java" \
+    "$ROOT/tests/lunchtime/ai/ModCodeFactsTest.java" \
+    "$ROOT/tests/lunchtime/ai/InspectionFactsTest.java" \
     "$ROOT/src-server/lunchtime/ai/Tokens.java" \
     "$ROOT/src-server/lunchtime/ai/KbFacts.java" \
     "$ROOT/src-server/lunchtime/ai/KnowledgeIndex.java" \
@@ -98,6 +104,9 @@ if [ "$PURE" = 1 ]; then
     lunchtime.ai.client.WindowsDibTest \
     lunchtime.ai.McpScriptSyncTest \
     lunchtime.ai.ImageFitSelfTest \
+    lunchtime.ai.CliWebSearchTest \
+    lunchtime.ai.InspectionFactsTest \
+    lunchtime.ai.ModCodeFactsTest \
     lunchtime.ai.TokensTest \
     lunchtime.ai.ModVersionTest \
     lunchtime.ai.KnowledgeIndexTest \
@@ -165,6 +174,9 @@ run lunchtime.ai.client.SendLagReproTest
 run lunchtime.ai.client.SlashCommandsTest
 # 新增行為保護測試（對應 docs/tickets/T-01 ~ T-08）
 run lunchtime.ai.text.ZhConvTest
+run lunchtime.ai.CliWebSearchTest
+run lunchtime.ai.InspectionFactsTest
+run lunchtime.ai.ModCodeFactsTest
 run lunchtime.ai.TokensTest
 run lunchtime.ai.ModVersionTest
 run lunchtime.ai.KnowledgeIndexTest

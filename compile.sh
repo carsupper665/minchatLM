@@ -87,6 +87,7 @@ CP=""
 add "$CLIB/net/neoforged/neoforge/21.1.266/neoforge-21.1.266-universal.jar"
 add "$CLIB/net/minecraft/client/1.21.1-20240808.144430/client-1.21.1-20240808.144430-srg.jar"
 add "$LIB/net/minecraft/server/1.21.1-20240808.144430/server-1.21.1-20240808.144430-srg.jar"
+add "$(findjar 'asm-9*.jar')"
 add "$(findjar mergetool-2.0.0-api.jar)"
 for j in bus-8.0.5.jar loader-4.0.45.jar brigadier-1.3.10.jar authlib-6.0.54.jar gson-2.10.1.jar \
          slf4j-api-2.0.9.jar guava-32.1.2-jre.jar log4j-api-2.22.1.jar fastutil-8.5.12.jar \
@@ -126,6 +127,23 @@ if [ -f "$ROOT/scripts/lunchtime-kb-mcp" ]; then
   cp -a "$ROOT/scripts/lunchtime-kb-mcp" "$OUT/lunchtime/ai/kb/lunchtime-kb-mcp"
   chmod +x "$OUT/lunchtime/ai/kb/lunchtime-kb-mcp" || true
 fi
+
+# Offline builds may supply the Maven Central artifact via VINEFLOWER_JAR.
+VF_VERSION=1.11.1
+VF_NAME="vineflower-$VF_VERSION.jar"
+VF_URL="https://repo.maven.apache.org/maven2/org/vineflower/vineflower/$VF_VERSION/$VF_NAME"
+VF_DIR="$OUT/lunchtime/ai/decompiler"
+mkdir -p "$VF_DIR"
+if [ -n "${VINEFLOWER_JAR:-}" ]; then
+  cp "$VINEFLOWER_JAR" "$VF_DIR/vineflower.jar"
+else
+  curl -fLsS --retry 2 "$VF_URL" -o "$VF_DIR/vineflower.jar" || {
+    echo "Download $VF_URL and set VINEFLOWER_JAR to its local path." >&2
+    exit 1
+  }
+fi
+"$JAR" tf "$VF_DIR/vineflower.jar" |
+  grep -Fx 'org/jetbrains/java/decompiler/main/decompiler/ConsoleDecompiler.class' >/dev/null
 
 rm -f "$DEST"
 (cd "$OUT" && "$JAR" cf "$DEST" META-INF assets lunchtime)

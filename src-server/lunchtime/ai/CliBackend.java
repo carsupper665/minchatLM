@@ -361,7 +361,6 @@ public final class CliBackend {
         c.add("--permission-mode");
         c.add("dontAsk");
         c.add("--no-plan");
-        c.add("--disable-web-search");
         c.add("--allow");
         c.add("MCPTool(lunchtime_kb__*)");
         addResume(c, resume);
@@ -446,6 +445,7 @@ public final class CliBackend {
                                    List<Pictures.Saved> images) {
         List<String> c = new ArrayList<>();
         c.add(cli.invoke);
+        CliWebSearch.addOptions(c, "codex", false);
         c.add("exec");
         c.add("--json");
         c.add("--skip-git-repo-check");
@@ -490,9 +490,8 @@ public final class CliBackend {
         c.add("dontAsk");
         c.add("--permission-prompts");
         c.add("none");
+        CliWebSearch.addOptions(c, "claude", images != null && !images.isEmpty());
         if (images != null && !images.isEmpty()) {
-            c.add("--allowedTools");
-            c.add("Read");
             // Do not pass --add-dir together with --resume (Grok forbids it; we keep the
             // same rule so a resumed turn never dies on a mutex the first turn did not hit).
             if (resume == null || resume.isBlank()) {

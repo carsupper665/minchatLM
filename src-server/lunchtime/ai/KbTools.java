@@ -38,6 +38,8 @@ public final class KbTools {
         String n = sep >= 0 ? raw.substring(sep + 2) : raw;
         return switch (n) {
             case "search_items" -> searchItems(str(args, "query"), ids(args, "extra_ids"), num(args, "limit", DEFAULT_LIMIT));
+            case "find_mod_class" -> ModCode.find(str(args, "id"), str(args, "modid"), str(args, "query"));
+            case "read_class_source" -> ModCode.read(str(args, "class"), str(args, "method"));
             case "get_item" -> getItem(str(args, "id"));
             case "get_recipe" -> getRecipe(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
             case "get_usage" -> getUsage(str(args, "id"), num(args, "limit", RECIPE_LIMIT));

@@ -155,10 +155,13 @@ public final class StreamEventsTest {
         eq("claude single session", "sid-1", a.session);
         ok("claude single not failed", !a.failed);
         // assistant 完整區塊（無 partial messages）
-        StreamEvents.Acc b = feed("claude", null,
-                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"thinking\",\"thinking\":\"T\"},{\"type\":\"text\",\"text\":\"A\"}]}}");
+        Rec r = new Rec();
+        StreamEvents.Acc b = feed("claude", r,
+                "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"thinking\",\"thinking\":\"T\"},{\"type\":\"text\",\"text\":\"A\"},"
+                        + "{\"type\":\"server_tool_use\",\"name\":\"web_search\"},{\"type\":\"server_tool_use\"}]}}");
         eq("claude assistant thinking", "T", b.thinking.toString());
         eq("claude assistant answer", "A", b.answer.toString());
+        eq("claude assistant server tools", List.of("工具：web_search", "工具：server_tool_use"), r.tools);
     }
 
     static void claudeResultIsError() {

@@ -11,6 +11,18 @@ from pathlib import Path
 
 TOOLS = [
     {
+        "name": "find_mod_class",
+        "description": "Inspect registry classes, detached inventory and menu facts by id, or search class names in a loaded mod jar by modid and query.",
+        "inputSchema": {"type": "object", "properties": {k: {"type": "string"} for k in ("id", "modid", "query")},
+                        "oneOf": [{"required": ["id"]}, {"required": ["modid", "query"]}]},
+    },
+    {
+        "name": "read_class_source",
+        "description": "Read bounded decompiled mod source by binary class name, optionally scoped to a method. Follow same-mod references and cite the source.",
+        "inputSchema": {"type": "object", "properties": {k: {"type": "string"} for k in ("class", "method")},
+                        "required": ["class"]},
+    },
+    {
         "name": "search_items",
         "description": "Search installed pack items by Chinese or English name, id, or alias. Use this before answering craft/what-is questions.",
         "inputSchema": {
@@ -108,8 +120,8 @@ TOOLS = [
 
 # Structure searches run a worldgen simulation with an 8 s budget in the game; give HTTP more than that,
 # but stay under the CLI's MCP tool timeout (30 s in the generated config).
-SLOW_TOOLS = {"locate_structure": 25, "list_structures": 25}
-LIVE_ONLY_TOOLS = {"locate_structure", "list_structures"}
+SLOW_TOOLS = {"locate_structure": 25, "list_structures": 25, "find_mod_class": 25, "read_class_source": 25}
+LIVE_ONLY_TOOLS = {"locate_structure", "list_structures", "find_mod_class", "read_class_source"}
 
 
 def endpoint():
@@ -240,7 +252,7 @@ def call(name: str, args: dict | None) -> dict:
         return http_call(name, args)
     except Exception as e:
         if name in LIVE_ONLY_TOOLS:
-            return {"ok": False, "error": "遊戲沒在執行或沒有回應，無法查詢結構位置（不要猜座標）。", "detail": type(e).__name__}
+            return {"ok": False, "error": "遊戲沒在執行或沒有回應，無法執行即時工具（不要猜測機制或座標）。", "detail": type(e).__name__}
     if name == "search_items":
         return snap_search_items(args.get("query") or "", args.get("extra_ids") or [], args.get("limit") or 8)
     if name == "get_item":

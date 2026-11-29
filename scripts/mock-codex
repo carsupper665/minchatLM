@@ -39,13 +39,18 @@ def store_dir():
 
 def parse_argv(argv):
     args = list(argv)
-    if args and args[0] in ("exec", "e"):
-        args = args[1:]
-    images, resume, prompt = [], None, ""
+    images, resume, prompt, search = [], None, "", False
+    command_pending = True
     i = 0
     while i < len(args):
         a = args[i]
-        if a in ("--json", "--skip-git-repo-check", "--last", "--all", "--trust", "--ephemeral"):
+        if command_pending and a in ("exec", "e"):
+            command_pending = False
+            i += 1
+        elif a == "--search":
+            search = True
+            i += 1
+        elif a in ("--json", "--skip-git-repo-check", "--last", "--all", "--trust", "--ephemeral"):
             i += 1
         elif a in ("-i", "--image"):
             if i + 1 < len(args):
@@ -56,12 +61,14 @@ def parse_argv(argv):
         elif a in ("-m", "--model", "-c", "--config", "-o", "--output-last-message", "-C", "--cd"):
             i += 2 if i + 1 < len(args) else 1
         elif a == "resume":
+            command_pending = False
             if i + 1 < len(args) and not args[i + 1].startswith("-") and args[i + 1] != "-":
                 resume = args[i + 1]
                 i += 2
             else:
                 i += 1
         elif a == "-":
+            command_pending = False
             prompt = sys.stdin.read()
             i += 1
         elif a in ("-h", "--help"):
@@ -71,9 +78,10 @@ def parse_argv(argv):
         elif a.startswith("-"):
             i += 2 if i + 1 < len(args) and not args[i + 1].startswith("-") else 1
         else:
+            command_pending = False
             prompt = a
             i += 1
-    return {"images": images, "resume": resume, "prompt": prompt}
+    return {"images": images, "resume": resume, "prompt": prompt, "search": search}
 
 def emit(obj):
     sys.stdout.write(json.dumps(obj, ensure_ascii=False) + "\n")
