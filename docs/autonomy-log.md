@@ -69,9 +69,16 @@
   4. 計畫一致性：只動清單內的檔。實驗性的 `TRADE_REBALANCE` 交易表沒涵蓋（票沒要求）。
 - 留給你實機測：問綠寶石或村民會賣的東西，取得途徑有 `trade`；開服 log 有「Trade sampling completed after N ms」，啟動沒變慢。
 
-## T-13 Ponder／手冊整段、get_doc 分段（進行中）
-- 票改寫：依賴拿掉；新名稱與路徑；改 `CliWebSearch` 的話要用錄下來的真實 CLI 輸出＋`MINE_CHAT_LM_CONTRACT=1` 才跑的 contract test；版號 r46。
-- worker：codex `gpt-6.2-sol` medium。
+## T-13 Ponder／手冊整段、get_doc 分段（完成）
+- worker：codex `gpt-6.2-sol` medium。我沒有修改。
+- 四項審查：
+  1. 品質：Ponder 同場景組成一份、`text_N` 依數字排序；手冊依頁序組裝、zh_tw → zh_cn → en_us 翻譯；`search_docs` 以場景為單位，場景名完全符合的排最前；`get_doc` 有上限、超過附 `next_offset`。Create 6.0.10 實際 jar 五個查詢第一筆都對。完整＋`--pure` 全過。
+  2. 精簡：+299 行（上限 300）。`retrieve` 與 `searchDocs` 共用抽出的 `queryTerms`、`docHit`。
+  3. 邊界：分段以 code point 切（不切壞中文／emoji），中繼資料本身超過上限回錯誤。
+  4. 計畫一致性：同義詞放在既有 `addStaticSynonyms`（票允許），沒寫死在檢索程式。網頁全文：claude、codex 已可；grok 需要加允許規則，但要改的 `CliBackend.java` 不在清單內，沒改，所以也沒有 contract test。
+- 留給你決定：`addStaticSynonyms` 原本就是整合包專用詞（炒鍋、飛龍石、花飄飄…），跟「通用 mod」方向不一致，可考慮改成伺服器主人放在 `config/mine-chat-lm/` 的設定檔。另外 grok 讀網頁全文要不要開允許規則。
+- 清單外發現（沒改）：離線快照寫入仍把文件截在 1200 字。
+- 留給你實機測：問壓床、齒輪箱怎麼用，回答引用 Ponder。
 
 ## T-17 通用工具（已拆三張，票已寫好）
 - 自己決定：原本估 +400 行，超過每張 150～350 行，拆成 T-17a 讀檔工具（`list_mods`、`list_files`、`read_file`）、T-17b（`resolve_tag`、`lookup_lang`、`find_references`）、T-17c（skill `mine-chat-lm-research`＋物品程式碼索引＋prompt 一句）。版號 r47、r48、r49。
@@ -80,5 +87,5 @@
 - 要等 T-13 commit 後才派（兩張都改 `KbTools` 和 MCP 腳本）。
 
 ## 進度
-- 目前：T-13 已派工（tmux `T-13`）。
-- 下一張：T-17a。
+- 目前：T-17a 已派工（tmux `T-17a`）。
+- 下一張：T-17b。
