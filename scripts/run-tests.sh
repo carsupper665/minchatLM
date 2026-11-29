@@ -90,6 +90,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-server/minechatlm/KbFacts.java" \
     "$ROOT/src-server/minechatlm/KnowledgeIndex.java" \
     "$ROOT/src-server/minechatlm/KbExtractor.java" \
+    "$ROOT/src-server/minechatlm/KbResources.java" \
     "$ROOT/src-server/minechatlm/StreamEvents.java" \
     "$ROOT/src-client/minechatlm/client/ItemNames.java" \
     "$ROOT/src-client/minechatlm/client/BareItemIds.java" \
@@ -99,6 +100,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/TokensTest.java" \
     "$ROOT/tests/minechatlm/ModVersionTest.java" \
     "$ROOT/tests/minechatlm/KnowledgeIndexTest.java" \
+    "$ROOT/tests/minechatlm/VanillaKnowledgeTest.java" \
     "$ROOT/tests/minechatlm/TokenizePunctuationReproTest.java" \
     "$ROOT/tests/minechatlm/StreamEventsTest.java" \
     "$ROOT/tests/minechatlm/McpScriptSyncTest.java" \
@@ -125,6 +127,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.TokensTest \
     minechatlm.ModVersionTest \
     minechatlm.KnowledgeIndexTest \
+    minechatlm.VanillaKnowledgeTest \
     minechatlm.TokenizePunctuationReproTest \
     minechatlm.StreamEventsTest
   do
@@ -179,6 +182,8 @@ run() {
 }
 
 run minechatlm.CliParseTest
+run minechatlm.VanillaKnowledgeTest
+run minechatlm.VanillaAssetsTest
 run minechatlm.GrokArgvTest
 run minechatlm.client.WindowsDibTest
 run minechatlm.CliInvokeTest

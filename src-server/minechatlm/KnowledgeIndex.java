@@ -204,13 +204,24 @@ public final class KnowledgeIndex {
     /** @param beforeFinish runs after jar/FAQ scan and before maps/facts are finalised. */
     public static KnowledgeIndex load(Path modsDir, Path faqDir,
                                       java.util.function.Function<KnowledgeIndex, String> beforeFinish) {
+        return load(modsDir, faqDir, List.of(), null, beforeFinish);
+    }
+
+    static KnowledgeIndex load(Path modsDir, Path faqDir, List<Path> builtins, Path minecraftZhTw,
+                               java.util.function.Function<KnowledgeIndex, String> beforeFinish) {
         KnowledgeIndex idx = new KnowledgeIndex();
         idx.addStaticSynonyms();
+        if (minecraftZhTw != null) {
+            KbExtractor.indexResources(idx, consumer -> consumer.accept(KbExtractor.MINECRAFT_ZH_TW,
+                    () -> Files.newInputStream(minecraftZhTw)));
+        }
         if (modsDir != null && Files.isDirectory(modsDir)) {
             try (DirectoryStream<Path> stream = Files.newDirectoryStream(modsDir, "*.jar")) {
                 for (Path jar : stream) idx.indexJar(jar);
             } catch (Exception ignored) {}
         }
+        // The synced recipe merge keeps the first recipe with each ID.
+        for (Path source : builtins) KbExtractor.indexResources(idx, KbResources.at(source));
         if (faqDir != null) idx.indexFaqDir(faqDir);
         if (beforeFinish != null) {
             try {

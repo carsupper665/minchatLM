@@ -17,24 +17,26 @@ import java.util.Locale;
  * the index keeps storage, collision tables, and retrieval.
  */
 final class KbExtractor {
+    static final String MINECRAFT_ZH_TW = "assets/minecraft/lang/zh_tw.json";
+
     private KbExtractor() {}
 
     static void indexJar(KnowledgeIndex idx, Path jar) {
-        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(jar.toFile())) {
-            var entries = zip.entries();
-            while (entries.hasMoreElements()) {
-                java.util.zip.ZipEntry entry = entries.nextElement();
-                if (entry.isDirectory()) continue;
-                String name = entry.getName();
+        indexResources(idx, KbResources.jar(jar));
+    }
+
+    static void indexResources(KnowledgeIndex idx, KbResources resources) {
+        try {
+            resources.forEach((name, opener) -> {
                 String lower = name.toLowerCase(Locale.ROOT);
-                try (InputStream in = zip.getInputStream(entry)) {
+                try (InputStream in = opener.open()) {
                     if (isLang(lower)) indexLang(idx, name, in);
                     else if (isRecipe(lower)) indexRecipe(idx, name, in);
                     else if (isAdvancement(lower)) indexAdvancement(idx, name, in);
                     else if (isPatchouliOrBook(lower)) indexBookPage(idx, name, in);
                     else idx.facts.indexEntry(name, in);
                 } catch (Exception ignored) {}
-            }
+            });
         } catch (Exception ignored) {}
     }
 

@@ -108,6 +108,7 @@ final class KbFacts {
     }
 
     void finish(KnowledgeIndex idx) {
+        modEn.put("minecraft", "Minecraft");
         resolveTags();
         applyToItems(idx);
     }
@@ -260,8 +261,9 @@ final class KbFacts {
     private void applyToItems(KnowledgeIndex idx) {
         for (KnowledgeIndex.ItemInfo info : idx.items().values()) {
             info.modId = namespace(info.id);
-            String tw = modZhTw.getOrDefault(info.modId, "");
-            String cn = modZhCn.getOrDefault(info.modId, "");
+            boolean minecraft = "minecraft".equals(info.modId);
+            String tw = minecraft ? "" : modZhTw.getOrDefault(info.modId, "");
+            String cn = minecraft ? "" : modZhCn.getOrDefault(info.modId, "");
             info.modNameZh = !tw.isBlank() ? tw : cn;
             info.modNameZhAlt = !tw.isBlank() && !cn.isBlank() && !tw.equals(cn) ? cn : "";
             info.modNameEn = modEn.getOrDefault(info.modId, "");

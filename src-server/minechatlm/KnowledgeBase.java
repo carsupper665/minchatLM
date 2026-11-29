@@ -10,6 +10,12 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.server.packs.VanillaPackResources;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.fml.loading.FMLPaths;
 
 /**
@@ -54,11 +60,22 @@ public final class KnowledgeBase {
             try {
                 writeFaqReadmeIfEmpty();
                 Path mods = FMLPaths.GAMEDIR.get().resolve("mods");
-                String fingerprint = fingerprint(mods);
+                Path minecraft = findBuiltin("Minecraft", "data/minecraft/loot_table/blocks/stone.json");
+                Path neoForge = findBuiltin("NeoForge", "data/neoforge/data_maps/item/furnace_fuels.json");
+                List<Path> builtins = List.of();
+                if (minecraft != null && neoForge != null) {
+                    // The production loader can expose both jars through the same union root.
+                    builtins = minecraft.equals(neoForge) ? List.of(minecraft) : List.of(neoForge, minecraft);
+                }
+                Path zhTw = null;
+                if (!builtins.isEmpty() && FMLEnvironment.dist == Dist.CLIENT) {
+                    zhTw = ClientOnly.minecraftZhTw();
+                }
+                String fingerprint = fingerprint(mods, builtins);
                 Path marker = AiConfig.root().resolve("kb").resolve("fingerprint.txt");
                 boolean same = Files.isRegularFile(marker)
                         && fingerprint.equals(Files.readString(marker, StandardCharsets.UTF_8).trim());
-                KnowledgeIndex built = KnowledgeIndex.load(mods, AiConfig.root().resolve("faq"), augment);
+                KnowledgeIndex built = KnowledgeIndex.load(mods, AiConfig.root().resolve("faq"), builtins, zhTw, augment);
                 if (cancelled != null && cancelled.getAsBoolean()) {
                     publish = false;
                     return;
@@ -70,6 +87,9 @@ public final class KnowledgeBase {
                         + (same ? "（模組指紋相同，仍已重建記憶體索引）" : "（已依目前模組重新抽取）")
                         + "  " + (System.currentTimeMillis() - t0) + " ms";
                 built.setStatus(status);
+                if (!builtins.isEmpty()) {
+                    MineChatLm.LOGGER.info("[mine-chat-lm] KB Minecraft data: {}; NeoForge data: {}", minecraft, neoForge);
+                }
                 MineChatLm.LOGGER.info("[mine-chat-lm] KB {}", status);
                 if (cancelled != null && cancelled.getAsBoolean()) {
                     publish = false;
@@ -92,6 +112,32 @@ public final class KnowledgeBase {
                 if (publish && (cancelled == null || !cancelled.getAsBoolean())) READY.set(true);
             }
         }
+    }
+
+    private static Path findBuiltin(String name, String marker) {
+        String detail = marker;
+        try {
+            Path source = KbResources.locate(KnowledgeBase.class.getClassLoader(), marker);
+            if (source != null) return source;
+        } catch (Exception e) {
+            detail = e.toString();
+        }
+        MineChatLm.LOGGER.warn("[mine-chat-lm] KB {} data unavailable: {}", name, detail);
+        return null;
+    }
+
+    /** Loaded only on the physical client; the dedicated server never resolves client classes. */
+    private static final class ClientOnly {
+        static Path minecraftZhTw() {
+            return KnowledgeBase.minecraftZhTw(net.minecraft.client.Minecraft.getInstance().getVanillaPackResources());
+        }
+    }
+
+    static Path minecraftZhTw(VanillaPackResources pack) {
+        List<Path> paths = new java.util.ArrayList<>();
+        pack.listRawPaths(PackType.CLIENT_RESOURCES, ResourceLocation.withDefaultNamespace("lang/zh_tw.json"),
+                paths::add);
+        return paths.stream().filter(Files::isRegularFile).findFirst().orElse(null);
     }
 
     public static String displayName(String id) { return INDEX.displayName(id); }
@@ -127,12 +173,20 @@ public final class KnowledgeBase {
         }
     }
 
-    private static String fingerprint(Path mods) throws Exception {
+    private static String fingerprint(Path mods, List<Path> builtins) throws Exception {
         MessageDigest md = MessageDigest.getInstance("SHA-256");
-        if (!Files.isDirectory(mods)) return "none";
+        if (!builtins.isEmpty()) {
+            var versions = FMLLoader.versionInfo();
+            md.update(("Minecraft:" + versions.mcAndNeoFormVersion() + "\nNeoForge:" + versions.neoForgeVersion())
+                    .getBytes(StandardCharsets.UTF_8));
+        }
         List<Path> jars = new java.util.ArrayList<>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(mods, "*.jar")) {
-            for (Path p : stream) jars.add(p);
+        if (Files.isDirectory(mods)) {
+            try (DirectoryStream<Path> stream = Files.newDirectoryStream(mods, "*.jar")) {
+                for (Path p : stream) jars.add(p);
+            }
+        } else if (builtins.isEmpty()) {
+            return "none";
         }
         jars.sort(Path::compareTo);
         for (Path p : jars) {
