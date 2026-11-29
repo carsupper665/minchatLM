@@ -172,16 +172,13 @@ public final class KbTools {
         JsonArray docs = new JsonArray();
         if (idx != null) {
             if (limit < 1) limit = DOC_LIMIT;
-            KnowledgeIndex.RetrieveResult r = idx.retrieve(query, extraIds, Math.max(limit * 2, 8), 2000);
-            for (KnowledgeIndex.Hit h : r.selected) {
-                if ("item".equals(h.kind) || "recipe".equals(h.kind)) continue;
+            for (KnowledgeIndex.Hit h : idx.searchDocs(query, extraIds, limit)) {
                 JsonObject o = new JsonObject();
                 o.addProperty("source", h.key);
                 o.addProperty("kind", h.kind);
                 o.addProperty("score", h.score);
                 o.addProperty("text", trim(h.text, 400));
                 docs.add(o);
-                if (docs.size() >= limit) break;
             }
         }
         out.add("docs", docs);
@@ -200,9 +197,10 @@ public final class KbTools {
         o.addProperty("source", c.source);
         o.addProperty("kind", c.kind);
         o.addProperty("title", c.title);
-        o.addProperty("text", trim(c.body, 800));
+        boolean full = !c.scene.isEmpty() || "book".equals(c.kind);
+        o.addProperty("text", full ? c.body : trim(c.body, 800));
         out.add("doc", o);
-        cap(out);
+        if (!full) cap(out);
         return out;
     }
 

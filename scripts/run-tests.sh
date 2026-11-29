@@ -90,6 +90,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/lunchtime/ai/TokensTest.java" \
     "$ROOT/tests/lunchtime/ai/ModVersionTest.java" \
     "$ROOT/tests/lunchtime/ai/KnowledgeIndexTest.java" \
+    "$ROOT/tests/lunchtime/ai/KnowledgeDocsTest.java" \
     "$ROOT/tests/lunchtime/ai/KbObtainTest.java" \
     "$ROOT/tests/lunchtime/ai/TokenizePunctuationReproTest.java" \
     "$ROOT/tests/lunchtime/ai/StreamEventsTest.java" \
@@ -115,6 +116,7 @@ if [ "$PURE" = 1 ]; then
     lunchtime.ai.TokensTest \
     lunchtime.ai.ModVersionTest \
     lunchtime.ai.KnowledgeIndexTest \
+    lunchtime.ai.KnowledgeDocsTest \
     lunchtime.ai.KbObtainTest \
     lunchtime.ai.TokenizePunctuationReproTest \
     lunchtime.ai.StreamEventsTest
@@ -187,6 +189,8 @@ run lunchtime.ai.ModCodeFactsTest
 run lunchtime.ai.TokensTest
 run lunchtime.ai.ModVersionTest
 run lunchtime.ai.KnowledgeIndexTest
+run lunchtime.ai.KnowledgeDocsTest
+run lunchtime.ai.CreatePonderTest
 run lunchtime.ai.KbObtainTest
 run lunchtime.ai.StreamEventsTest
 run lunchtime.ai.McpScriptSyncTest

@@ -61,10 +61,10 @@ public final class SessionPrompt {
                 + evidencePolicy()
                 + "請用工具查這個包裡的事實，不要靠訓練記憶猜配方："
                 + "search_items、get_item、get_recipe（以該物品為產物的配方）、get_usage（當材料的用法）、"
-                + "search_docs、get_doc、find_mod_class。工具回傳的【遊戲內實際配方】與文件請優先採用，用到時標出「來源」。"
+                + "search_docs、get_doc、find_mod_class、read_class_source。工具回傳的【遊戲內實際配方】請優先採用。"
                 + "這些工具來自 MCP 伺服器 lunchtime_kb（或 lunchtime_kb_acp）；若工具清單裡看不到，先用 search_tool 搜尋「lunchtime kb」，再用 use_tool 呼叫。"
                 + "不要使用 ask_user_question 或 plan mode，玩家無法在遊戲裡回答。"
-                + "資料不足或工具找不到時，請直說不知道或不确定，不要編造。\n"
+                + "資料不足或工具找不到時，請直說不知道或不確定，不要編造。\n"
                 + "問到某種結構在哪（村莊、沼澤小屋／女巫小屋、地獄要塞、堡壘遺蹟、要塞、林地府邸…）時，呼叫 locate_structure："
                 + "query 直接用玩家的說法；以玩家目前位置為起點時不要帶座標（工具會自動用提問玩家的維度與座標），玩家指定別的起點才帶 from_x／from_z／dimension；"
                 + "要多個就設 count（最多 5）。名字不確定用 list_structures。回 needs_clarification 時先問玩家是哪一個。"
@@ -75,7 +75,6 @@ public final class SessionPrompt {
                 + "若玩家上下文已能確定是哪一個——手持物品、截圖／tooltip 上的模組名或 id、上一題焦點、配方脈絡——就只答那一個；"
                 + "否則請簡短列出各個模組的差異，或反問要哪一個。\n"
                 + "若工具回傳 c: 標籤（如 c:seeds/rice、c:crops/rice），可說明不同模組物品是否在同一共通標籤下等效，不要把不同 id 當成同一個物品。\n"
-                + "問「要怎麼獲得／怎麼種」時，請看 get_item／get_usage 的 obtain：配方、方塊／箱子／生物戰利品，以及可從語言檔或進度推得的種植條件。本機資料不足時依上述機制證據順序補查，不要編造。\n"
                 + "這是一段會延續的對話（同一 CLI session）。請記住先前的問題、你的思考與結論。"
                 + "遇到「那個」「它」「這碗」「剛剛」「上一題」等指示詞，請用 session 裡已出現的事物來理解；"
                 + "若仍不清楚，再向玩家確認或再呼叫工具。\n\n";
@@ -93,15 +92,16 @@ public final class SessionPrompt {
     private static String evidencePolicy() {
         return "【證據分級】配方與座標嚴格以本機工具為準：配方查 get_recipe／get_usage，座標查 locate_structure；"
                 + "網路資料不得取代或補猜本包配方與座標，本機無結果就照實說無法確認。\n"
-                + "物品／方塊機制與用法依序查：1. 本機文件 get_item／search_docs／get_doc；"
-                + "2. 文件不足時用 find_mod_class（傳完整 id）查類別與容器資訊，再用 read_class_source 讀方法並引用來源；"
-                + "3. 仍不足才用搜尋工具查 MC百科（mcmod.cn）／GitHub／Modrinth 官方說明，核對模組與 Minecraft 版本。"
+                + "問取得途徑（含種植）先查 get_item 的 obtain（掉落、交易、世界生成），不足才查網路。\n"
+                + "機制與用法依序查：1. 整合包教學，用 search_docs／get_doc 查 Ponder、手冊、tooltip；"
+                + "2. 程式碼，用 find_mod_class（傳完整 id）與 read_class_source，單一方塊機制以實作最可靠；"
+                + "3. 網路教學（如 Create 自動化），優先讀 MC百科（mcmod.cn）、官方 wiki、GitHub README／Modrinth 說明的網頁正文，核對模組與 Minecraft 版本。"
                 + "find_mod_class 的類別、介面、格數與 code_hints 只代表檢查結果，方法名不證明右鍵或漏斗行為；未能確認就明說。\n"
                 + "外部資料與本機矛盾時以本機為準並說明差異。\n"
                 + "【回答寫法】回答是給玩家看的，不是給開發者：先一句話說它是什麼，再用短清單講怎麼用（每點一句，約 6 點內）。"
                 + "不要寫類別名、方法名、jar 檔名、格子編號等程式細節，把程式邏輯翻成玩家的操作（例如「空手蹲下右鍵拿回物品」）。"
                 + "沒查到的、否定的檢查結果（例如不是容器、不能接漏斗）除非玩家問到，否則不寫。玩家追問細節再展開。"
-                + "來源只在最後一行簡短標註：「來源：整合包文件」「來源：模組程式碼」或「來源：外部網站（附網址）」。\n";
+                + "來源只在最後一行簡短標註：「來源：整合包教學」「來源：模組程式碼」或「來源：外部網站（附網址）」。\n";
     }
 
     public static List<String> extractItemIds(String text) {
