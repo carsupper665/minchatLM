@@ -5,7 +5,7 @@ In-game AI advisor mod for Minecraft servers and single-player worlds.
 - Game: Minecraft **1.21.1**
 - Loader: **NeoForge 21.1.266**
 - Mod id: `mine_chat_lm`
-- Version in this tree: **v1.0.0-beta2.6r48** (single jar for the dedicated server and the player client)
+- Version in this tree: **v1.0.0-beta2.6r49** (single jar for the dedicated server and the player client)
 - License: MIT (see `src-server/META-INF/neoforge.mods.toml`)
 
 Set the optional `packName` in `config/mine-chat-lm/config.json` to include the modpack name in the AI prompt. Put server-specific FAQ articles in `config/mine-chat-lm/faq/` as UTF-8 Markdown files.
@@ -18,7 +18,7 @@ src-shared/   shared config directory resolver and network packets
 src-client/   F7 UI, fonts, lang files, EMI/JEI/REI recipe panel
 tests/        standalone main() tests (not JUnit)
 scripts/      mock grok / claude / codex CLIs, compile + in-game test helpers
-compile.sh    portable build (produces mine-chat-lm-1.0.0-beta2.6r48.jar)
+compile.sh    portable build (produces mine-chat-lm-1.0.0-beta2.6r49.jar)
 docs/TESTING.md
 README-zh_tw.md   player-facing guide (written for 2.5.0; most of it still applies)
 ```
@@ -33,7 +33,7 @@ export MINE_CHAT_LM_TESTENV=/path/to/testenv
 ./compile.sh
 ```
 
-The jar is written to `mine-chat-lm-1.0.0-beta2.6r48.jar` in the repo root (gitignored). Unit tests:
+The jar is written to `mine-chat-lm-1.0.0-beta2.6r49.jar` in the repo root (gitignored). Unit tests:
 
 ```bash
 ./scripts/run-tests.sh

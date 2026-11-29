@@ -133,7 +133,10 @@ public final class StructureService {
         try {
             f = EXEC.submit(() -> {
                 long tick0 = safeTicks(s), t0 = System.nanoTime();
-                JsonObject out = StructureTools.dispatch(tool, args, s.catalog(), s.world, ask, identity, budgetMs);
+                JsonObject out = switch (tool) {
+                    case "locate_biome", "world_info", "slime_chunks" -> BiomeTools.dispatch(tool, args, s.world, ask, identity, budgetMs);
+                    default -> StructureTools.dispatch(tool, args, s.catalog(), s.world, ask, identity, budgetMs);
+                };
                 long ms = (System.nanoTime() - t0) / 1_000_000;
                 long dt = safeTicks(s) - tick0;
                 MineChatLm.LOGGER.info("[mine-chat-lm] structure tool {} ({}) {} ms; ticks during search={} (~{} TPS); header={} ok={}",

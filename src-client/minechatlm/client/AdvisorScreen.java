@@ -1518,6 +1518,12 @@ public class AdvisorScreen extends Screen {
 
     private void send() {
         String q = inputText == null ? "" : inputText.trim();
+        String seedArg = SlashCommands.seedArg(q);
+        if (seedArg != null) {
+            clearComposer();
+            LocalStructures.handleSeedCommand(seedArg);
+            return;
+        }
         SlashCommands.Kind slash = SlashCommands.parse(q);
         if (slash != SlashCommands.Kind.NONE) {
             clearComposer();
@@ -1576,7 +1582,7 @@ public class AdvisorScreen extends Screen {
                     toast("沒有可復原的對話（可能已超過 60 秒）。", 2500);
                 }
             }
-            case UNKNOWN -> toast("未知指令「" + typed.trim() + "」。可用：/compact、/new（清空並開新對話，60 秒內可復原）、/復原。", 4000);
+            case UNKNOWN -> toast("未知指令「" + typed.trim() + "」。可用：/compact、/new（清空並開新對話，60 秒內可復原）、/復原、/ai seed。", 4000);
             default -> { }
         }
         stickToBottom = true;

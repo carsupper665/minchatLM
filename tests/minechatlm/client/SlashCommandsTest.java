@@ -12,6 +12,13 @@ public final class SlashCommandsTest {
         eq("unknown", SlashCommands.Kind.UNKNOWN, SlashCommands.parse("/foo"));
         eq("suggest", 1, SlashCommands.suggestions("/com").size());
         eq("suggest all", SlashCommands.ALL.length, SlashCommands.suggestions("/").size());
+        eq("seed show", "", SlashCommands.seedArg("/ai seed"));
+        eq("seed spaces", "", SlashCommands.seedArg("  /ai   seed  "));
+        eq("seed clear", "clear", SlashCommands.seedArg("/ai seed clear"));
+        eq("seed value", "-987654321", SlashCommands.seedArg("/ai seed -987654321"));
+        eq("seed not compact", null, SlashCommands.seedArg("/compact"));
+        eq("seed not other ai", null, SlashCommands.seedArg("/ai status"));
+        eq("seed not question", null, SlashCommands.seedArg("暖海在哪"));
         System.out.println("SlashCommandsTest ok");
     }
     private static void eq(String n, Object a, Object b) {

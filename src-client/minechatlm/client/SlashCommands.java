@@ -65,4 +65,12 @@ public final class SlashCommands {
         for (Cmd c : ALL) if (c.matches(t)) out.add(c);
         return out;
     }
+
+    /** Argument of {@code /ai seed ...}: "" shows the stored seed, "clear" clears it; null when not that command. */
+    public static String seedArg(String q) {
+        if (q == null || !q.trim().regionMatches(true, 0, "/ai", 0, 3)) return null;
+        String r = q.trim().substring(3).trim();
+        if (r.equalsIgnoreCase("seed")) return "";
+        return r.length() > 4 && r.regionMatches(true, 0, "seed", 0, 4) && Character.isWhitespace(r.charAt(4)) ? r.substring(4).trim() : null;
+    }
 }

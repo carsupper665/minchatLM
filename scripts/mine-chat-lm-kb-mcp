@@ -154,12 +154,18 @@ TOOLS = [
             "properties": {"query": {"type": "string"}},
         },
     },
+    {"name": "locate_biome", "description": "Find the nearest matching biome (id, Chinese/English name, or #tag), like /locate biome.",
+     "inputSchema": {"type": "object", "properties": {"biome": {"type": "string"}, "y": {"type": "string"}, "radius": {"type": "integer"}, "x": {"type": "integer"}, "z": {"type": "integer"}, "dimension": {"type": "string"}}, "required": ["biome"]}},
+    {"name": "world_info", "description": "Get biome, surface height, and climate values (temperature, humidity, continentalness, erosion, weirdness, depth) at (x, z, y?).",
+     "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}, "z": {"type": "integer"}, "y": {"type": "string"}, "dimension": {"type": "string"}}, "required": ["x", "z"]}},
+    {"name": "slime_chunks", "description": "Check if a chunk is a slime chunk and list nearest slime chunks in the Overworld (seed is never exposed).",
+     "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}, "z": {"type": "integer"}, "count": {"type": "integer"}}}},
 ]
 
 # Structure searches run a worldgen simulation with an 8 s budget in the game; give HTTP more than that,
 # but stay under the CLI's MCP tool timeout (30 s in the generated config).
-SLOW_TOOLS = {"locate_structure": 25, "list_structures": 25, "find_mod_class": 25, "read_class_source": 25}
-LIVE_ONLY_TOOLS = {"locate_structure", "list_structures", "find_mod_class", "read_class_source"}
+SLOW_TOOLS = {"locate_structure": 25, "list_structures": 25, "locate_biome": 25, "world_info": 25, "slime_chunks": 25, "find_mod_class": 25, "read_class_source": 25}
+LIVE_ONLY_TOOLS = {"locate_structure", "list_structures", "locate_biome", "world_info", "slime_chunks", "find_mod_class", "read_class_source"}
 LIVE_ONLY_TOOLS.update({"list_mods", "list_files", "read_file", "resolve_tag", "lookup_lang", "find_references"})
 
 

@@ -95,7 +95,14 @@ public final class LocalStructures {
 
     static String needSeedMessage() {
         return "這個伺服器沒有安裝 Mine Chat LM，本地模式算結構位置需要世界種子，目前沒有。"
-                + "請向房主取得種子（他可在伺服器輸入 /seed）後，在聊天輸入 /ai seed <種子>。在那之前我無法推算位置，也不會用猜的。";
+                + "請向房主取得種子（他可在伺服器輸入 /seed）後，在這個視窗或原版聊天欄輸入 /ai seed <種子>。在那之前我無法推算位置，也不會用猜的。";
+    }
+
+    static void handleSeedCommand(String arg) {
+        String a = arg == null ? "" : arg.trim();
+        if (a.isEmpty()) show();
+        else if (a.equalsIgnoreCase("clear")) clearSeed();
+        else setSeed(a);
     }
 
     // ---------------------------------------------------------------- command

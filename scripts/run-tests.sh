@@ -98,6 +98,8 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-server/minechatlm/KbFileTools.java" \
     "$ROOT/tests/minechatlm/KbFileToolsTest.java" \
     "$ROOT/src-server/minechatlm/StreamEvents.java" \
+    "$ROOT/src-server/minechatlm/locate/WorldTools.java" \
+    "$ROOT/tests/minechatlm/locate/WorldToolsTest.java" \
     "$ROOT/src-client/minechatlm/client/ItemNames.java" \
     "$ROOT/src-client/minechatlm/client/BareItemIds.java" \
     "$ROOT/src-client/minechatlm/client/SlashCommands.java" \
@@ -140,7 +142,8 @@ if [ "$PURE" = 1 ]; then
     minechatlm.VanillaKnowledgeTest \
     minechatlm.KbFileToolsTest \
     minechatlm.TokenizePunctuationReproTest \
-    minechatlm.StreamEventsTest
+    minechatlm.StreamEventsTest \
+    minechatlm.locate.WorldToolsTest
   do
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$GSON:$ASM" "$c"
@@ -224,6 +227,7 @@ run minechatlm.AiConfigAndWslTest
 run minechatlm.ConfigDirTest
 run minechatlm.SessionPromptTest
 run minechatlm.locate.StructureLogicTest
+run minechatlm.locate.WorldToolsTest
 run minechatlm.client.recipe.UnifiedRecipeBookTest
 run minechatlm.client.AdvisorScreenThinkTest
 # 問題重現測試：T-01 / T-02 / T-06 修正後納入必跑。

@@ -31,6 +31,7 @@ import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
@@ -168,6 +169,34 @@ public final class ShadowWorld implements AutoCloseable {
     /** Raw quart biome the generator would place (for the client-side consistency check). */
     public String noiseBiome(Dim d, int qx, int qy, int qz) {
         return d.biomes().getNoiseBiome(qx, qy, qz, d.random().sampler()).unwrapKey().map(k -> k.location().toString()).orElse("?");
+    }
+
+    public int surfaceY(Dim d, int x, int z) {
+        return d.gen().getFirstOccupiedHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, d.height(), d.random());
+    }
+    public float[] climate(Dim d, int x, int y, int z) {
+        var tp = d.random().sampler().sample(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z));
+        return new float[] {tp.temperature() / 10000f, tp.humidity() / 10000f, tp.continentalness() / 10000f,
+                tp.erosion() / 10000f, tp.weirdness() / 10000f, tp.depth() / 10000f};
+    }
+    public boolean isSlimeChunk(int cx, int cz) { return WorldTools.isSlimeChunk(seed, cx, cz); }
+    public record BiomeHit(BlockPos pos, ResourceLocation biome, boolean timedOut) {}
+    public BiomeHit findBiome(Dim d, Set<Holder<net.minecraft.world.level.biome.Biome>> targets, BlockPos from, int radius, int vStep, long budgetNanos) {
+        long deadline = budgetNanos <= 0 ? Long.MAX_VALUE : System.nanoTime() + budgetNanos;
+        Set<Holder<net.minecraft.world.level.biome.Biome>> want = new HashSet<>();
+        for (var h : d.biomes().possibleBiomes()) if (targets.contains(h)) want.add(h);
+        if (want.isEmpty()) return new BiomeHit(null, null, false);
+        int[] ys = vStep <= 0 ? new int[] {from.getY()}
+                : net.minecraft.util.Mth.outFromOrigin(from.getY(), d.height().getMinBuildHeight() + 1, d.height().getMaxBuildHeight(), vStep).toArray();
+        for (var p : BlockPos.spiralAround(BlockPos.ZERO, Math.floorDiv(radius, 32), Direction.EAST, Direction.SOUTH)) {
+            if (Thread.currentThread().isInterrupted() || System.nanoTime() > deadline) return new BiomeHit(null, null, true);
+            int x = from.getX() + p.getX() * 32, z = from.getZ() + p.getZ() * 32, qx = QuartPos.fromBlock(x), qz = QuartPos.fromBlock(z);
+            for (int y : ys) {
+                var b = d.biomes().getNoiseBiome(qx, QuartPos.fromBlock(y), qz, d.random().sampler());
+                if (want.contains(b)) return new BiomeHit(new BlockPos(x, y, z), b.unwrapKey().map(ResourceKey::location).orElse(null), false);
+            }
+        }
+        return new BiomeHit(null, null, false);
     }
 
     // ---- validity: exactly StructureCheck#canCreateStructure ----

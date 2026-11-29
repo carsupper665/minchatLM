@@ -60,9 +60,14 @@ public final class KbTools {
             case "get_usage" -> getUsage(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
             case "search_docs" -> searchDocs(str(args, "query"), ids(args, "extra_ids"), num(args, "limit", DOC_LIMIT));
             case "get_doc" -> getDoc(str(args, "source"), num(args, "offset", 0));
-            case "locate_structure", "list_structures" -> minechatlm.locate.StructureService.call(n, args, askHeader);
+            case "locate_structure", "list_structures", "locate_biome", "world_info", "slime_chunks" -> minechatlm.locate.StructureService.call(n, args, askHeader);
             default -> err("unknown tool: " + name);
         };
+    }
+
+    public static java.util.Map<String, java.util.Map<String, String>> languages() {
+        var idx = KnowledgeBase.index();
+        return idx == null ? java.util.Map.of() : idx.languages();
     }
 
     private static JsonObject resolveTag(String registry, String tag) {
