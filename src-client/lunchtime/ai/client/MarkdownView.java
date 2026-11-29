@@ -557,14 +557,45 @@ public final class MarkdownView {
                 rest = tail.substring(1);
             }
         }
+        return withBareItemIcons(out);
+    }
+
+    /** Insert an item icon before bare registry ids (modid:path) found in plain text tokens. */
+    private static List<Tok> withBareItemIcons(List<Tok> in) {
+        List<Tok> out = new ArrayList<>(in.size());
+        for (Tok t : in) {
+            if (t.code || t.url != null || t.item != null || t.imageUrl != null || t.text == null) {
+                out.add(t);
+                continue;
+            }
+            int last = 0;
+            for (int[] r : BareItemIds.find(t.text)) {
+                ItemStack st = itemStack(t.text.substring(r[0], r[1]));
+                if (st.isEmpty()) continue;
+                if (r[0] > last) out.add(styled(t, t.text.substring(last, r[0])));
+                Tok icon = new Tok();
+                icon.item = st;
+                icon.text = t.text.substring(r[0], r[1]);
+                out.add(icon);
+                last = r[0];
+            }
+            out.add(last == 0 ? t : styled(t, t.text.substring(last)));
+        }
         return out;
+    }
+
+    private static Tok styled(Tok from, String text) {
+        Tok k = Tok.text(text);
+        k.bold = from.bold;
+        k.italic = from.italic;
+        return k;
     }
 
     private static ItemStack itemStack(String id) {
         try {
             ResourceLocation loc = ResourceLocation.parse(id);
             var item = BuiltInRegistries.ITEM.get(loc);
-            if (item == null) return ItemStack.EMPTY;
+            if (item == null || item == net.minecraft.world.item.Items.AIR) return ItemStack.EMPTY;
             return new ItemStack(item);
         } catch (Exception e) {
             return ItemStack.EMPTY;

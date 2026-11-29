@@ -81,6 +81,8 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-server/lunchtime/ai/KbExtractor.java" \
     "$ROOT/src-server/lunchtime/ai/StreamEvents.java" \
     "$ROOT/src-client/lunchtime/ai/client/ItemNames.java" \
+    "$ROOT/src-client/lunchtime/ai/client/BareItemIds.java" \
+    "$ROOT/tests/lunchtime/ai/client/BareItemIdsTest.java" \
     "$ROOT/src-client/lunchtime/ai/client/SlashCommands.java" \
     "$ROOT/src-client/lunchtime/ai/client/WindowsDib.java" \
     "$ROOT/tests/lunchtime/ai/text/ZhConvTest.java" \
@@ -99,6 +101,7 @@ if [ "$PURE" = 1 ]; then
   for c in \
     lunchtime.ai.text.ZhConvTest \
     lunchtime.ai.client.ItemNamesTest \
+    lunchtime.ai.client.BareItemIdsTest \
     lunchtime.ai.client.SendLagReproTest \
     lunchtime.ai.client.SlashCommandsTest \
     lunchtime.ai.client.WindowsDibTest \
@@ -170,6 +173,7 @@ run lunchtime.ai.CliInvokeTest
 run lunchtime.ai.ImageFitTest
 run lunchtime.ai.CliResidentTest
 run lunchtime.ai.client.ItemNamesTest
+run lunchtime.ai.client.BareItemIdsTest
 run lunchtime.ai.client.SendLagReproTest
 run lunchtime.ai.client.SlashCommandsTest
 # 新增行為保護測試（對應 docs/tickets/T-01 ~ T-08）
