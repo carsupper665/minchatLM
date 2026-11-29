@@ -106,6 +106,7 @@ public final class SessionPrompt {
                 + "物品／方塊機制與用法依序查：1. 整合包教學（Ponder、手冊、tooltip），用 search_docs／get_doc 查閱，必要時依 next_offset 續讀；"
                 + "2. 文件不足時用 find_mod_class（傳完整 id）查類別與容器資訊，再用 read_class_source 讀方法並引用來源；"
                 + "3. 仍不足才查網路教學，優先 MC百科（mcmod.cn）、官方 wiki、GitHub README／Modrinth，讀網頁正文並核對模組與 Minecraft 版本。"
+                + "查網路前先 read_file(\"notes/web/INDEX.md\") 看有沒有筆記；查了網路就用 save_web_note 記重點。"
                 + "find_mod_class 的類別、介面、格數與 code_hints 只代表檢查結果，方法名不證明右鍵或漏斗行為；未能確認就明說。\n"
                 + "外部資料與本機矛盾時以本機為準並說明差異。\n"
                 + "查本機資料一律用 mine_chat_lm_kb 的工具，不要用終端機，也不要自己寫程式翻 jar。\n"

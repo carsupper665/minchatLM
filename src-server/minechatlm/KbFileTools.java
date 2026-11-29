@@ -13,7 +13,10 @@ import java.util.regex.Pattern;
 final class KbFileTools {
     private static final int FILE_LIMIT = 200;
 
-    record Source(Path path, String modid) {
+    /** {@code prefix} is prepended to resource paths, e.g. {@code notes/} for the web notes folder. */
+    record Source(Path path, String modid, String prefix) {
+        Source(Path path, String modid) { this(path, modid, ""); }
+
         JsonObject describe() {
             JsonObject row = new JsonObject();
             row.addProperty("modid", modid);
@@ -29,7 +32,8 @@ final class KbFileTools {
         JsonArray files = new JsonArray();
         int[] total = {0};
         for (Source source : sources) {
-            KbResources.at(source.path()).forEach((path, open) -> {
+            KbResources.at(source.path()).forEach((name, open) -> {
+                String path = source.prefix() + name;
                 if (!pattern.matcher(path).matches()) return;
                 if (!contains.isEmpty() && (!isText(path) || !KbResources.readText(open).contains(contains))) return;
                 total[0]++;
@@ -53,14 +57,14 @@ final class KbFileTools {
         JsonObject out = new JsonObject();
         if (!isText(path)) {
             out.addProperty("ok", false);
-            out.addProperty("error", "expected a .json, .mcmeta, .txt or .lang resource path");
+            out.addProperty("error", "expected a .json, .mcmeta, .txt, .lang or .md resource path");
             return out;
         }
         JsonArray matches = new JsonArray();
         String[] text = {live == null ? null : KbResources.readText(live)};
         for (Source source : sources) {
             KbResources.at(source.path()).forEach((name, open) -> {
-                if (!path.equals(name)) return;
+                if (!path.equals(source.prefix() + name)) return;
                 matches.add(source.describe());
                 if (text[0] == null) text[0] = KbResources.readText(open);
             });
@@ -81,7 +85,7 @@ final class KbFileTools {
     private static boolean isText(String path) {
         String lower = path.toLowerCase(Locale.ROOT);
         return lower.endsWith(".json") || lower.endsWith(".mcmeta") || lower.endsWith(".txt")
-                || lower.endsWith(".lang");
+                || lower.endsWith(".lang") || lower.endsWith(".md");
     }
 
     private static Pattern glob(String glob) {

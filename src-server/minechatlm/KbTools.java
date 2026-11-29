@@ -52,6 +52,7 @@ public final class KbTools {
             case "list_mods" -> listMods(str(args, "query"));
             case "list_files" -> resourceFiles(str(args, "glob"), str(args, "contains"), 0, false);
             case "read_file" -> resourceFiles(str(args, "path"), "", num(args, "offset", 0), true);
+            case "save_web_note" -> saveWebNote(args);
             case "resolve_tag" -> resolveTag(str(args, "registry"), str(args, "tag"));
             case "lookup_lang" -> lookupLang(str(args, "query"));
             case "find_references" -> findReferences(str(args, "query"));
@@ -144,7 +145,11 @@ public final class KbTools {
                         .map(jar -> jar.toAbsolutePath().normalize()).forEach(jar -> sources.putIfAbsent(jar, ids.get(jar)));
             }
         }
-        return sources.entrySet().stream().map(e -> new KbFileTools.Source(e.getKey(), e.getValue())).toList();
+        var list = new java.util.ArrayList<KbFileTools.Source>();
+        sources.forEach((path, modid) -> list.add(new KbFileTools.Source(path, modid)));
+        Path notes = AiConfig.root() == null ? null : AiConfig.root().resolve("notes");
+        if (notes != null && Files.isDirectory(notes)) list.add(new KbFileTools.Source(notes, "notes", "notes/"));
+        return list;
     }
 
     private static JsonObject resourceFiles(String path, String contains, int offset, boolean read) {
@@ -168,6 +173,20 @@ public final class KbTools {
         } catch (IOException | UncheckedIOException e) {
             return err(e.toString());
         }
+    }
+
+    private static JsonObject saveWebNote(JsonObject args) {
+        String modid = str(args, "modid").strip(), ver = str(args, "mod_version").strip();
+        if (ver.isEmpty() && !modid.isEmpty()) {
+            try {
+                var list = ModList.get();
+                var version = IModInfo.class.getMethod("getVersion");
+                if (list != null) for (var mod : list.getMods()) {
+                    if (mod.getModId().equalsIgnoreCase(modid)) { ver = version.invoke(mod).toString(); break; }
+                }
+            } catch (Exception ignored) {}
+        }
+        return WebNotes.save(AiConfig.root(), modid, str(args, "topic"), str(args, "url"), ver, ids(args, "points"));
     }
 
     public static JsonObject searchItems(String query, List<String> extraIds, int limit) {
