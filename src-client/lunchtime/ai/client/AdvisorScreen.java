@@ -643,13 +643,14 @@ public class AdvisorScreen extends Screen {
             }
             int originY = bodyY + b.contentY - scroll;
             int bi = bubbles.indexOf(b);
-            if (selBubble == bi) {
-                b.view.renderSelection(g, b.contentX, originY, 0, selStart, selEnd);
-            }
             if (!b.user && b.msg.streaming && !b.msg.sawAnswer) {
                 drawTyping(g, b.contentX, originY + 2);
             } else {
                 b.view.render(g, b.contentX, originY, bodyX, bodyY, bodyW, bodyH, 0);
+            }
+            // After the view: code-block / table backgrounds are near-opaque and used to hide the highlight.
+            if (selBubble == bi) {
+                b.view.renderSelection(g, b.contentX, originY, 0, selStart, selEnd);
             }
             boolean copyHot = mx >= copyX && mx < copyX + cw && my >= copyY && my < copyY + copyH;
             if (copyHot) UiDraw.rounded(g, copyX, copyY, cw, copyH, 6, UiTheme.CHIP_BG);
