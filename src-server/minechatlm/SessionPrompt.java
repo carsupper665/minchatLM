@@ -102,9 +102,10 @@ public final class SessionPrompt {
     private static String evidencePolicy() {
         return "【證據分級】配方與座標嚴格以本機工具為準：配方查 get_recipe／get_usage，座標查 locate_structure；"
                 + "網路資料不得取代或補猜這個伺服器的配方與座標，本機無結果就照實說無法確認。\n"
-                + "物品／方塊機制與用法依序查：1. 本機文件 get_item／search_docs／get_doc；"
+                + "取得途徑先查 get_item 的 obtain，不足才查網路。\n"
+                + "物品／方塊機制與用法依序查：1. 整合包教學（Ponder、手冊、tooltip），用 search_docs／get_doc 查閱，必要時依 next_offset 續讀；"
                 + "2. 文件不足時用 find_mod_class（傳完整 id）查類別與容器資訊，再用 read_class_source 讀方法並引用來源；"
-                + "3. 仍不足才用搜尋工具查 MC百科（mcmod.cn）／GitHub／Modrinth 官方說明，核對模組與 Minecraft 版本。"
+                + "3. 仍不足才查網路教學，優先 MC百科（mcmod.cn）、官方 wiki、GitHub README／Modrinth，讀網頁正文並核對模組與 Minecraft 版本。"
                 + "find_mod_class 的類別、介面、格數與 code_hints 只代表檢查結果，方法名不證明右鍵或漏斗行為；未能確認就明說。\n"
                 + "外部資料與本機矛盾時以本機為準並說明差異。\n"
                 + "查本機資料一律用 mine_chat_lm_kb 的工具，不要用終端機，也不要自己寫程式翻 jar。\n"
@@ -112,7 +113,7 @@ public final class SessionPrompt {
                 + "【回答寫法】回答是給玩家看的，不是給開發者：先一句話說它是什麼，再用短清單講怎麼用（每點一句，約 6 點內）。"
                 + "不要寫類別名、方法名、jar 檔名、格子編號等程式細節，把程式邏輯翻成玩家的操作（例如「空手蹲下右鍵拿回物品」）。"
                 + "沒查到的、否定的檢查結果（例如不是容器、不能接漏斗）除非玩家問到，否則不寫。玩家追問細節再展開。"
-                + "來源只在最後一行簡短標註：「來源：整合包文件」「來源：模組程式碼」或「來源：外部網站（附網址）」。\n";
+                + "來源只在最後一行簡短標註：「來源：整合包教學」「來源：模組程式碼」或「來源：外部網站（附網址）」。\n";
     }
 
     public static List<String> extractItemIds(String text) {

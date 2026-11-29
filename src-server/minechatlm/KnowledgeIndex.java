@@ -1,5 +1,6 @@
 package minechatlm;
 
+import com.google.gson.JsonObject;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -73,6 +74,8 @@ public final class KnowledgeIndex {
         public String title = "";
         public String body = "";
         public String kind = "text"; // faq, ponder, tooltip, tip, advancement, book
+        String ponderScene = "";
+        String searchText = "";
     }
 
     public static final class Hit {
@@ -101,6 +104,7 @@ public final class KnowledgeIndex {
     private final Map<String, ItemInfo> items = new LinkedHashMap<>();
     private final List<RecipeInfo> recipes = new ArrayList<>();
     private final List<Chunk> chunks = new ArrayList<>();
+    final KbExtractor.Tutorials tutorials = new KbExtractor.Tutorials();
     private final Map<String, Set<String>> synonyms = new LinkedHashMap<>();
     private final Map<String, List<RecipeInfo>> recipesByResult = new HashMap<>();
     private final Map<String, List<RecipeInfo>> recipesByIngredient = new HashMap<>();
@@ -192,6 +196,42 @@ public final class KnowledgeIndex {
         return null;
     }
 
+    static JsonObject docPage(Chunk c, int offset, int tokenCap) {
+        String body = c.body;
+        int length = body.codePointCount(0, body.length());
+        int start = Math.clamp(offset, 0, length);
+        int startIndex = body.offsetByCodePoints(0, start);
+        JsonObject out = new JsonObject();
+        out.addProperty("ok", true);
+        JsonObject doc = new JsonObject();
+        doc.addProperty("source", c.source);
+        doc.addProperty("kind", c.kind);
+        doc.addProperty("title", c.title);
+        out.add("doc", doc);
+        int low = 0;
+        int high = Math.min(length - start, tokenCap * 4);
+        // Try the largest candidate first. Only a complete final page omits the cursor.
+        int count = high;
+        while (true) {
+            int end = start + count;
+            doc.addProperty("text", body.substring(startIndex, body.offsetByCodePoints(startIndex, count)));
+            if (end < length) out.addProperty("next_offset", end);
+            else out.remove("next_offset");
+            if (Tokens.estimate(out.toString()) <= tokenCap && (count > 0 || end == length)) {
+                if (count == high) return out;
+                low = count;
+            } else {
+                if (count == 0) break;
+                high = count - 1;
+            }
+            count = low + (high - low + 1) / 2;
+        }
+        JsonObject error = new JsonObject();
+        error.addProperty("ok", false);
+        error.addProperty("error", "document metadata exceeds the page budget");
+        return error;
+    }
+
     public void setStatus(String s) { this.status = s; }
 
     public static KnowledgeIndex load(Path modsDir, Path faqDir) {
@@ -236,6 +276,7 @@ public final class KnowledgeIndex {
     }
 
     public void finish() {
+        KbExtractor.indexTutorials(this);
         for (ItemInfo info : items.values()) {
             if (!info.zh.isBlank()) addSyn(info.zh, info.id, info.en);
             if (!info.en.isBlank()) addSyn(info.en, info.id, info.zh);
@@ -245,7 +286,7 @@ public final class KnowledgeIndex {
         Map<String, Integer> df = new HashMap<>();
         for (int i = 0; i < chunks.size(); i++) {
             Chunk c = chunks.get(i);
-            Set<String> terms = new HashSet<>(tokenize(c.title + "\n" + c.body));
+            Set<String> terms = new HashSet<>(tokenize(c.title + "\n" + c.ponderScene + "\n" + c.body + "\n" + c.searchText));
             for (String t : terms) df.merge(t, 1, Integer::sum);
         }
         // per-term df is stored via a map we keep
@@ -378,19 +419,7 @@ public final class KnowledgeIndex {
         if (topK < 1) topK = DEFAULT_TOP_K;
         if (tokenCap < 400) tokenCap = 400;
         RetrieveResult out = new RetrieveResult();
-        Set<String> rawTerms = expandTerms(tokenize(question));
-        Set<String> terms = dropStop(rawTerms);
-        if (extraIds != null) {
-            for (String id : extraIds) {
-                if (id == null || id.isBlank()) continue;
-                terms.add(id.toLowerCase(Locale.ROOT));
-                ItemInfo info = items.get(id);
-                if (info != null) {
-                    if (!info.zh.isBlank()) terms.add(info.zh.toLowerCase(Locale.ROOT));
-                    if (!info.en.isBlank()) terms.add(info.en.toLowerCase(Locale.ROOT));
-                }
-            }
-        }
+        Set<String> terms = queryTerms(question, extraIds);
         String asked = question == null ? "" : question.toLowerCase(Locale.ROOT);
         List<Hit> hits = new ArrayList<>();
 
@@ -432,21 +461,12 @@ public final class KnowledgeIndex {
         }
 
         // Text chunks: FAQ / ponder / tooltip / advancement, BM25-ish + name boost.
-        int N = Math.max(1, chunks.size());
         for (Chunk c : chunks) {
-            int score = scoreChunk(c, terms, asked, N);
-            if (score <= 0) continue;
-            String kind = c.kind == null ? "text" : c.kind;
-            String text = "來源：" + c.source + "\n" + c.title + "\n" + trim(c.body, CHUNK_CHAR_CAP);
-            hits.add(new Hit(score, kind, c.source, text));
+            Hit hit = docHit(c, terms);
+            if (hit != null) hits.add(hit);
         }
 
-        hits.sort((a, b) -> {
-            int cmp = Integer.compare(b.score, a.score);
-            if (cmp != 0) return cmp;
-            // Prefer faq, then recipe, then item, then ponder/tooltip.
-            return Integer.compare(kindRank(a.kind), kindRank(b.kind));
-        });
+        hits.sort(HIT_ORDER);
 
         StringBuilder sb = new StringBuilder();
         Set<String> seen = new LinkedHashSet<>();
@@ -488,6 +508,54 @@ public final class KnowledgeIndex {
         return out;
     }
 
+    private static final Comparator<Hit> HIT_ORDER = Comparator.comparingInt((Hit h) -> h.score).reversed()
+            .thenComparingInt(h -> kindRank(h.kind));
+
+    private Set<String> queryTerms(String question, List<String> extraIds) {
+        Set<String> terms = dropStop(expandTerms(tokenize(question)));
+        if (extraIds != null) {
+            for (String id : extraIds) {
+                if (id == null || id.isBlank()) continue;
+                terms.add(id.toLowerCase(Locale.ROOT));
+                ItemInfo info = items.get(id);
+                if (info != null) {
+                    if (!info.zh.isBlank()) terms.add(info.zh.toLowerCase(Locale.ROOT));
+                    if (!info.en.isBlank()) terms.add(info.en.toLowerCase(Locale.ROOT));
+                }
+            }
+        }
+        return terms;
+    }
+
+    List<Hit> searchDocs(String question, List<String> extraIds, int limit) {
+        Set<String> terms = queryTerms(question, extraIds);
+        String phrase = " " + String.join(" ", tokenize(question)) + " ";
+        List<Hit> matches = new ArrayList<>();
+        Set<String> exact = new HashSet<>();
+        for (Chunk c : chunks) {
+            if (!c.ponderScene.isEmpty()) {
+                String scene = c.ponderScene.substring(c.ponderScene.indexOf(':') + 1);
+                if (terms.contains(c.ponderScene) || terms.contains(scene)
+                        || phrase.contains(" " + scene.replace('_', ' ') + " ")) {
+                    exact.add(c.source);
+                }
+            }
+            Hit hit = docHit(c, terms);
+            if (hit != null) matches.add(hit);
+        }
+        return matches.stream()
+                .sorted(Comparator.comparing((Hit h) -> !exact.contains(h.key)).thenComparing(HIT_ORDER))
+                .limit(limit).toList();
+    }
+
+    private Hit docHit(Chunk c, Set<String> terms) {
+        int score = scoreChunk(c, terms);
+        String kind = c.kind == null ? "text" : c.kind;
+        if (score < minScore(kind)) return null;
+        String text = "來源：" + c.source + "\n" + c.title + "\n" + trim(c.body, CHUNK_CHAR_CAP);
+        return new Hit(score, kind, c.source, text);
+    }
+
     public String retrieveText(String question, List<String> extraIds, int topK, int tokenCap) {
         return retrieve(question, extraIds, topK, tokenCap).text;
     }
@@ -526,16 +594,16 @@ public final class KnowledgeIndex {
         return score;
     }
 
-    private int scoreChunk(Chunk c, Set<String> terms, String asked, int N) {
-        String title = c.title == null ? "" : c.title;
-        String body = c.body == null ? "" : c.body;
-        String lower = (title + "\n" + body).toLowerCase(Locale.ROOT);
+    private int scoreChunk(Chunk c, Set<String> terms) {
+        String title = ((c.title == null ? "" : c.title) + "\n" + c.ponderScene).toLowerCase(Locale.ROOT);
+        String body = ((c.body == null ? "" : c.body) + "\n" + c.searchText).toLowerCase(Locale.ROOT);
+        int N = Math.max(1, chunks.size());
         int score = 0;
         // BM25-ish: tf * idf, title boosted.
         for (String term : terms) {
             if (term.length() < 2) continue;
-            int tfTitle = countOcc(title.toLowerCase(Locale.ROOT), term);
-            int tfBody = countOcc(body.toLowerCase(Locale.ROOT), term);
+            int tfTitle = countOcc(title, term);
+            int tfBody = countOcc(body, term);
             if (tfTitle == 0 && tfBody == 0) continue;
             int df = termDf.getOrDefault(term, 1);
             double idf = Math.log((N - df + 0.5) / (df + 0.5) + 1.0);
@@ -546,7 +614,7 @@ public final class KnowledgeIndex {
         }
         if ("faq".equals(c.kind)) score += 25;
         if ("ponder".equals(c.kind)) score += 10;
-        if ("book".equals(c.kind)) score -= 8; // raw book json is noisy
+        if ("book".equals(c.kind) && c.source.contains("/guidebook/")) score -= 8;
         // Require at least one real term hit; don't keep near-zero scores.
         if (score < 8) return 0;
         return score;
@@ -676,6 +744,8 @@ public final class KnowledgeIndex {
         addSyn("光照", "光照等級", "light level", "MiniHUD", "BoccHUD", "overlayLightLevel");
         addSyn("安山合金", "Andesite Alloy", "andesite_alloy");
         addSyn("機械動力", "機械壓機", "mechanical press", "mechanical_press", "create");
+        addSyn("機械壓床", "機械衝壓機", "动力冲压机", "mechanical press", "mechanical_press", "create:mechanical_press");
+        addSyn("齒輪箱", "齿轮箱", "十字齒輪箱", "gearbox", "create:gearbox");
         addSyn("烹飪鍋", "cooking pot", "cooking_pot", "farmersdelight");
         addSyn("砧板", "cutting board", "cutting_board");
         addSyn("糍粑", "糍粑盤", "sticky rice cake", "sticky_rice");

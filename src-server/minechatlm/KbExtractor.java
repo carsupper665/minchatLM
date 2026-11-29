@@ -3,14 +3,24 @@ package minechatlm;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import minechatlm.util.JsonUtil;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Jar / FAQ / datapack extraction for {@link KnowledgeIndex}. Package-private:
@@ -18,6 +28,13 @@ import java.util.Locale;
  */
 final class KbExtractor {
     static final String MINECRAFT_ZH_TW = "assets/minecraft/lang/zh_tw.json";
+    private static final List<String> LANGUAGES = List.of("zh_tw", "zh_cn", "en_us");
+    private static final Pattern PONDER_LINE = Pattern.compile("(.+)\\.ponder\\.(.+)\\.(header|text_([0-9]+))");
+    private static final Pattern PATCHOULI_ENTRY =
+            Pattern.compile("(.+/patchouli_books/[^/]+/)(zh_tw|zh_cn|en_us)(/entries/.+\\.json)");
+    private static final Pattern MODONOMICON_BOOK =
+            Pattern.compile("(.+/modonomicon/books/[^/]+/)(entries|pages)/(.+)\\.json");
+    private static final Pattern BOOK_TRANSLATION = Pattern.compile("<t>([^<]+)</t>");
 
     private KbExtractor() {}
 
@@ -31,9 +48,11 @@ final class KbExtractor {
                 String lower = name.toLowerCase(Locale.ROOT);
                 try (InputStream in = opener.open()) {
                     if (isLang(lower)) indexLang(idx, name, in);
+                    else if (lower.endsWith(".json") && (lower.contains("/patchouli_books/")
+                            || lower.contains("/modonomicon/books/"))) collectBook(idx.tutorials, name, in);
                     else if (isRecipe(lower)) indexRecipe(idx, name, in);
                     else if (isAdvancement(lower)) indexAdvancement(idx, name, in);
-                    else if (isPatchouliOrBook(lower)) indexBookPage(idx, name, in);
+                    else if (lower.endsWith(".json") && lower.contains("/guidebook/")) indexGuidebook(idx, name, in);
                     else idx.facts.indexEntry(name, in);
                 } catch (Exception ignored) {}
             });
@@ -71,11 +90,6 @@ final class KbExtractor {
         return lower.endsWith(".json") && lower.contains("/advancement/") && !lower.contains("/recipes/");
     }
 
-    private static boolean isPatchouliOrBook(String lower) {
-        if (!lower.endsWith(".json")) return false;
-        return lower.contains("/patchouli_books/") || lower.contains("/modonomicon/") || lower.contains("/guidebook/");
-    }
-
     private static void indexLang(KnowledgeIndex idx, String path, InputStream in) {
         JsonElement root;
         try { root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)); }
@@ -84,6 +98,7 @@ final class KbExtractor {
         boolean zh = path.toLowerCase(Locale.ROOT).contains("zh_");
         boolean tw = path.toLowerCase(Locale.ROOT).contains("zh_tw");
         JsonObject obj = root.getAsJsonObject();
+        idx.tutorials.languages.add(new Language(path, obj));
         for (var e : obj.entrySet()) {
             if (!e.getValue().isJsonPrimitive()) continue;
             String key = e.getKey();
@@ -100,7 +115,7 @@ final class KbExtractor {
                 idx.facts.markBlockLang(key);
             }
             idx.facts.noteLang(key, stripSection(value), zh, tw);
-            if (isNarrativeKey(key) && value.length() >= 8) {
+            if (isNarrativeKey(key) && !PONDER_LINE.matcher(key).matches() && value.length() >= 8) {
                 KnowledgeIndex.Chunk c = new KnowledgeIndex.Chunk();
                 c.source = path + "#" + key;
                 c.title = key;
@@ -210,7 +225,150 @@ final class KbExtractor {
         idx.addChunk(c);
     }
 
-    private static void indexBookPage(KnowledgeIndex idx, String path, InputStream in) {
+    private record BookEntry(String path, int priority, JsonObject data) {}
+
+    private static void collectBook(Tutorials pending, String path, InputStream in) {
+        var patchouli = PATCHOULI_ENTRY.matcher(path);
+        var modonomicon = MODONOMICON_BOOK.matcher(path);
+        boolean localized = patchouli.matches();
+        if (!localized && !modonomicon.matches()) return;
+        JsonElement root = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+        if (!root.isJsonObject()) return;
+        if (!localized && modonomicon.group(2).equals("pages")) {
+            String page = modonomicon.group(3);
+            int slash = page.lastIndexOf('/');
+            if (slash < 0) return;
+            String entry = modonomicon.group(1) + "entries/" + page.substring(0, slash) + ".json";
+            pending.pageFiles.computeIfAbsent(entry, key -> new TreeMap<>()).put(path, root.getAsJsonObject());
+            return;
+        }
+        String id = localized ? patchouli.group(1) + patchouli.group(3).substring(1) : path;
+        int priority = localized ? LANGUAGES.indexOf(patchouli.group(2)) : 0;
+        pending.books.merge(id, new BookEntry(path, priority, root.getAsJsonObject()),
+                (previous, candidate) -> candidate.priority() < previous.priority() ? candidate : previous);
+    }
+
+    private record Language(String path, JsonObject data) {}
+    private record Scene(KnowledgeIndex.Chunk doc, TreeMap<BigInteger, String> lines, LinkedHashSet<String> searchText) {}
+
+    static final class Tutorials {
+        private final List<Language> languages = new ArrayList<>();
+        private final Map<String, BookEntry> books = new LinkedHashMap<>();
+        private final Map<String, Map<String, JsonObject>> pageFiles = new LinkedHashMap<>();
+    }
+
+    static void indexTutorials(KnowledgeIndex idx) {
+        var pending = idx.tutorials;
+        Map<String, String> translations = new LinkedHashMap<>();
+        Map<String, Scene> scenes = new LinkedHashMap<>();
+        for (String locale : LANGUAGES) {
+            for (Language lang : pending.languages) {
+                if (!lang.path().toLowerCase(Locale.ROOT).endsWith("/" + locale + ".json")) continue;
+                for (var entry : lang.data().entrySet()) {
+                    String key = entry.getKey();
+                    var line = PONDER_LINE.matcher(key);
+                    boolean ponder = line.matches();
+                    if (!ponder && pending.books.isEmpty()) continue;
+                    if (!entry.getValue().isJsonPrimitive() || !entry.getValue().getAsJsonPrimitive().isString()) continue;
+                    String value = stripSection(entry.getValue().getAsString());
+                    if (value.isBlank()) continue;
+                    if (!pending.books.isEmpty()) translations.putIfAbsent(key, value);
+                    if (!ponder) continue;
+                    BigInteger order = line.group(4) == null ? BigInteger.valueOf(-1) : new BigInteger(line.group(4));
+                    String sceneKey = key.substring(0, line.start(3) - 1);
+                    Scene scene = scenes.computeIfAbsent(sceneKey, id -> {
+                        KnowledgeIndex.Chunk c = new KnowledgeIndex.Chunk();
+                        c.source = lang.path() + "#" + id;
+                        c.kind = "ponder";
+                        c.ponderScene = line.group(1) + ":" + line.group(2);
+                        return new Scene(c, new TreeMap<>(), new LinkedHashSet<>());
+                    });
+                    scene.lines().putIfAbsent(order, value);
+                    scene.searchText().add(value);
+                }
+            }
+        }
+        for (Scene scene : scenes.values()) {
+            KnowledgeIndex.Chunk c = scene.doc();
+            c.title = scene.lines().getOrDefault(BigInteger.valueOf(-1), c.ponderScene);
+            c.body = String.join("\n", scene.lines().values());
+            scene.searchText().removeAll(scene.lines().values());
+            c.searchText = String.join("\n", scene.searchText());
+            idx.addChunk(c);
+        }
+        for (BookEntry book : pending.books.values()) indexBook(idx, book, translations,
+                pending.pageFiles.getOrDefault(book.path(), Map.of()).values());
+        pending.languages.clear();
+        pending.books.clear();
+        pending.pageFiles.clear();
+    }
+
+    private static List<JsonElement> bookPages(JsonObject entry, Iterable<JsonObject> pageFiles) {
+        List<JsonElement> pages = new ArrayList<>();
+        JsonElement inline = entry.get("pages");
+        if (inline != null && inline.isJsonArray()) pages.addAll(inline.getAsJsonArray().asList());
+        List<JsonObject> appended = new ArrayList<>();
+        for (JsonObject page : pageFiles) {
+            String field = text(page, "id").isBlank() ? "anchor" : "id";
+            String target = text(page, field);
+            int index = target.isBlank() ? JsonUtil.intOf(page, "index", -1) : -1;
+            for (int i = 0; !target.isBlank() && i < pages.size(); i++) {
+                if (pages.get(i).isJsonObject() && target.equals(text(pages.get(i).getAsJsonObject(), field))) {
+                    index = i;
+                    break;
+                }
+            }
+            if (index >= 0 && index < pages.size()) pages.set(index, page);
+            else if (field.equals("id") || (target.isBlank() && !page.has("index"))) appended.add(page);
+        }
+        appended.sort(Comparator.comparingInt(page -> JsonUtil.intOf(page, "sort_number", Integer.MAX_VALUE)));
+        pages.addAll(appended);
+        return pages;
+    }
+
+    private static void indexBook(KnowledgeIndex idx, BookEntry book, Map<String, String> translations,
+                                  Iterable<JsonObject> pageFiles) {
+        KnowledgeIndex.Chunk c = new KnowledgeIndex.Chunk();
+        c.source = book.path();
+        c.kind = "book";
+        c.title = bookText(book.data().get("name"), translations);
+        List<String> lines = new ArrayList<>();
+        for (JsonElement page : bookPages(book.data(), pageFiles)) {
+            if (page.isJsonObject()) {
+                for (String field : List.of("title", "name", "text")) {
+                    String value = bookText(page.getAsJsonObject().get(field), translations);
+                    if (!value.isBlank()) lines.add(value);
+                }
+            } else {
+                String value = bookText(page, translations);
+                if (!value.isBlank()) lines.add(value);
+            }
+        }
+        c.body = String.join("\n", lines);
+        idx.addChunk(c);
+    }
+
+    private static String bookText(JsonElement value, Map<String, String> translations) {
+        if (value == null || value.isJsonNull()) return "";
+        if (value.isJsonArray()) {
+            StringBuilder text = new StringBuilder();
+            for (JsonElement part : value.getAsJsonArray()) text.append(bookText(part, translations));
+            return text.toString();
+        }
+        if (value.isJsonObject()) {
+            JsonObject component = value.getAsJsonObject();
+            String key = text(component, "translate");
+            return (key.isBlank() ? text(component, "text")
+                    : translations.getOrDefault(key, text(component, "fallback")))
+                    + bookText(component.get("extra"), translations);
+        }
+        String text = value.getAsString();
+        String translated = translations.getOrDefault(text, stripSection(text));
+        return BOOK_TRANSLATION.matcher(translated).replaceAll(ref ->
+                Matcher.quoteReplacement(translations.getOrDefault(ref.group(1), ref.group(1))));
+    }
+
+    private static void indexGuidebook(KnowledgeIndex idx, String path, InputStream in) {
         String raw;
         try { raw = new String(in.readAllBytes(), StandardCharsets.UTF_8); }
         catch (Exception e) { return; }

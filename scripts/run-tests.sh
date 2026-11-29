@@ -102,6 +102,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/TokensTest.java" \
     "$ROOT/tests/minechatlm/ModVersionTest.java" \
     "$ROOT/tests/minechatlm/KnowledgeIndexTest.java" \
+    "$ROOT/tests/minechatlm/UsageTutorialsTest.java" \
     "$ROOT/tests/minechatlm/VanillaKnowledgeTest.java" \
     "$ROOT/tests/minechatlm/TokenizePunctuationReproTest.java" \
     "$ROOT/tests/minechatlm/StreamEventsTest.java" \
@@ -129,6 +130,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.TokensTest \
     minechatlm.ModVersionTest \
     minechatlm.KnowledgeIndexTest \
+    minechatlm.UsageTutorialsTest \
     minechatlm.TradeSnapshotTest \
     minechatlm.VanillaKnowledgeTest \
     minechatlm.TokenizePunctuationReproTest \
@@ -205,6 +207,7 @@ run minechatlm.ModCodeFactsTest
 run minechatlm.TokensTest
 run minechatlm.ModVersionTest
 run minechatlm.KnowledgeIndexTest
+run minechatlm.UsageTutorialsTest
 run minechatlm.TradeSnapshotTest
 run minechatlm.StreamEventsTest
 run minechatlm.McpScriptSyncTest

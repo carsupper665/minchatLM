@@ -77,10 +77,13 @@ TOOLS = [
     },
     {
         "name": "get_doc",
-        "description": "Fetch one document by its source id from search_docs.",
+        "description": "Fetch a document segment by source id. Pass next_offset as offset to continue.",
         "inputSchema": {
             "type": "object",
-            "properties": {"source": {"type": "string"}},
+            "properties": {
+                "source": {"type": "string"},
+                "offset": {"type": "integer", "description": "Unicode code-point offset. Defaults to 0."},
+            },
             "required": ["source"],
         },
     },
@@ -239,10 +242,10 @@ def snap_search_docs(query: str, limit=6):
     return {"ok": True, "query": query, "docs": hits, "via": "snapshot"}
 
 
-def snap_get_doc(source: str):
+def snap_get_doc(source: str, offset=0):
     for d in load_snap("docs"):
         if d.get("source") == source:
-            return {"ok": True, "doc": d, "via": "snapshot"}
+            return {"ok": True, "doc": {**d, "text": (d.get("text") or "")[max(0, offset):]}, "via": "snapshot"}
     return {"ok": False, "error": f"unknown source: {source}", "via": "snapshot"}
 
 
@@ -264,7 +267,7 @@ def call(name: str, args: dict | None) -> dict:
     if name == "search_docs":
         return snap_search_docs(args.get("query") or "", args.get("limit") or 6)
     if name == "get_doc":
-        return snap_get_doc(args.get("source") or "")
+        return snap_get_doc(args.get("source") or "", args.get("offset") or 0)
     return {"ok": False, "error": f"unknown tool: {name}"}
 
 

@@ -44,7 +44,7 @@ public final class KbTools {
             case "get_recipe" -> getRecipe(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
             case "get_usage" -> getUsage(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
             case "search_docs" -> searchDocs(str(args, "query"), ids(args, "extra_ids"), num(args, "limit", DOC_LIMIT));
-            case "get_doc" -> getDoc(str(args, "source"));
+            case "get_doc" -> getDoc(str(args, "source"), num(args, "offset", 0));
             case "locate_structure", "list_structures" -> minechatlm.locate.StructureService.call(n, args, askHeader);
             default -> err("unknown tool: " + name);
         };
@@ -170,16 +170,13 @@ public final class KbTools {
         JsonArray docs = new JsonArray();
         if (idx != null) {
             if (limit < 1) limit = DOC_LIMIT;
-            KnowledgeIndex.RetrieveResult r = idx.retrieve(query, extraIds, Math.max(limit * 2, 8), 2000);
-            for (KnowledgeIndex.Hit h : r.selected) {
-                if ("item".equals(h.kind) || "recipe".equals(h.kind)) continue;
+            for (KnowledgeIndex.Hit h : idx.searchDocs(query, extraIds, limit)) {
                 JsonObject o = new JsonObject();
                 o.addProperty("source", h.key);
                 o.addProperty("kind", h.kind);
                 o.addProperty("score", h.score);
                 o.addProperty("text", trim(h.text, 400));
                 docs.add(o);
-                if (docs.size() >= limit) break;
             }
         }
         out.add("docs", docs);
@@ -189,19 +186,15 @@ public final class KbTools {
     }
 
     public static JsonObject getDoc(String source) {
+        return getDoc(source, 0);
+    }
+
+    public static JsonObject getDoc(String source, int offset) {
         KnowledgeIndex idx = KnowledgeBase.index();
         if (idx == null || source == null || source.isBlank()) return err("missing source");
         KnowledgeIndex.Chunk c = idx.doc(source);
         if (c == null) return err("unknown source: " + source);
-        JsonObject out = ok();
-        JsonObject o = new JsonObject();
-        o.addProperty("source", c.source);
-        o.addProperty("kind", c.kind);
-        o.addProperty("title", c.title);
-        o.addProperty("text", trim(c.body, 800));
-        out.add("doc", o);
-        cap(out);
-        return out;
+        return KnowledgeIndex.docPage(c, offset, RESULT_TOKEN_CAP);
     }
 
     /**
