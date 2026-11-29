@@ -17,12 +17,15 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.fml.loading.LibraryFinder;
 
 /**
  * Pack knowledge base facade. Extraction lives in {@link KnowledgeIndex}.
  * Re-extracts when the mods folder fingerprint changes; never overwrites existing FAQ files.
  */
 public final class KnowledgeBase {
+    record BuiltinSources(Path minecraft, Path neoForge) {}
+    private static volatile BuiltinSources builtinSources = new BuiltinSources(null, null);
     private static volatile KnowledgeIndex INDEX = new KnowledgeIndex();
     private static final AtomicBoolean READY = new AtomicBoolean(false);
     private static volatile String status = "尚未建立";
@@ -34,6 +37,7 @@ public final class KnowledgeBase {
     public static boolean isReady() { return READY.get(); }
     public static String status() { return status; }
     public static KnowledgeIndex index() { return INDEX; }
+    static BuiltinSources builtinSources() { return builtinSources; }
 
     public static void ensureExtracted() {
         ensureExtracted(null);
@@ -62,6 +66,7 @@ public final class KnowledgeBase {
                 Path mods = FMLPaths.GAMEDIR.get().resolve("mods");
                 Path minecraft = findBuiltin("Minecraft", "data/minecraft/loot_table/blocks/stone.json");
                 Path neoForge = findBuiltin("NeoForge", "data/neoforge/data_maps/item/furnace_fuels.json");
+                builtinSources = new BuiltinSources(archivePath(minecraft, true), archivePath(neoForge, false));
                 List<Path> builtins = List.of();
                 if (minecraft != null && neoForge != null) {
                     // The production loader can expose both jars through the same union root.
@@ -124,6 +129,21 @@ public final class KnowledgeBase {
         }
         MineChatLm.LOGGER.warn("[mine-chat-lm] KB {} data unavailable: {}", name, detail);
         return null;
+    }
+
+    // The production union view can collapse entries from both archives into a single path.
+    private static Path archivePath(Path source, boolean minecraft) {
+        if (source == null || !FMLLoader.isProduction()
+                || !"union".equals(source.getFileSystem().provider().getScheme())) return source;
+        try {
+            var version = FMLLoader.versionInfo();
+            String side = FMLEnvironment.dist == Dist.CLIENT ? "client" : "server";
+            return minecraft
+                    ? LibraryFinder.findPathForMaven("net.minecraft", side, "", "extra", version.mcAndNeoFormVersion())
+                    : LibraryFinder.findPathForMaven("net.neoforged", "neoforge", "", "universal", version.neoForgeVersion());
+        } catch (IllegalStateException unavailable) {
+            return source;
+        }
     }
 
     /** Loaded only on the physical client; the dedicated server never resolves client classes. */

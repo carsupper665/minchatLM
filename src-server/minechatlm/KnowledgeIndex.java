@@ -197,39 +197,27 @@ public final class KnowledgeIndex {
     }
 
     static JsonObject docPage(Chunk c, int offset, int tokenCap) {
-        String body = c.body;
-        int length = body.codePointCount(0, body.length());
-        int start = Math.clamp(offset, 0, length);
-        int startIndex = body.offsetByCodePoints(0, start);
         JsonObject out = new JsonObject();
         out.addProperty("ok", true);
         JsonObject doc = new JsonObject();
         doc.addProperty("source", c.source);
         doc.addProperty("kind", c.kind);
         doc.addProperty("title", c.title);
+        doc.addProperty("text", "");
         out.add("doc", doc);
-        int low = 0;
-        int high = Math.min(length - start, tokenCap * 4);
-        // Try the largest candidate first. Only a complete final page omits the cursor.
-        int count = high;
-        while (true) {
-            int end = start + count;
-            doc.addProperty("text", body.substring(startIndex, body.offsetByCodePoints(startIndex, count)));
-            if (end < length) out.addProperty("next_offset", end);
-            else out.remove("next_offset");
-            if (Tokens.estimate(out.toString()) <= tokenCap && (count > 0 || end == length)) {
-                if (count == high) return out;
-                low = count;
-            } else {
-                if (count == 0) break;
-                high = count - 1;
-            }
-            count = low + (high - low + 1) / 2;
+        int budget = tokenCap - Tokens.estimate(out.toString());
+        if (budget <= 8) {
+            JsonObject error = new JsonObject();
+            error.addProperty("ok", false);
+            error.addProperty("error", "document metadata exceeds the page budget");
+            return error;
         }
-        JsonObject error = new JsonObject();
-        error.addProperty("ok", false);
-        error.addProperty("error", "document metadata exceeds the page budget");
-        return error;
+        KbFileTools.Page page = KbFileTools.page(c.body, offset, budget);
+        // A partial page also carries next_offset, so leave room for that field.
+        if (page.next() >= 0) page = KbFileTools.page(c.body, offset, budget - 8);
+        doc.addProperty("text", page.text());
+        if (page.next() >= 0) out.addProperty("next_offset", page.next());
+        return out;
     }
 
     public void setStatus(String s) { this.status = s; }

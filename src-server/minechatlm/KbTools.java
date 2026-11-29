@@ -4,14 +4,21 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import net.minecraft.resources.ResourceLocation;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforgespi.language.IModInfo;
 
 /**
  * Structured knowledge tools. The model (via MCP) or a local fallback calls these
@@ -40,6 +47,9 @@ public final class KbTools {
             case "search_items" -> searchItems(str(args, "query"), ids(args, "extra_ids"), num(args, "limit", DEFAULT_LIMIT));
             case "find_mod_class" -> ModCode.find(str(args, "id"), str(args, "modid"), str(args, "query"));
             case "read_class_source" -> ModCode.read(str(args, "class"), str(args, "method"));
+            case "list_mods" -> listMods(str(args, "query"));
+            case "list_files" -> resourceFiles(str(args, "glob"), str(args, "contains"), 0, false);
+            case "read_file" -> resourceFiles(str(args, "path"), "", num(args, "offset", 0), true);
             case "get_item" -> getItem(str(args, "id"));
             case "get_recipe" -> getRecipe(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
             case "get_usage" -> getUsage(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
@@ -48,6 +58,76 @@ public final class KbTools {
             case "locate_structure", "list_structures" -> minechatlm.locate.StructureService.call(n, args, askHeader);
             default -> err("unknown tool: " + name);
         };
+    }
+
+    private static JsonObject listMods(String query) {
+        String match = query.toLowerCase(Locale.ROOT);
+        JsonArray mods = new JsonArray();
+        try {
+            // The loader exposes ArtifactVersion, which is not on the standalone build classpath.
+            var version = IModInfo.class.getMethod("getVersion");
+            for (var mod : ModList.get().getMods()) {
+                String id = mod.getModId();
+                String displayName = mod.getDisplayName();
+                if (!id.toLowerCase(Locale.ROOT).contains(match)
+                        && !displayName.toLowerCase(Locale.ROOT).contains(match)) continue;
+                JsonObject row = new JsonObject();
+                row.addProperty("modid", id);
+                row.addProperty("name", displayName);
+                row.addProperty("version", version.invoke(mod).toString());
+                row.addProperty("jar", mod.getOwningFile().getFile().getFileName());
+                mods.add(row);
+            }
+        } catch (ReflectiveOperationException e) {
+            return err(e.toString());
+        }
+        JsonObject out = ok();
+        out.add("mods", mods);
+        return out;
+    }
+
+    private static List<KbFileTools.Source> fileSources() throws IOException {
+        var builtins = KnowledgeBase.builtinSources();
+        var sources = new LinkedHashMap<Path, String>();
+        Path minecraft = builtins.minecraft(), neoForge = builtins.neoForge();
+        if (minecraft != null) sources.put(minecraft, minecraft.equals(neoForge) ? null : "minecraft");
+        if (neoForge != null && !neoForge.equals(minecraft)) sources.put(neoForge, "neoforge");
+        var ids = new LinkedHashMap<Path, String>();
+        for (var mod : ModList.get().getMods()) {
+            Path jar = mod.getOwningFile().getFile().getFilePath();
+            ids.merge(jar.toAbsolutePath().normalize(), mod.getModId(), (a, b) -> a + "," + b);
+        }
+        Path mods = FMLPaths.MODSDIR.get();
+        if (Files.isDirectory(mods)) {
+            try (var jars = Files.list(mods)) {
+                jars.filter(jar -> jar.toString().endsWith(".jar") && Files.isRegularFile(jar)).sorted()
+                        .map(jar -> jar.toAbsolutePath().normalize()).forEach(jar -> sources.putIfAbsent(jar, ids.get(jar)));
+            }
+        }
+        return sources.entrySet().stream().map(e -> new KbFileTools.Source(e.getKey(), e.getValue())).toList();
+    }
+
+    private static JsonObject resourceFiles(String path, String contains, int offset, boolean read) {
+        if (path.isBlank()) return err(read ? "path is required" : "glob is required");
+        try {
+            var sources = fileSources();
+            if (!read) return KbFileTools.listFiles(sources, path, contains);
+            var server = ServerEvents.server();
+            String[] parts = path.split("/", 3);
+            var id = parts.length == 3 && parts[0].equals("data") ? ResourceLocation.tryBuild(parts[1], parts[2]) : null;
+            if (server == null || id == null) return KbFileTools.readFile(sources, path, offset, RESULT_TOKEN_CAP, null);
+            var stack = server.getResourceManager().getResourceStack(id);
+            var effective = stack.isEmpty() ? null : stack.getLast();
+            var out = KbFileTools.readFile(sources, path, offset, RESULT_TOKEN_CAP,
+                    effective == null ? null : effective::open);
+            JsonArray packs = new JsonArray();
+            for (var resource : stack) packs.add(resource.sourcePackId());
+            out.add("resource_stack", packs);
+            if (effective != null && out.get("ok").getAsBoolean()) out.addProperty("effective_pack", effective.sourcePackId());
+            return out;
+        } catch (IOException | UncheckedIOException e) {
+            return err(e.toString());
+        }
     }
 
     public static JsonObject searchItems(String query, List<String> extraIds, int limit) {

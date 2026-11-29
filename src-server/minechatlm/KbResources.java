@@ -2,8 +2,10 @@ package minechatlm;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.net.JarURLConnection;
 import java.net.URISyntaxException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.function.BiConsumer;
@@ -33,6 +35,14 @@ interface KbResources {
 
     static KbResources at(Path source) {
         return Files.isDirectory(source) ? directory(source) : jar(source);
+    }
+
+    static String readText(Opener opener) {
+        try (InputStream in = opener.open()) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     static KbResources jar(Path jar) {

@@ -11,6 +11,25 @@ from pathlib import Path
 
 TOOLS = [
     {
+        "name": "list_mods",
+        "description": "List loaded mods with their ids, display names, versions and jar filenames. Optional query filters ids or names.",
+        "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}},
+    },
+    {
+        "name": "list_files",
+        "description": "List matching jar resources and sources (up to 200). * stays within a path segment; ** crosses /. Optional contains filters .json, .mcmeta, .txt and .lang by literal text.",
+        "inputSchema": {"type": "object", "properties": {k: {"type": "string"} for k in ("glob", "contains")},
+                        "required": ["glob"]},
+    },
+    {
+        "name": "read_file",
+        "description": "Read a text resource and list its jar sources. Text comes from the live effective_pack when present, otherwise from the first source.",
+        "inputSchema": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "Exact path from list_files."},
+            "offset": {"type": "integer", "description": "Unicode code-point offset. Pass next_offset to continue."},
+        }, "required": ["path"]},
+    },
+    {
         "name": "find_mod_class",
         "description": "Inspect registry classes, detached inventory and menu facts by id, or search class names in a loaded mod jar by modid and query.",
         "inputSchema": {"type": "object", "properties": {k: {"type": "string"} for k in ("id", "modid", "query")},
@@ -125,6 +144,7 @@ TOOLS = [
 # but stay under the CLI's MCP tool timeout (30 s in the generated config).
 SLOW_TOOLS = {"locate_structure": 25, "list_structures": 25, "find_mod_class": 25, "read_class_source": 25}
 LIVE_ONLY_TOOLS = {"locate_structure", "list_structures", "find_mod_class", "read_class_source"}
+LIVE_ONLY_TOOLS.update({"list_mods", "list_files", "read_file"})
 
 
 def endpoint():

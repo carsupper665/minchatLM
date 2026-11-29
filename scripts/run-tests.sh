@@ -93,6 +93,8 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-server/minechatlm/KnowledgeIndex.java" \
     "$ROOT/src-server/minechatlm/KbExtractor.java" \
     "$ROOT/src-server/minechatlm/KbResources.java" \
+    "$ROOT/src-server/minechatlm/KbFileTools.java" \
+    "$ROOT/tests/minechatlm/KbFileToolsTest.java" \
     "$ROOT/src-server/minechatlm/StreamEvents.java" \
     "$ROOT/src-client/minechatlm/client/ItemNames.java" \
     "$ROOT/src-client/minechatlm/client/BareItemIds.java" \
@@ -133,6 +135,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.UsageTutorialsTest \
     minechatlm.TradeSnapshotTest \
     minechatlm.VanillaKnowledgeTest \
+    minechatlm.KbFileToolsTest \
     minechatlm.TokenizePunctuationReproTest \
     minechatlm.StreamEventsTest
   do
@@ -188,6 +191,7 @@ run() {
 
 run minechatlm.CliParseTest
 run minechatlm.VanillaKnowledgeTest
+run minechatlm.KbFileToolsTest
 run minechatlm.VanillaAssetsTest
 run minechatlm.GrokArgvTest
 run minechatlm.client.WindowsDibTest
