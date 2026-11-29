@@ -46,6 +46,8 @@ public final class CliResident {
         volatile AcpClient acp;
         volatile String sessionId = "";
         volatile long lastUsed = System.currentTimeMillis();
+        /** Last session/update seen during a turn; the turn times out only after timeoutSeconds of silence. */
+        volatile long lastActivity = System.currentTimeMillis();
         volatile boolean busy;
         volatile boolean ended;
         volatile boolean imageOk;
@@ -412,10 +414,11 @@ public final class CliResident {
         params.addProperty("sessionId", slot.sessionId);
         params.add("prompt", blocks);
         try {
+            slot.lastActivity = System.currentTimeMillis();
             AcpClient.Pending turn = acp.send("session/prompt", params);
             JsonObject result;
             try {
-                result = turn.await(timeoutMs());
+                result = awaitWhileActive(turn, slot);
             } catch (java.util.concurrent.TimeoutException te) {
                 // ACP cancellation: ask the agent to stop and keep the process if it does.
                 sendCancel(slot);
@@ -425,7 +428,7 @@ public final class CliResident {
                     turn.abandon();
                     throw te;
                 }
-                throw new SoftFail("AI 在 " + (timeoutMs() / 1000) + " 秒內沒有回完，已取消這一輪（對話仍保留）。");
+                throw new SoftFail("AI 已 " + (timeoutMs() / 1000) + " 秒沒有任何回應（或超過 " + (CliBackend.HARD_CAP_MS / 60_000) + " 分鐘上限），已取消這一輪（對話仍保留）。");
             } catch (AcpClient.RpcException re) {
                 throw new SoftFail(friendly(re));
             }
@@ -556,6 +559,7 @@ public final class CliResident {
                 ? params.getAsJsonObject("update")
                 : params.has("sessionUpdate") ? params : null;
         if (update == null) return;
+        slot.lastActivity = System.currentTimeMillis();
         String kind = update.has("sessionUpdate") ? update.get("sessionUpdate").getAsString() : "";
         StreamEvents.Progress p = slot.progress;
         StringBuilder th = slot.thinking;
@@ -613,6 +617,19 @@ public final class CliResident {
 
     private static CliBackend.Result fail(String msg) {
         return new CliBackend.Result(false, false, 1, "", "", msg, null, 0, false, "", false);
+    }
+
+    /** Waits while the agent keeps sending updates; times out after timeoutMs() of silence or the hard cap. */
+    private static JsonObject awaitWhileActive(AcpClient.Pending turn, Slot slot) throws Exception {
+        long started = System.currentTimeMillis();
+        while (true) {
+            try {
+                return turn.await(1_000);
+            } catch (java.util.concurrent.TimeoutException te) {
+                long now = System.currentTimeMillis();
+                if (now - slot.lastActivity > timeoutMs() || now - started > CliBackend.HARD_CAP_MS) throw te;
+            }
+        }
     }
 
     private static long timeoutMs() {

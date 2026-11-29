@@ -548,7 +548,7 @@ public final class SettingsView {
         int rightBottom = numCell(g, cx + col + 12, rowY, col, "dailyCap", "每日次數上限", field("dailyCap"));
         cy = Math.max(leftBottom, rightBottom);
         rowY = cy;
-        leftBottom = numCell(g, cx, rowY, col, "timeoutSeconds", "逾時（秒）", field("timeoutSeconds"));
+        leftBottom = numCell(g, cx, rowY, col, "timeoutSeconds", "無回應逾時（秒）", field("timeoutSeconds"));
         rightBottom = numCell(g, cx + col + 12, rowY, col, "imagesPerDay", "每日圖片上限", field("imagesPerDay"));
         cy = Math.max(leftBottom, rightBottom);
         rowY = cy;

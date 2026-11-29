@@ -17,6 +17,11 @@ import java.util.concurrent.TimeUnit;
 
 public final class CliBackend {
     private static final ThreadLocal<Integer> TIMEOUT_OVERRIDE = new ThreadLocal<>();
+    /**
+     * timeoutSeconds is an idle limit (no output / no session update), not a total limit: a model that is
+     * still streaming its thinking must not be cut off. This caps the whole turn so it cannot run forever.
+     */
+    static final long HARD_CAP_MS = 15 * 60 * 1000L;
     public static final class Result {
         public final boolean missing;
         public final boolean timedOut;
@@ -68,7 +73,7 @@ public final class CliBackend {
             String combined = (stderr + "\n" + stdout + "\n" + text).trim();
             String lower = combined.toLowerCase(Locale.ROOT);
             if (missing) return "找不到或無法啟動 CLI。";
-            if (timedOut) return "CLI 逾時（" + AiConfig.get().timeoutSeconds + " 秒）。";
+            if (timedOut) return "CLI 已 " + AiConfig.get().timeoutSeconds + " 秒沒有任何輸出（或超過 " + (HARD_CAP_MS / 60_000) + " 分鐘上限），已停止。";
             if (looksLoggedOut(lower)) {
                 return loginHint(backendKind);
             }
@@ -603,7 +608,9 @@ public final class CliBackend {
             StreamEvents.Acc acc = new StreamEvents.Acc();
             // 2.6.3: readers first, then feed stdin on its own thread. Writing a large prompt
             // before anyone drains stdout/stderr could deadlock once both pipes fill up.
+            java.util.concurrent.atomic.AtomicLong lastOutput = new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
             Thread tOut = slurp(process.getInputStream(), outBuf, line -> {
+                lastOutput.set(System.currentTimeMillis());
                 StreamEvents.applyLine(kind, line, acc, progress);
             });
             Thread tErr = slurp(process.getErrorStream(), errBuf, null);
@@ -621,7 +628,12 @@ public final class CliBackend {
             tIn.start();
             int waitSec = TIMEOUT_OVERRIDE.get() != null ? TIMEOUT_OVERRIDE.get()
                     : Math.max(15, AiConfig.get().timeoutSeconds);
-            boolean finished = process.waitFor(waitSec, TimeUnit.SECONDS);
+            long started = System.currentTimeMillis();
+            boolean finished;
+            while (!(finished = process.waitFor(1, TimeUnit.SECONDS))) {
+                long now = System.currentTimeMillis();
+                if (now - lastOutput.get() > waitSec * 1000L || now - started > HARD_CAP_MS) break;
+            }
             if (!finished) {
                 process.destroyForcibly();
                 tOut.join(1000);
