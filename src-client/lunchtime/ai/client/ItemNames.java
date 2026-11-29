@@ -3,11 +3,12 @@ package lunchtime.ai.client;
 import lunchtime.ai.text.ZhConv;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -41,6 +42,11 @@ public final class ItemNames {
     private static final Pattern TAIL_PUNCT = Pattern.compile("[?？!！。．.、,，]+$");
     private static final Pattern ITEM_TAG = Pattern.compile("\\[item:([a-z0-9_./:-]+)]", Pattern.CASE_INSENSITIVE);
 
+    private static final Pattern LEADING_PLEASE = Pattern.compile("(?i)^(?:please|pls|幫我|請問)\\s*");
+    private static final Pattern PLURAL_IES = Pattern.compile("(?<=[a-z])ies\\b");
+    private static final Pattern PLURAL_S = Pattern.compile("(?<=[a-z]{2})s\\b");
+    private static final Pattern SPACES = Pattern.compile("\\s+");
+
     /** Score at or above this is a "strong" name match and beats answer-text tags. */
     public static final int STRONG = 70;
 
@@ -64,11 +70,11 @@ public final class ItemNames {
         String s = question.trim();
         // Repeat so stacked phrases (「請問怎麼做X的配方」) all go.
         for (int n = 0; n < 6; n++) {
-            String next = HOW_TO.matcher(s).replaceAll(" ").replaceAll("\\s+", " ").trim();
+            String next = SPACES.matcher(HOW_TO.matcher(s).replaceAll(" ")).replaceAll(" ").trim();
             if (next.equals(s)) break;
             s = next;
         }
-        s = s.replaceFirst("^(?i)(?:please|pls|幫我|請問)\s*", "").trim();
+        s = LEADING_PLEASE.matcher(s).replaceFirst("").trim();
         Matcher art = ARTICLE.matcher(s);
         if (art.find()) s = s.substring(art.end()).trim();
         s = TAIL_PUNCT.matcher(s).replaceAll("").trim();
@@ -83,21 +89,84 @@ public final class ItemNames {
 
     public static String normalize(String s) {
         if (s == null) return "";
-        String t = s.toLowerCase(Locale.ROOT).replace('\u00a0', ' ').trim();
-        t = t.replaceAll("[\\[\\]【】()（）:：·•]+", " ");
-        t = t.replace('_', ' ');
-        t = t.replace("-", " ");
-        t = t.replaceAll("\\s+", " ").trim();
-        return t;
+        StringBuilder out = new StringBuilder(s.length());
+        boolean space = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (Character.isWhitespace(c) || "\u00a0_-[]【】()（）:：·•".indexOf(c) >= 0) {
+                space = out.length() > 0;
+                continue;
+            }
+            if (space) out.append(' ');
+            out.append(c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c);
+            space = false;
+        }
+        return out.toString();
     }
 
     /** Normalize + traditional-fold + English plural trim, for comparison. */
     public static String fold(String s) {
         String t = ZhConv.fold(normalize(s));
-        // lightweight English plural: cakes -> cake, tomatoes -> tomato (not ss/us)
-        t = t.replaceAll("(?<=[a-z])ies\\b", "y");
-        t = t.replaceAll("(?<=[a-z]{2})s\\b", "");
-        return t.replaceAll("\\s+", " ").trim();
+        // Both English plural endings contain an ASCII lowercase s.
+        if (t.indexOf('s') >= 0) {
+            t = PLURAL_IES.matcher(t).replaceAll("y");
+            t = PLURAL_S.matcher(t).replaceAll("");
+        }
+        return t.contains("  ") ? normalize(t) : t;
+    }
+
+    private static boolean hasAsciiLower(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) >= 'a' && s.charAt(i) <= 'z') return true;
+        }
+        return false;
+    }
+
+    private record Prepared(String folded, String[] tokens, boolean hasAsciiLower, int[] cjkChars,
+                            int[] cjkCounts, int cjkTotal, long latinChars, long otherChars) {}
+    private static final int[] NO_CJK = new int[0];
+
+    private static Prepared prepare(String raw) {
+        return prepareFolded(fold(raw));
+    }
+
+    private static Prepared prepareFolded(String folded) {
+        int[] chars = NO_CJK;
+        int[] counts = null;
+        int count = 0, total = 0;
+        long latin = 0, other = 0;
+        for (int i = 0; i < folded.length(); i++) {
+            char c = folded.charAt(i);
+            if (c <= 255) latin |= 1L << c;
+            else other |= 1L << c;
+            int cp = folded.codePointAt(i);
+            if (!isCjk(cp)) continue;
+            total++;
+            int existing = indexOf(chars, count, cp);
+            if (existing >= 0) {
+                if (counts == null) {
+                    counts = new int[chars.length];
+                    Arrays.fill(counts, 0, count, 1);
+                }
+                counts[existing]++;
+                continue;
+            }
+            if (count == chars.length) {
+                chars = Arrays.copyOf(chars, Math.max(4, count * 2));
+                if (counts != null) counts = Arrays.copyOf(counts, chars.length);
+            }
+            chars[count] = cp;
+            if (counts != null) counts[count] = 1;
+            count++;
+        }
+        return new Prepared(folded, folded.split(" "), hasAsciiLower(folded),
+                count == chars.length ? chars : Arrays.copyOf(chars, count),
+                counts, total, latin, other);
+    }
+
+    private static int indexOf(int[] chars, int count, int cp) {
+        for (int i = 0; i < count; i++) if (chars[i] == cp) return i;
+        return -1;
     }
 
     /**
@@ -106,38 +175,43 @@ public final class ItemNames {
      */
     public static int score(String query, Collection<String> names) {
         if (query == null || query.isBlank() || names == null || names.isEmpty()) return 0;
-        String q = fold(query);
-        if (q.isEmpty()) return 0;
+        Prepared q = prepare(query);
+        if (q.folded.isEmpty()) return 0;
         int best = 0;
         for (String raw : names) {
             if (raw == null || raw.isBlank()) continue;
-            int s = scoreOne(q, fold(raw), raw);
+            int s = scoreOne(q, prepare(raw));
             if (s > best) best = s;
         }
         return best;
     }
 
     static int scoreOne(String qFold, String nFold, String rawName) {
-        if (qFold.isEmpty() || nFold.isEmpty()) return 0;
+        return scoreOne(prepareFolded(qFold), prepareFolded(nFold));
+    }
+
+    private static int scoreOne(Prepared q, Prepared n) {
+        String qFold = q.folded;
+        String nFold = n.folded;
+        // A match needs at least one shared character. Mask collisions only cause extra comparisons.
+        if (((q.latinChars & n.latinChars) | (q.otherChars & n.otherChars)) == 0) return 0;
         if (qFold.equals(nFold)) return 100 + Math.max(0, 40 - qFold.length());
-        String qSp = qFold;
-        String nSp = nFold;
-        if (nSp.startsWith(qSp) || qSp.startsWith(nSp)) {
-            int base = 80 + overlapLen(qSp, nSp);
+        if (nFold.startsWith(qFold) || qFold.startsWith(nFold)) {
+            int base = 80 + overlapLen(qFold, nFold);
             // penalise a much longer name a little
-            return base - Math.max(0, nSp.length() - qSp.length()) / 8;
+            return base - Math.max(0, nFold.length() - qFold.length()) / 8;
         }
-        if (nSp.contains(qSp) && qSp.length() >= 2) {
-            return 60 + overlapLen(qSp, nSp) - Math.max(0, nSp.length() - qSp.length()) / 6;
+        if (nFold.contains(qFold) && qFold.length() >= 2) {
+            return 60 + overlapLen(qFold, nFold) - Math.max(0, nFold.length() - qFold.length()) / 6;
         }
-        if (qSp.contains(nSp) && nSp.length() >= 2) {
-            return 55 + nSp.length();
+        if (qFold.contains(nFold) && nFold.length() >= 2) {
+            return 55 + nFold.length();
         }
         // English token coverage
-        int tok = tokenCoverage(qSp, nSp);
+        int tok = tokenCoverage(q, n);
         if (tok > 0) return tok;
         // CJK character coverage
-        int cjk = charCoverage(qSp, nSp);
+        int cjk = charCoverage(q, n);
         if (cjk > 0) return cjk;
         return 0;
     }
@@ -146,14 +220,16 @@ public final class ItemNames {
         return Math.min(a.length(), b.length());
     }
 
-    private static int tokenCoverage(String q, String n) {
-        String[] qt = q.split(" ");
-        String[] nt = n.split(" ");
-        if (qt.length < 2 && !q.matches(".*[a-z].*")) return 0;
+    private static int tokenCoverage(Prepared q, Prepared n) {
+        String[] qt = q.tokens;
+        String[] nt = n.tokens;
+        if (qt.length < 2 && !q.hasAsciiLower) return 0;
         int qWords = 0, hit = 0;
         for (String t : qt) {
             if (t.length() < 2) continue;
-            if (t.matches("^(of|the|and|a|an|with|in)$")) continue;
+            switch (t) {
+                case "of", "the", "and", "an", "with", "in" -> { continue; }
+            }
             qWords++;
             boolean ok = false;
             for (String u : nt) {
@@ -168,28 +244,131 @@ public final class ItemNames {
     }
 
     /** All query CJK chars present in the name → strong-ish; 盘/盤 style already folded. */
-    private static int charCoverage(String q, String n) {
-        List<Integer> qChars = new ArrayList<>();
-        q.codePoints().forEach(cp -> {
-            if (isCjk(cp)) qChars.add(cp);
-        });
-        if (qChars.size() < 2) return 0;
-        Set<Integer> nSet = new LinkedHashSet<>();
-        n.codePoints().forEach(cp -> { if (isCjk(cp)) nSet.add(cp); });
-        if (nSet.isEmpty()) return 0;
+    private static int charCoverage(Prepared q, Prepared n) {
+        int qCount = q.cjkTotal, nCount = n.cjkChars.length;
+        if (qCount < 2 || nCount == 0) return 0;
         int hit = 0;
-        for (int cp : qChars) if (nSet.contains(cp)) hit++;
-        if (hit == 0) return 0;
-        if (hit == qChars.size()) {
-            // every query char is in the name. Prefer names that are not huge.
-            int extra = Math.max(0, nSet.size() - qChars.size());
-            return 80 + hit * 2 - extra * 3;
+        for (int i = 0; i < q.cjkChars.length; i++) {
+            if (indexOf(n.cjkChars, nCount, q.cjkChars[i]) >= 0) {
+                hit += q.cjkCounts == null ? 1 : q.cjkCounts[i];
+            }
         }
-        if (hit * 3 >= qChars.size() * 2 && hit >= 2) {
-            // ≥ 2/3 of query chars
-            return 45 + hit * 4 - Math.max(0, nSet.size() - hit);
-        }
+        if (hit == qCount) return 80 + hit * 2 - Math.max(0, nCount - qCount) * 3;
+        if (hit >= 2 && hit * 3 >= qCount * 2) return 45 + hit * 4 - Math.max(0, nCount - hit);
         return 0;
+    }
+
+    public static final class Index<T> {
+        public static final class Entry<T> {
+            public final T value;
+            public final String id;
+            private final Prepared[] aliases;
+
+            public Entry(T value, String id, Collection<String> rawAliases) {
+                this.value = value;
+                this.id = id;
+                var folded = new LinkedHashSet<String>();
+                for (String raw : rawAliases) {
+                    String alias = fold(raw);
+                    if (!alias.isEmpty()) folded.add(alias);
+                }
+                var prepared = new ArrayList<Prepared>(folded.size());
+                for (String alias : folded) prepared.add(prepareFolded(alias));
+                aliases = prepared.toArray(Prepared[]::new);
+            }
+        }
+
+        public static final class Hit<T> {
+            public final Entry<T> entry;
+            public final int score;
+
+            private Hit(Entry<T> entry, int score) {
+                this.entry = entry;
+                this.score = score;
+            }
+        }
+
+        private final List<Entry<T>> entries;
+
+        public Index(Collection<Entry<T>> entries) {
+            this.entries = List.copyOf(entries);
+        }
+
+        public Hit<T> bestName(String query) {
+            Prepared q = prepare(query);
+            if (q.folded.isEmpty()) return null;
+            Entry<T> best = null;
+            int bestScore = 0;
+            for (Entry<T> entry : entries) {
+                for (Prepared alias : entry.aliases) {
+                    int score = scoreOne(q, alias);
+                    if (score > bestScore) {
+                        best = entry;
+                        bestScore = score;
+                    }
+                }
+            }
+            return best == null ? null : new Hit<>(best, bestScore);
+        }
+
+        public T resolve(String question, String extra, Function<String, T> byTagId) {
+            String stripped = stripHowTo(question);
+            Hit<T> named = bestName(stripped);
+            if (named == null || named.score < 40) {
+                String norm = normalize(question);
+                if (!norm.equals(stripped)) {
+                    Hit<T> raw = bestName(norm);
+                    if (raw != null && (named == null || raw.score > named.score)) named = raw;
+                }
+            }
+            if (named != null && named.score >= STRONG) return named.entry.value;
+            String tag = firstItemTag(question);
+            T tagged = tag == null ? null : byTagId.apply(tag);
+            if (tagged != null) return tagged;
+            if (named != null && named.score >= 40) return named.entry.value;
+            tag = firstItemTag(extra);
+            return tag == null ? null : byTagId.apply(tag);
+        }
+    }
+
+    public static final class AutoOpenTracker {
+        private int requestId, checkedIndexGen, scannedExtraLen;
+        private String question;
+
+        public void start(int requestId, String question, int checkedIndexGen) {
+            this.requestId = requestId;
+            this.question = question;
+            this.checkedIndexGen = checkedIndexGen;
+            this.scannedExtraLen = 0;
+        }
+
+        public void clear() { start(0, null, -1); }
+        public boolean isActive() { return requestId > 0; }
+        public int requestId() { return requestId; }
+        public String question() { return question; }
+
+        public boolean needsQuestionLookup(int currentIndexGen) {
+            return isActive() && currentIndexGen > 0 && checkedIndexGen != currentIndexGen;
+        }
+
+        public void markQuestionChecked(int currentIndexGen) { checkedIndexGen = currentIndexGen; }
+
+        public String nextExtraTag(String extra) {
+            if (!isActive() || extra == null || extra.isEmpty()) {
+                if (extra != null && extra.isEmpty()) scannedExtraLen = 0;
+                return null;
+            }
+            if (extra.length() < scannedExtraLen) scannedExtraLen = 0;
+            if (extra.length() == scannedExtraLen) return null;
+            int previousLen = scannedExtraLen;
+            Matcher matcher = ITEM_TAG.matcher(extra);
+            matcher.region(Math.max(0, previousLen - 64), extra.length());
+            scannedExtraLen = extra.length();
+            while (matcher.find()) {
+                if (matcher.end() > previousLen) return matcher.group(1);
+            }
+            return null;
+        }
     }
 
     public static boolean isCjk(int cp) {

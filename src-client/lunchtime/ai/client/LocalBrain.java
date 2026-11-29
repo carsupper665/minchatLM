@@ -57,6 +57,7 @@ public final class LocalBrain {
         UUID id = mc.player != null ? mc.player.getUUID() : mc.getUser().getProfileId();
         String name = mc.getUser().getName();
         PEER = new Peer(id == null ? UUID.nameUUIDFromBytes(name.getBytes()) : id, name);
+        ConversationStore.warmAsync(PEER.uuid());
         running = true;
         LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] local brain started root={} backend={} cliPath={}",
                 r, AiConfig.get().backend, AiConfig.get().cliPath);
@@ -73,6 +74,7 @@ public final class LocalBrain {
         kbGeneration++;
         try { SessionStore.save(); } catch (Exception ignored) {}
         AskService.shutdown();
+        ConversationStore.flushDisk();
         KbGateway.stop();
         try { LocalStructures.onBrainStop(); } catch (Throwable ignored) {}
         PEER = null;

@@ -20,6 +20,10 @@ public final class RecipePrompt {
     private RecipePrompt() {}
 
     public static String describe(ItemStack stack) {
+        return describe(stack, null);
+    }
+
+    public static String describe(ItemStack stack, UnifiedRecipeBook existingBook) {
         if (stack == null || stack.isEmpty()) return "";
         StringBuilder sb = new StringBuilder();
         String id = idOf(stack);
@@ -28,12 +32,14 @@ public final class RecipePrompt {
         sb.append("物品：").append(name.isBlank() ? id : name);
         if (!id.isBlank()) sb.append("（").append(id).append("）");
         sb.append('\n');
-        UnifiedRecipeBook book = null;
-        try {
-            RecipeAdapter a = RecipeAdapters.current();
-            if (a != null && a.isReady()) book = a.lookup(stack, false);
-        } catch (Throwable t) {
-            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] recipe prompt lookup failed: {}", t.toString());
+        UnifiedRecipeBook book = existingBook;
+        if (book == null) {
+            try {
+                RecipeAdapter a = RecipeAdapters.current();
+                if (a != null && a.isReady()) book = a.lookup(stack, false);
+            } catch (Throwable t) {
+                LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] recipe prompt lookup failed: {}", t.toString());
+            }
         }
         if (book == null || book.recipes.isEmpty()) {
             sb.append("（客戶端配方簿目前沒有這件物品的配方。）\n");

@@ -17,6 +17,7 @@ public final class ClientState {
         public boolean thinkingOpen;
         public boolean streaming;
         public int requestId;
+        public int answerRevision;
         public String stage = "";
         public boolean sawAnswer;
         public Msg(String role, String text) {
@@ -129,20 +130,50 @@ public final class ClientState {
                 }
                 if (text != null && !text.isBlank()) m.stage = text;
             }
-            case "answer-reset" -> { m.text = ""; m.sawAnswer = false; }
+            case "answer-reset" -> {
+                m.text = "";
+                m.sawAnswer = false;
+                m.answerRevision++;
+            }
             case "answer+" -> { m.text = (m.text == null ? "" : m.text) + (text == null ? "" : text); m.sawAnswer = true; }
             default -> { }
         }
         awaiting = true;
     }
 
+    public static void failReply(int requestId, String errorText) {
+        Msg m = streamingMsg(requestId);
+        if (requestId == 0) {
+            for (int i = history.size() - 1; i >= 0; i--) {
+                Msg candidate = history.get(i);
+                if (candidate.streaming) {
+                    m = candidate;
+                    break;
+                }
+            }
+        }
+        if (m != null) {
+            m.streaming = false;
+            m.thinkingOpen = false;
+        }
+        boolean waiting = awaiting;
+        awaiting = false;
+        lastError = errorText;
+        if (waiting) add("assistant", "**錯誤：** " + errorText);
+    }
+
     public static void finishReply(int requestId, String markdown) {
         Msg m = streamingMsg(requestId);
         if (m == null) {
             m = new Msg("assistant", markdown);
+            m.requestId = requestId;
             history.add(m);
         } else {
-            if (markdown != null && !markdown.isBlank()) { m.text = markdown; m.sawAnswer = true; }
+            if (markdown != null && !markdown.isBlank()) {
+                if (m.text != null && !markdown.startsWith(m.text)) m.answerRevision++;
+                m.text = markdown;
+                m.sawAnswer = true;
+            }
             m.streaming = false;
             m.thinkingOpen = false;
         }

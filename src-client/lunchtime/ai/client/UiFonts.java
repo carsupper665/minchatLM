@@ -56,6 +56,13 @@ public final class UiFonts {
         }
     };
 
+    private static final Map<String, FontMetrics> METRICS = new LinkedHashMap<>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, FontMetrics> eldest) {
+            return size() > 32;
+        }
+    };
+
     private static final Map<String, Integer> WIDTHS = new LinkedHashMap<>(256, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Integer> eldest) {
@@ -163,6 +170,7 @@ public final class UiFonts {
         for (Entry e : new java.util.ArrayList<>(CACHE.values())) e.close();
         CACHE.clear();
         WIDTHS.clear();
+        METRICS.clear();
     }
 
     /** Rebuild glyph bitmaps when GUI scale, window scale, font size or family change. */
@@ -225,7 +233,10 @@ public final class UiFonts {
         return new TextLayout(attributed(text, font).getIterator(), frc());
     }
 
-    public static FontMetrics metrics(Style style, int px) {
+    public static synchronized FontMetrics metrics(Style style, int px) {
+        String key = ClientDisplay.family() + "|" + style + "|" + px;
+        FontMetrics cached = METRICS.get(key);
+        if (cached != null) return cached;
         Font f = awt(style, px);
         BufferedImage dummy = new BufferedImage(2, 2, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = dummy.createGraphics();
@@ -233,6 +244,7 @@ public final class UiFonts {
         g.setFont(f);
         FontMetrics fm = g.getFontMetrics();
         g.dispose();
+        METRICS.put(key, fm);
         return fm;
     }
 

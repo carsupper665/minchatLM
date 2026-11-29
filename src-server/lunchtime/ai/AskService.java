@@ -195,7 +195,7 @@ public final class AskService {
         List<String> imageNames = new ArrayList<>();
         for (Pictures.Saved s : imgs) imageNames.add(s.path.getFileName().toString());
         for (RawImage r : rawList) imageNames.add(rawImageFileName(r));
-        ConversationStore.add(id, "user", q, imageNames);
+        ConversationStore.addAsyncOnMain(id, "user", q, imageNames);
         int ahead = QUEUE.get();
         String thinking = "正在思考：「" + shorten(q, 40) + "」…"
                 + (imageCount == 0 ? "" : "（" + imageCount + " 張圖片）")
@@ -322,7 +322,7 @@ public final class AskService {
         s.resetCliSession();
         try { CliResident.end(player.uuid()); } catch (Exception ignored) {}
         saveLater();
-        ConversationStore.add(player.uuid(), "system", "已重置 CLI session（舊的 " + old + " 不再續用）。", List.of());
+        ConversationStore.addAsyncOnMain(player.uuid(), "system", "已重置 CLI session（舊的 " + old + " 不再續用）。", List.of());
         String msg = "已為你開一個新的 CLI session（舊的 " + old + " 不再續用）。下一次 /ai 會當成新對話。";
         pushStatus(player);
         return msg;

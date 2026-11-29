@@ -69,6 +69,7 @@ public final class ServerEvents {
     @SubscribeEvent
     public static void onLogin(PlayerEvent.PlayerLoggedInEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
+        ConversationStore.warmAsync(player.getUUID());
         MinecraftServer server = player.server;
         if (server == null || server.isDedicatedServer()) return;
         if (!player.hasPermissions(Commands.LEVEL_GAMEMASTERS)) return;
@@ -90,6 +91,7 @@ public final class ServerEvents {
     public static void onStopping(ServerStoppingEvent event) {
         SessionStore.save();
         AskService.shutdown();
+        ConversationStore.flushDisk();
         try { CliResident.shutdown(); } catch (Exception ignored) {}
         KbGateway.stop();
         lunchtime.ai.locate.StructureService.clear();

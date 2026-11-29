@@ -20,17 +20,19 @@ public final class CliResolver {
         public final boolean viaWsl;
         /** First argv for the CLI itself (Linux path or Windows path). */
         public final String invoke;
+        private final boolean regularFile;
 
         Resolved(Path path, boolean viaWsl, String invoke) {
             this.path = path;
             this.viaWsl = viaWsl;
             this.invoke = invoke;
+            this.regularFile = !viaWsl && path != null && Files.isRegularFile(path);
         }
 
         public boolean usable() {
             if (invoke == null || invoke.isBlank()) return false;
             if (viaWsl) return true;
-            return path != null && Files.isRegularFile(path);
+            return regularFile;
         }
 
         @Override

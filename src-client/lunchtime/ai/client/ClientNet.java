@@ -3,6 +3,8 @@ package lunchtime.ai.client;
 import java.util.List;
 import java.nio.charset.StandardCharsets;
 import lunchtime.ai.client.recipe.RecipePrompt;
+import lunchtime.ai.client.recipe.UnifiedRecipeBook;
+import net.minecraft.world.item.ItemStack;
 import lunchtime.ai.net.AiC2S;
 import lunchtime.ai.net.AiChannels;
 import lunchtime.ai.net.AiS2C;
@@ -60,10 +62,17 @@ public final class ClientNet {
     }
 
     public static void sendAsk(String text, List<ClientState.Attachment> images) {
+        boolean howTo = ItemQuery.isHowTo(text);
+        ItemStack resolved = howTo && available() ? ItemQuery.resolve(text, null) : ItemStack.EMPTY;
+        sendAsk(text, images, howTo, resolved, null);
+    }
+
+    public static int sendAsk(String text, List<ClientState.Attachment> images,
+                              boolean howTo, ItemStack resolvedItem, UnifiedRecipeBook existingBook) {
         if (!available()) {
             ClientState.lastError = AiMode.state() == AiMode.State.PROBING
                     ? "正在偵測伺服器 AI，請稍候再送出。" : unavailableText();
-            return;
+            return 0;
         }
         int req = ClientState.nextRequestId++;
         int count = images == null ? 0 : images.size();
@@ -77,16 +86,20 @@ public final class ClientNet {
                     int to = Math.min(data.length, from + AiC2S.MAX_CHUNK);
                     byte[] part = new byte[to - from];
                     System.arraycopy(data, from, part, 0, part.length);
-                    dispatch(AiC2S.chunk(req, slot, i, total, att.mime, part));
+                    if (!dispatch(AiC2S.chunk(req, slot, i, total, att.mime, part))) return 0;
                 }
                 LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] sent image slot={} name={} bytes={} chunks={}",
                         slot, att.name, data.length, total);
             }
         }
-        byte[] recipeCtx = recipeContextBytes(text);
+        byte[] recipeCtx = recipeContextBytes(howTo, resolvedItem, existingBook);
         ClientState.awaiting = true;
         ClientState.add("user", text + (count > 0 ? "\n（附上 " + count + " 張圖片）" : ""));
-        dispatch(new AiC2S(AiC2S.ASK, req, text == null ? "" : text, count, 0, 0, "", recipeCtx));
+        if (!dispatch(new AiC2S(AiC2S.ASK, req, text == null ? "" : text, count, 0, 0, "", recipeCtx))) {
+            ClientState.failReply(req, ClientState.lastError);
+            return 0;
+        }
+        return req;
     }
 
     public static void requestConfig() {
@@ -151,12 +164,7 @@ public final class ClientNet {
                     ClientState.modelsJson = payload.text;
                     ClientState.modelsSeq++;
                 }
-                case AiS2C.ERROR -> {
-                    boolean waiting = ClientState.awaiting;
-                    ClientState.awaiting = false;
-                    ClientState.lastError = payload.text;
-                    if (waiting) ClientState.add("assistant", "**錯誤：** " + payload.text);
-                }
+                case AiS2C.ERROR -> ClientState.failReply(payload.requestId, payload.text);
                 case AiS2C.INFO -> {
                     ClientState.add("system", payload.text);
                     ClientState.noteSessionInfo(payload.text);
@@ -182,12 +190,10 @@ public final class ClientNet {
     }
 
     /** Live EMI/recipe-manager dump for how-to questions, or empty. */
-    private static byte[] recipeContextBytes(String question) {
+    private static byte[] recipeContextBytes(boolean howTo, ItemStack stack, UnifiedRecipeBook existingBook) {
         try {
-            if (!ItemQuery.isHowTo(question)) return new byte[0];
-            var stack = ItemQuery.resolve(question, null);
-            if (stack == null || stack.isEmpty()) return new byte[0];
-            String text = RecipePrompt.describe(stack);
+            if (!howTo || stack == null || stack.isEmpty()) return new byte[0];
+            String text = RecipePrompt.describe(stack, existingBook);
             if (text == null || text.isBlank()) return new byte[0];
             byte[] raw = text.getBytes(StandardCharsets.UTF_8);
             if (raw.length > AiC2S.MAX_CHUNK) {

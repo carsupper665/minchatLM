@@ -4,7 +4,6 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.reflect.TypeToken;
 import java.io.Reader;
-import java.io.Writer;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -18,6 +17,9 @@ public final class SessionStore {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     private static final Type TYPE = new TypeToken<Map<String, PlayerSession>>() {}.getType();
     private static final Map<String, PlayerSession> MAP = new HashMap<>();
+
+    private static final Object DISK_LOCK = new Object();
+    private static long saveSeq, writtenSeq;
 
     private SessionStore() {}
 
@@ -41,14 +43,24 @@ public final class SessionStore {
         }
     }
 
-    public static synchronized void save() {
-        try {
-            Files.createDirectories(path().getParent());
-            try (Writer writer = Files.newBufferedWriter(path(), StandardCharsets.UTF_8)) {
-                GSON.toJson(MAP, writer);
+    public static void save() {
+        String json;
+        Path p;
+        long seq;
+        synchronized (SessionStore.class) {
+            json = GSON.toJson(MAP);
+            p = path();
+            seq = ++saveSeq;
+        }
+        synchronized (DISK_LOCK) {
+            if (seq < writtenSeq) return;
+            try {
+                Files.createDirectories(p.getParent());
+                Files.writeString(p, json, StandardCharsets.UTF_8);
+                writtenSeq = seq;
+            } catch (Exception e) {
+                LunchtimeAi.LOGGER.warn("[lunchtime-ai] sessions save failed: {}", e.toString());
             }
-        } catch (Exception e) {
-            LunchtimeAi.LOGGER.warn("[lunchtime-ai] sessions save failed: {}", e.toString());
         }
     }
 

@@ -7,9 +7,10 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -30,8 +31,11 @@ import net.minecraft.world.item.ItemStack;
  * model's answer when a strong name match already exists.
  */
 public final class ItemQuery {
-    private static String langKey = "";
-    private static final List<Entry> INDEX = new ArrayList<>();
+    private record Snapshot(String langKey, int generation, ItemNames.Index<Item> index) {}
+    private static volatile Snapshot SNAPSHOT;
+    private static final AtomicInteger GEN_SEQ = new AtomicInteger();
+    private static final AtomicBoolean BUILDING = new AtomicBoolean();
+    private static volatile int invalidation;
 
     private ItemQuery() {}
 
@@ -55,90 +59,94 @@ public final class ItemQuery {
         if ((question == null || question.isBlank()) && (extra == null || extra.isBlank())) {
             return ItemStack.EMPTY;
         }
-        ensureIndex();
-        String q = question == null ? "" : question;
-
-        Hit named = bestName(ItemNames.stripHowTo(q));
-        if (named == null || named.score < 40) {
-            // stripped query empty / useless — try the raw question
-            Hit raw = bestName(ItemNames.normalize(q));
-            if (raw != null && (named == null || raw.score > named.score)) named = raw;
+        Snapshot snap = currentSnapshot();
+        if (snap != null) {
+            Item item = snap.index.resolve(question, extra, ItemQuery::fromIdOrNull);
+            return item == null ? ItemStack.EMPTY : new ItemStack(item);
         }
-
-        ItemStack taggedInQuestion = fromId(ItemNames.firstItemTag(q));
-        if (named != null && named.score >= ItemNames.STRONG) {
-            return new ItemStack(named.entry.item);
-        }
-        if (taggedInQuestion != null && !taggedInQuestion.isEmpty()) {
-            return taggedInQuestion;
-        }
-        if (named != null && named.score >= 40) {
-            return new ItemStack(named.entry.item);
-        }
-        // Last resort: a tag in the answer / extra blob. Never if a strong name
-        // match already existed (handled above).
-        ItemStack taggedExtra = fromId(ItemNames.firstItemTag(extra));
-        if (taggedExtra != null && !taggedExtra.isEmpty()) return taggedExtra;
-        return ItemStack.EMPTY;
+        warmAsync();
+        ItemStack tagged = fromId(ItemNames.firstItemTag(question));
+        return tagged.isEmpty() ? fromId(ItemNames.firstItemTag(extra)) : tagged;
     }
 
-    private static Hit bestName(String query) {
-        if (query == null || query.isBlank()) return null;
-        Entry best = null;
-        int bestScore = 0;
-        for (Entry e : INDEX) {
-            int s = ItemNames.score(query, e.names);
-            if (s > bestScore) {
-                bestScore = s;
-                best = e;
-            }
-        }
-        return best == null ? null : new Hit(best, bestScore);
+    private static Snapshot currentSnapshot() {
+        Snapshot snap = SNAPSHOT;
+        return snap != null && snap.langKey.equals(selectedLanguage()) ? snap : null;
     }
 
-    private static void ensureIndex() {
-        String lang = "";
+    private static String selectedLanguage() {
         try {
-            lang = Minecraft.getInstance().getLanguageManager().getSelected();
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.getLanguageManager() != null) {
+                String sel = mc.getLanguageManager().getSelected();
+                return sel == null ? "" : sel;
+            }
         } catch (Throwable ignored) {}
-        if (!INDEX.isEmpty() && lang.equals(langKey)) return;
-        INDEX.clear();
-        langKey = lang;
-        Map<String, Set<String>> langNames = loadLangAliases();
-        try {
-            for (Item item : BuiltInRegistries.ITEM) {
-                ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
-                if (id == null) continue;
-                Entry e = new Entry(item, id.toString(), id.getPath());
-                e.add(id.toString());
-                e.add(id.getPath());
-                e.add(id.getPath().replace('_', ' '));
-                try {
-                    e.add(new ItemStack(item).getHoverName().getString());
-                } catch (Throwable ignored) {}
-                try {
-                    String desc = item.getDescriptionId();
-                    if (desc != null && !desc.isBlank()) {
-                        e.add(I18n.get(desc));
-                        Set<String> extras = langNames.get(desc);
-                        if (extras != null) for (String n : extras) e.add(n);
-                    }
-                } catch (Throwable ignored) {}
-                if (!e.names.isEmpty()) INDEX.add(e);
+        return "";
+    }
+
+    public static int indexGeneration() {
+        Snapshot snap = currentSnapshot();
+        if (snap != null) return snap.generation;
+        warmAsync();
+        return 0;
+    }
+
+    public static void warmAsync() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null) return;
+        String lang = selectedLanguage();
+        Snapshot snap = SNAPSHOT;
+        if (snap != null && snap.langKey.equals(lang)) return;
+        int epoch = invalidation;
+        ResourceManager resources = mc.getResourceManager();
+        if (resources == null) return;
+        if (!BUILDING.compareAndSet(false, true)) return;
+        Thread worker = new Thread(() -> {
+            try {
+                Map<String, Set<String>> langNames = loadLangAliases(resources);
+                var entries = new ArrayList<ItemNames.Index.Entry<Item>>();
+                for (Item item : BuiltInRegistries.ITEM) {
+                    ResourceLocation id = BuiltInRegistries.ITEM.getKey(item);
+                    if (id == null) continue;
+                    Set<String> names = new LinkedHashSet<>();
+                    names.add(id.toString());
+                    names.add(id.getPath());
+                    try {
+                        String desc = item.getDescriptionId();
+                        if (desc != null && !desc.isBlank()) {
+                            names.add(I18n.get(desc));
+                            Set<String> extras = langNames.get(desc);
+                            if (extras != null) names.addAll(extras);
+                        }
+                    } catch (Throwable ignored) {}
+                    entries.add(new ItemNames.Index.Entry<>(item, id.toString(), names));
+                }
+                var index = new ItemNames.Index<>(entries);
+                // Publish between client callbacks so send and tick see a stable generation.
+                mc.execute(() -> finishBuild(lang, epoch, index));
+            } catch (Throwable t) {
+                LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] item index failed: {}", t.toString());
+                mc.execute(() -> finishBuild(lang, epoch, null));
             }
-        } catch (Throwable t) {
-            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] item index failed: {}", t.toString());
+        }, "lunchtime-ai-item-index");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private static synchronized void finishBuild(String lang, int epoch, ItemNames.Index<Item> index) {
+        BUILDING.set(false);
+        if (epoch != invalidation || !lang.equals(selectedLanguage())) {
+            warmAsync();
+        } else if (index != null) {
+            SNAPSHOT = new Snapshot(lang, GEN_SEQ.incrementAndGet(), index);
         }
-        LunchtimeAiClient.LOGGER.info("[lunchtime-ai-client] item index {} entries (lang={})", INDEX.size(), langKey);
     }
 
     /** en_us / zh_tw / zh_cn (plus s2t) from every loaded pack and mod jar. */
-    private static Map<String, Set<String>> loadLangAliases() {
+    private static Map<String, Set<String>> loadLangAliases(ResourceManager rm) {
         Map<String, Set<String>> out = new LinkedHashMap<>();
         try {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc == null) return out;
-            ResourceManager rm = mc.getResourceManager();
             if (rm == null) return out;
             Map<ResourceLocation, Resource> found = rm.listResources("lang", loc -> {
                 String p = loc.getPath();
@@ -174,40 +182,28 @@ public final class ItemQuery {
         out.computeIfAbsent(key, k -> new LinkedHashSet<>()).add(val);
     }
 
+    public static ItemStack fromTagId(String id) {
+        return fromId(id);
+    }
+
     private static ItemStack fromId(String id) {
-        if (id == null || id.isBlank()) return ItemStack.EMPTY;
+        Item item = fromIdOrNull(id);
+        return item == null ? ItemStack.EMPTY : new ItemStack(item);
+    }
+
+    private static Item fromIdOrNull(String id) {
+        if (id == null || id.isBlank()) return null;
         try {
-            ResourceLocation loc = ResourceLocation.parse(id);
-            Item item = BuiltInRegistries.ITEM.get(loc);
-            if (item == null) return ItemStack.EMPTY;
-            return new ItemStack(item);
+            Item item = BuiltInRegistries.ITEM.get(ResourceLocation.parse(id));
+            return item == null || new ItemStack(item).isEmpty() ? null : item;
         } catch (Throwable t) {
-            return ItemStack.EMPTY;
+            return null;
         }
     }
 
     /** Force a rebuild after a language / pack change. */
-    public static void invalidate() {
-        INDEX.clear();
-        langKey = "";
-    }
-
-    private static final class Hit {
-        final Entry entry;
-        final int score;
-        Hit(Entry entry, int score) { this.entry = entry; this.score = score; }
-    }
-
-    private static final class Entry {
-        final Item item;
-        final Set<String> names = new LinkedHashSet<>();
-        Entry(Item item, String id, String path) {
-            this.item = item;
-            add(id);
-            add(path);
-        }
-        void add(String n) {
-            if (n != null && !n.isBlank()) names.add(n);
-        }
+    public static synchronized void invalidate() {
+        invalidation++;
+        SNAPSHOT = null;
     }
 }

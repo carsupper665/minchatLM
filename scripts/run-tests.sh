@@ -9,7 +9,7 @@ if [ "${1:-}" = "--pure" ]; then PURE=1; fi
 
 # Reuse compile.sh to produce classes + populate the same environment.
 # If the jar is already built, still require testenv for the classpath.
-if [ ! -d "$LUNCHTIME_OUT/lunchtime" ]; then
+if [ "$PURE" != 1 ] && [ ! -d "$LUNCHTIME_OUT/lunchtime" ]; then
   "$ROOT/compile.sh"
 fi
 
@@ -86,12 +86,14 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/lunchtime/ai/McpScriptSyncTest.java" \
     "$ROOT/tests/lunchtime/ai/ImageFitSelfTest.java" \
     "$ROOT/tests/lunchtime/ai/client/ItemNamesTest.java" \
+    "$ROOT/tests/lunchtime/ai/client/SendLagReproTest.java" \
     "$ROOT/tests/lunchtime/ai/client/SlashCommandsTest.java" \
     "$ROOT/tests/lunchtime/ai/client/WindowsDibTest.java"
   export LUNCHTIME_ROOT="$ROOT"
   for c in \
     lunchtime.ai.text.ZhConvTest \
     lunchtime.ai.client.ItemNamesTest \
+    lunchtime.ai.client.SendLagReproTest \
     lunchtime.ai.client.SlashCommandsTest \
     lunchtime.ai.client.WindowsDibTest \
     lunchtime.ai.McpScriptSyncTest \
@@ -159,6 +161,7 @@ run lunchtime.ai.CliInvokeTest
 run lunchtime.ai.ImageFitTest
 run lunchtime.ai.CliResidentTest
 run lunchtime.ai.client.ItemNamesTest
+run lunchtime.ai.client.SendLagReproTest
 run lunchtime.ai.client.SlashCommandsTest
 # 新增行為保護測試（對應 docs/tickets/T-01 ~ T-08）
 run lunchtime.ai.text.ZhConvTest

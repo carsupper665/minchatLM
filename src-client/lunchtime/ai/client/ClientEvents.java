@@ -39,6 +39,9 @@ public final class ClientEvents {
     }
 
     public static void onLoggingIn(ClientPlayerNetworkEvent.LoggingIn event) {
+        try { ItemQuery.warmAsync(); } catch (Throwable t) {
+            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] item index warmup failed: {}", t.toString());
+        }
         try { AiMode.onLogin(); } catch (Throwable t) {
             LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] mode detection failed: {}", t.toString());
         }
@@ -51,6 +54,12 @@ public final class ClientEvents {
     }
 
     public static void onRecipes(RecipesUpdatedEvent event) {
+        try {
+            ItemQuery.invalidate();
+            ItemQuery.warmAsync();
+        } catch (Throwable t) {
+            LunchtimeAiClient.LOGGER.warn("[lunchtime-ai-client] item index refresh failed: {}", t.toString());
+        }
         try {
             ClientRecipes.capture(event.getRecipeManager());
             LocalBrain.onRecipesUpdated();

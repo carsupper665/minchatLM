@@ -58,7 +58,8 @@ public class AdvisorScreen extends Screen {
     private int dividerX, dividerW, dividerH, tabY, tabH;
     private long resizeCursor;
     private boolean resizeCursorOn;
-    private String pendingHowTo = "";
+    private final ItemNames.AutoOpenTracker autoOpen = new ItemNames.AutoOpenTracker();
+    private int autoOpenAnswerRevision;
 
     private int px, py, pw, ph;
     private int bodyX, bodyY, bodyW, bodyH;
@@ -67,6 +68,7 @@ public class AdvisorScreen extends Screen {
     /** Header tab id captured on mouse down so the first click always registers on release. */
     private int pressedTab = HIT_NONE;
 
+    private final java.util.IdentityHashMap<ClientState.Msg, Bubble> bubbleCache = new java.util.IdentityHashMap<>();
     private final List<Bubble> bubbles = new ArrayList<>();
     private String laidHash = "";
     private final Map<String, UiDraw.Tex> thumbs = new HashMap<>();
@@ -90,7 +92,33 @@ public class AdvisorScreen extends Screen {
         int contentX, contentY, contentW;
         int thinkHeaderY, thinkH, thinkX, thinkW;
         int metaRowH, avatarSize;
-        boolean user;
+        final boolean user;
+        String laidText, laidThink, laidStage, laidFontEnv;
+        boolean laidThinkOpen, laidStreaming, laidSawAnswer;
+        int laidBodyW, laidImgVer;
+        List<String> thinkingLines = List.of();
+
+        boolean matches(int bodyW, String fontEnv, int imgVer) {
+            return bodyW == laidBodyW && fontEnv.equals(laidFontEnv) && imgVer == laidImgVer
+                    && java.util.Objects.equals(msg.text, laidText)
+                    && java.util.Objects.equals(msg.thinking, laidThink)
+                    && java.util.Objects.equals(msg.stage, laidStage)
+                    && msg.thinkingOpen == laidThinkOpen && msg.streaming == laidStreaming
+                    && msg.sawAnswer == laidSawAnswer;
+        }
+
+        void rememberLayout(int bodyW, String fontEnv, int imgVer) {
+            laidBodyW = bodyW;
+            laidFontEnv = fontEnv;
+            laidImgVer = imgVer;
+            laidText = msg.text;
+            laidThink = msg.thinking;
+            laidStage = msg.stage;
+            laidThinkOpen = msg.thinkingOpen;
+            laidStreaming = msg.streaming;
+            laidSawAnswer = msg.sawAnswer;
+        }
+
         Bubble(ClientState.Msg msg) {
             this.msg = msg;
             this.view = new MarkdownView();
@@ -343,58 +371,70 @@ public class AdvisorScreen extends Screen {
 
     private void relayout(boolean force) {
         layoutChrome();
+        String fontEnv = UiPx.scale() + "|" + ClientDisplay.windowScale() + "|"
+                + ClientDisplay.get().fontSize + "|" + ClientDisplay.family();
+        int imgVer = HttpImages.version();
         String hash = tab + "|" + ClientState.history.size() + "|"
                 + ClientState.history.stream().mapToInt(m -> (m.text == null ? 0 : m.text.hashCode())
                         + 31 * (m.thinking == null ? 0 : m.thinking.hashCode())
                         + (m.thinkingOpen ? 17 : 0)
-                        + (m.streaming ? 13 : 0)).sum()
+                        + (m.streaming ? 13 : 0) + (m.sawAnswer ? 19 : 0)
+                        + 31 * java.util.Objects.hashCode(m.stage) + System.identityHashCode(m)).sum()
                 + "|" + ClientState.statusJson.hashCode()
                 + "|" + ClientState.awaiting
                 + "|" + ClientState.attachments.size()
                 + "|" + bodyW + "|" + bodyH + "|" + recipes.isOpen()
-                + "|" + ClientDisplay.windowScale() + "|" + ClientDisplay.get().fontSize
+                + "|" + fontEnv
                 + "|" + confirmClear + "|" + ClientState.canUndoClear()
-                + "|" + ClientDisplay.family() + "|" + ClientDisplay.recipePanelGuiW()
-                + "|" + HttpImages.version();
+                + "|" + ClientDisplay.recipePanelGuiW()
+                + "|" + imgVer;
         if (!force && hash.equals(laidHash)) {
             pinIfSticky();
             return;
         }
         laidHash = hash;
         bubbles.clear();
+        bubbleCache.keySet().retainAll(ClientState.history);
         if (tab == 0) {
             int y = 8;
             for (ClientState.Msg m : ClientState.history) {
-                Bubble b = new Bubble(m);
+                Bubble b = bubbleCache.computeIfAbsent(m, Bubble::new);
                 boolean user = b.user;
-                int metaPx = UiTheme.META;
-                int metaLh = UiFonts.lineHeight(UiFonts.Style.REGULAR, metaPx);
-                b.avatarSize = user ? 0 : Math.max(26, metaLh + 8);
-                b.metaRowH = Math.max(b.avatarSize, metaLh) + 8;
-                int maxBubble = Math.min(bodyW - b.avatarSize - 16, (int) (bodyW * (user ? 0.72 : 0.82)));
                 int padX = 14, padY = 10;
-                int inner = maxBubble - padX * 2;
-                boolean pendingAnswer = !user && m.streaming && !m.sawAnswer;
-                b.view.layout(pendingAnswer || m.text == null ? "" : m.text, inner);
-                int cw = inner;
-                int ch = pendingAnswer
-                        ? UiFonts.lineHeight(UiFonts.Style.REGULAR, UiTheme.BODY)
-                        : b.view.height();
-                b.contentW = cw;
-                b.thinkH = 0;
-                b.thinkHeaderY = 0;
-                int thinkHeadH = Math.max(16, metaLh + 4);
-                if (!user && ((m.thinking != null && !m.thinking.isBlank()) || m.streaming)) {
-                    b.thinkH = thinkHeadH;
-                    String body = thinkBody(m);
-                    if (m.thinkingOpen) {
-                        if (!body.isBlank()) b.thinkH += wrapHeight(body, inner, metaPx) + 4;
-                    } else if (!body.isBlank()) {
-                        b.thinkH += thinkHeadH;
+                if (!b.matches(bodyW, fontEnv, imgVer)) {
+                    int metaPx = UiTheme.META;
+                    int metaLh = UiFonts.lineHeight(UiFonts.Style.REGULAR, metaPx);
+                    b.avatarSize = user ? 0 : Math.max(26, metaLh + 8);
+                    b.metaRowH = Math.max(b.avatarSize, metaLh) + 8;
+                    int maxBubble = Math.min(bodyW - b.avatarSize - 16, (int) (bodyW * (user ? 0.72 : 0.82)));
+                    int inner = maxBubble - padX * 2;
+                    boolean pendingAnswer = !user && m.streaming && !m.sawAnswer;
+                    b.view.layout(pendingAnswer || m.text == null ? "" : m.text, inner);
+                    int cw = inner;
+                    int ch = pendingAnswer
+                            ? UiFonts.lineHeight(UiFonts.Style.REGULAR, UiTheme.BODY)
+                            : b.view.height();
+                    b.contentW = cw;
+                    b.thinkW = cw;
+                    b.thinkH = 0;
+                    b.thinkingLines = List.of();
+                    int thinkHeadH = Math.max(16, metaLh + 4);
+                    if (!user && ((m.thinking != null && !m.thinking.isBlank()) || m.streaming)) {
+                        b.thinkH = thinkHeadH;
+                        String body = thinkBody(m);
+                        if (m.thinkingOpen) {
+                            if (!body.isBlank()) {
+                                b.thinkingLines = wrapLines(body, inner, metaPx);
+                                b.thinkH += Math.max(1, b.thinkingLines.size()) * (metaLh + 1) + 4;
+                            }
+                        } else if (!body.isBlank()) {
+                            b.thinkH += thinkHeadH;
+                        }
                     }
+                    b.bubbleW = cw + padX * 2;
+                    b.bubbleH = b.thinkH + ch + padY * 2;
+                    b.rememberLayout(bodyW, fontEnv, imgVer);
                 }
-                b.bubbleW = cw + padX * 2;
-                b.bubbleH = b.thinkH + ch + padY * 2;
                 if (user) {
                     b.bubbleX = bodyX + bodyW - b.bubbleW;
                 } else {
@@ -402,7 +442,6 @@ public class AdvisorScreen extends Screen {
                 }
                 b.bubbleY = y + b.metaRowH;
                 b.thinkX = b.bubbleX + padX;
-                b.thinkW = cw;
                 b.thinkHeaderY = b.bubbleY + padY;
                 b.contentX = b.bubbleX + padX;
                 b.contentY = b.bubbleY + padY + b.thinkH;
@@ -584,14 +623,22 @@ public class AdvisorScreen extends Screen {
                 }
                 UiFonts.draw(g, head, b.thinkX, hy, UiFonts.Style.REGULAR, metaPx,
                         open ? UiTheme.ACCENT : UiTheme.TEXT_MUTED);
-                String body = thinkBody(b.msg);
                 if (open) {
-                    if (!body.isBlank()) {
-                        drawWrapped(g, body, b.thinkX, hy + thinkHeadH, b.thinkW, metaPx, UiTheme.TEXT_DIM);
+                    int lh = UiFonts.lineHeight(UiFonts.Style.REGULAR, metaPx) + 1;
+                    int startY = hy + thinkHeadH;
+                    int first = Math.max(0, (bodyY - startY) / lh - 1);
+                    for (int i = first; i < b.thinkingLines.size(); i++) {
+                        int lineY = startY + i * lh;
+                        if (lineY > bodyY + bodyH) break;
+                        UiFonts.draw(g, b.thinkingLines.get(i), b.thinkX, lineY,
+                                UiFonts.Style.REGULAR, metaPx, UiTheme.TEXT_DIM);
                     }
-                } else if (!body.isBlank()) {
-                    String preview = ellipsize(lastThinkLine(body), b.thinkW, metaPx);
-                    UiFonts.draw(g, preview, b.thinkX, hy + thinkHeadH, UiFonts.Style.REGULAR, metaPx, UiTheme.TEXT_DIM);
+                } else {
+                    String body = thinkBody(b.msg);
+                    if (!body.isBlank()) {
+                        String preview = ellipsize(lastThinkLine(body), b.thinkW, metaPx);
+                        UiFonts.draw(g, preview, b.thinkX, hy + thinkHeadH, UiFonts.Style.REGULAR, metaPx, UiTheme.TEXT_DIM);
+                    }
                 }
             }
             int originY = bodyY + b.contentY - scroll;
@@ -1448,12 +1495,15 @@ public class AdvisorScreen extends Screen {
             composerBox.setCursorPosition(0);
         }
         setImeFocus(true);
-        if (ItemQuery.isHowTo(q)) {
-            pendingHowTo = q;
-            autoOpenRecipes(q, null);
-        }
-        ClientNet.sendAsk(q, imgs);
-        toast("已送出。", 1200);
+        autoOpen.clear();
+        autoOpenAnswerRevision = 0;
+        boolean howTo = ItemQuery.isHowTo(q);
+        int idxGen = howTo ? ItemQuery.indexGeneration() : 0;
+        ItemStack resolved = howTo ? ItemQuery.resolve(q, null) : ItemStack.EMPTY;
+        if (!resolved.isEmpty()) recipes.open(resolved, false);
+        int reqId = ClientNet.sendAsk(q, imgs, howTo, resolved, resolved.isEmpty() ? null : recipes.currentBook());
+        if (howTo && resolved.isEmpty() && reqId > 0) autoOpen.start(reqId, q, idxGen > 0 ? idxGen : -1);
+        if (reqId > 0) toast("已送出。", 1200);
         stickToBottom = true;
         relayout(true);
         scroll = maxScroll;
@@ -1643,34 +1693,37 @@ public class AdvisorScreen extends Screen {
         relayout(true);
     }
 
-    private void autoOpenRecipes(String question, String extra) {
-        if ((question == null || question.isBlank()) && (extra == null || extra.isBlank())) return;
-        try {
-            ItemStack st = ItemQuery.resolve(question, extra);
-            if (st != null && !st.isEmpty()) {
-                recipes.open(st, false);
-                pendingHowTo = "";
-            }
-        } catch (Throwable ignored) {}
-    }
-
     private void retryAutoOpenRecipes() {
-        if (pendingHowTo == null || pendingHowTo.isBlank()) return;
-        String extra = "";
-        if (!ClientState.history.isEmpty()) {
-            ClientState.Msg last = ClientState.history.get(ClientState.history.size() - 1);
-            if (last != null && "assistant".equals(last.role) && last.text != null) extra = last.text;
+        if (!autoOpen.isActive()) return;
+        ClientState.Msg msg = null;
+        for (int i = ClientState.history.size() - 1; i >= 0; i--) {
+            ClientState.Msg candidate = ClientState.history.get(i);
+            if (candidate.requestId == autoOpen.requestId()) {
+                msg = candidate;
+                break;
+            }
         }
-        boolean streaming = false;
-        if (!ClientState.history.isEmpty()) {
-            ClientState.Msg last = ClientState.history.get(ClientState.history.size() - 1);
-            streaming = last != null && last.streaming;
+        ItemStack resolved = ItemStack.EMPTY;
+        int gen = ItemQuery.indexGeneration();
+        if (autoOpen.needsQuestionLookup(gen)) {
+            resolved = ItemQuery.resolve(autoOpen.question(), null);
+            autoOpen.markQuestionChecked(gen);
         }
-        autoOpenRecipes(pendingHowTo, extra);
-        if (!ClientState.awaiting && !streaming && pendingHowTo != null && !pendingHowTo.isBlank()) {
-            // One last resolve pass already ran; stop if the item is still unknown.
-            pendingHowTo = "";
+        if (resolved.isEmpty()) {
+            if (msg != null && msg.answerRevision != autoOpenAnswerRevision) {
+                autoOpen.nextExtraTag("");
+                autoOpenAnswerRevision = msg.answerRevision;
+            }
+            String tag = autoOpen.nextExtraTag(msg == null ? null : msg.text);
+            if (tag != null) resolved = ItemQuery.fromTagId(tag);
         }
+        if (!resolved.isEmpty()) {
+            recipes.open(resolved, false);
+            autoOpen.clear();
+            relayout(true);
+            return;
+        }
+        if (!ClientState.awaiting && (msg == null || !msg.streaming)) autoOpen.clear();
     }
 
     private static String lastThinkLine(String body) {
@@ -1702,22 +1755,8 @@ public class AdvisorScreen extends Screen {
         return t;
     }
 
-    private static int wrapHeight(String text, int maxW, int px) {
-        int lines = Math.max(1, wrapLines(text, maxW, px).size());
-        return lines * (UiFonts.lineHeight(UiFonts.Style.REGULAR, px) + 1);
-    }
-
     private static java.util.List<String> wrapLines(String text, int maxW, int px) {
         return UiFonts.wrapLines(text, UiFonts.Style.REGULAR, px, maxW);
-    }
-
-    private static void drawWrapped(GuiGraphics g, String text, int x, int y, int maxW, int px, int argb) {
-        int lh = UiFonts.lineHeight(UiFonts.Style.REGULAR, px) + 1;
-        int yy = y;
-        for (String line : wrapLines(text, maxW, px)) {
-            UiFonts.draw(g, line, x, yy, UiFonts.Style.REGULAR, px, argb);
-            yy += lh;
-        }
     }
 
     private void toast(String msg, long ms) {

@@ -22,6 +22,11 @@ public final class RecipePanel {
     private boolean open;
     private RecipeAdapter adapter;
     private UnifiedRecipeBook book;
+    private UnifiedRecipeBook lastBook;
+    private int lastX, lastY, lastW, lastH, lastCat, lastPage;
+    private double lastScale;
+    private boolean lastFallback;
+    private boolean layoutValid;
     private ItemStack focus = ItemStack.EMPTY;
     private boolean usages;
     private boolean forceFallback;
@@ -72,9 +77,13 @@ public final class RecipePanel {
 
     public boolean isOpen() { return open; }
 
+    public UnifiedRecipeBook currentBook() { return open ? book : null; }
+
     public void close() {
+        layoutValid = false;
         open = false;
         book = null;
+        lastBook = null;
         cards.clear();
         pages.clear();
         viewCache.clear();
@@ -88,6 +97,7 @@ public final class RecipePanel {
     }
 
     public boolean open(ItemStack stack, boolean usages, boolean forceFallback) {
+        layoutValid = false;
         hoverStack = null;
         hoverTip = "";
         hoverItem = ItemStack.EMPTY;
@@ -195,6 +205,10 @@ public final class RecipePanel {
         this.x = x; this.y = y; this.w = w; this.h = h;
         double s = UiPx.scale();
         if (s <= 0) s = 1;
+        if (layoutValid && book == lastBook && x == lastX && y == lastY && w == lastW && h == lastH
+                && catIndex == lastCat && pageIndex == lastPage && forceFallback == lastFallback && s == lastScale) {
+            return;
+        }
         gx = (int) Math.floor(x / s);
         gy = (int) Math.floor(y / s);
         gw = Math.max(1, (int) Math.floor(w / s));
@@ -214,6 +228,16 @@ public final class RecipePanel {
         closeX = panelX + panelW + 1;
         closeY = panelY - 18;
         rebuildPages();
+        lastBook = book;
+        lastX = x;
+        lastY = y;
+        lastW = w;
+        lastH = h;
+        lastCat = catIndex;
+        lastPage = pageIndex;
+        lastFallback = forceFallback;
+        lastScale = s;
+        layoutValid = true;
     }
 
     public void tick() {
@@ -588,7 +612,8 @@ public final class RecipePanel {
                     catIndex = i;
                     pageIndex = 0;
                     tabPage = i / Math.max(1, tabPageSize);
-                    rebuildPages();
+                    layoutValid = false;
+                    layout(x, y, w, h);
                     return true;
                 }
                 off++;
@@ -683,14 +708,16 @@ public final class RecipePanel {
         catIndex = Math.floorMod(catIndex + delta, book.categories.size());
         pageIndex = 0;
         tabPage = catIndex / Math.max(1, tabPageSize);
-        rebuildPages();
+        layoutValid = false;
+        layout(x, y, w, h);
     }
 
     private void shiftPage(int delta) {
         int n = pageCount();
         if (n <= 0) return;
         pageIndex = Math.floorMod(pageIndex + delta, n);
-        rebuildPages();
+        layoutValid = false;
+        layout(x, y, w, h);
     }
 
     private void rebuildPages() {
@@ -704,7 +731,7 @@ public final class RecipePanel {
         for (int i = 0; i < list.size(); i++) {
             // EMI RecipeTab.bakePages uses RecipeDisplay.getHeight() == displayHeight
             // (no card padding) and fits the next recipe whenever it still goes in.
-            int rh = recHeight(list.get(i), bind(list.get(i)));
+            int rh = recHeight(list.get(i), viewCache.get(list.get(i)));
             if (!cur.isEmpty() && hAcc + rh > space) {
                 pages.add(cur);
                 cur = new ArrayList<>();
