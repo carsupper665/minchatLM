@@ -10,13 +10,13 @@ import java.util.List;
  * T-03 / REV-04：lunchtime-kb-mcp 腳本單一來源一致性檢查（純 JDK）。
  *
  * <p>過渡期兩份檔案並存時，兩者必須位元組完全相同；整併成單一來源後（刪除其一），
- * 至少要有一份存在，且包含全部 8 個 MCP 工具定義。
+ * 至少要有一份存在，且包含全部 9 個 MCP 工具定義。
  * 專案根目錄：環境變數 LUNCHTIME_ROOT，否則取 LUNCHTIME_SCRIPTS 的上一層，否則為目前工作目錄。
  */
 public final class McpScriptSyncTest {
     private static int fails = 0;
     static final List<String> TOOLS = List.of("search_items", "get_item", "get_recipe", "get_usage",
-            "search_docs", "get_doc", "locate_structure", "list_structures");
+            "search_docs", "get_doc", "locate_structure", "list_structures", "inspect_block");
 
     public static void main(String[] args) throws Exception {
         Path root = root();

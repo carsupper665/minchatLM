@@ -204,6 +204,7 @@ public final class CliResident {
         List<String> argv = new ArrayList<>();
         argv.add(cli == null ? "" : cli.invoke);
         if ("claude".equals(kind)) {
+            CliWebSearch.addOptions(argv, "claude", false);
             argv.add("acp");
             return argv;
         }

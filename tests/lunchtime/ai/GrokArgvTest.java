@@ -38,6 +38,7 @@ public final class GrokArgvTest {
             Files.writeString(prompt, "請看圖 font 22", StandardCharsets.UTF_8);
             Pictures.Saved saved = new Pictures.Saved(img, "image/png", 22, 64, 128);
             List<String> cmd = CliBackend.buildGrokAsk(grok, prompt, null, List.of(saved), true);
+            ok("grok web search enabled", !cmd.contains("--disable-web-search"));
             ok("uses --prompt-file", cmd.contains("--prompt-file"));
             ok("no --prompt-json", !cmd.contains("--prompt-json"));
             ok("has --image", cmd.contains("--image"));
@@ -56,6 +57,7 @@ public final class GrokArgvTest {
             List<String> codex = CliBackend.buildCodex(
                     new CliResolver.Resolved(Path.of("/usr/bin/codex"), false, "/usr/bin/codex"),
                     "請看圖", null, List.of(saved));
+            ok("codex global web search", codex.indexOf("--search") > 0 && codex.indexOf("--search") < codex.indexOf("exec"));
             ok("codex -i", codex.contains("-i"));
             ok("codex image path", codex.contains(img.toAbsolutePath().normalize().toString()));
             ok("codex no 22", !codex.contains("22"));
@@ -63,6 +65,8 @@ public final class GrokArgvTest {
             List<String> claude = CliBackend.buildClaude(
                     new CliResolver.Resolved(Path.of("/usr/bin/claude"), false, "/usr/bin/claude"),
                     "請看圖", null, List.of(saved), Path.of("/tmp"));
+            ok("claude web and image tools", claude.contains("--allowedTools=WebSearch,WebFetch,Read"));
+            ok("claude resident web tools", CliResident.argv("claude", grok).contains("--allowedTools=WebSearch,WebFetch"));
             ok("claude add-dir", claude.contains("--add-dir"));
             ok("claude no image flag", !claude.contains("-i") && !claude.contains("--image"));
             ok("claude no 22", !claude.contains("22"));
