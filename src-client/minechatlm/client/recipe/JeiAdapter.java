@@ -33,6 +33,22 @@ public final class JeiAdapter implements RecipeAdapter {
     @Override public String viewerVersion() { return RecipeAdapters.modVersion("jei"); }
 
     @Override
+    public ItemStack hoveredStack(double mx, double my) {
+        IJeiRuntime rt = JeiPluginBridge.runtime;
+        if (rt == null) return ItemStack.EMPTY;
+        var gui = rt.getGuiRuntime();
+        var list = gui.getIngredientListOverlay();
+        if (list.hasKeyboardFocus()) return null;
+        return list.getIngredientUnderMouse().flatMap(ITypedIngredient::getItemStack)
+                .or(() -> gui.getBookmarkOverlay().getIngredientUnderMouse().flatMap(ITypedIngredient::getItemStack))
+                .or(() -> {
+                    var recipes = gui.getRecipesGui();
+                    return recipes.isOpen() ? recipes.getIngredientUnderMouse(VanillaTypes.ITEM_STACK) : Optional.empty();
+                })
+                .orElse(ItemStack.EMPTY);
+    }
+
+    @Override
     public boolean isReady() {
         return JeiPluginBridge.runtime != null;
     }

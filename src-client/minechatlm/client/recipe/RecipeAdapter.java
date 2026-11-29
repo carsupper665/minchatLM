@@ -12,6 +12,9 @@ public interface RecipeAdapter {
     NativeRecipeView nativeView(UnifiedRecipeBook.UnifiedRecipe recipe);
     void openInViewer(ItemStack stack, boolean usages);
 
+    /** At GUI-scaled coordinates: EMPTY for no item, or null while the viewer's search field has focus. */
+    default ItemStack hoveredStack(double mx, double my) { return ItemStack.EMPTY; }
+
     /**
      * EMI default-recipe (heart) state for this recipe: 0 empty, 1 partial, 2 full.
      * Adapters that have no equivalent may leave this at 0.

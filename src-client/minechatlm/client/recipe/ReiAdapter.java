@@ -5,10 +5,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import me.shedaniel.math.Rectangle;
+import me.shedaniel.rei.api.client.REIRuntime;
+import me.shedaniel.rei.api.client.gui.screen.DisplayScreen;
 import me.shedaniel.rei.api.client.gui.widgets.Slot;
 import me.shedaniel.rei.api.client.gui.widgets.Widget;
+import me.shedaniel.rei.api.client.gui.widgets.Widgets;
+import me.shedaniel.rei.api.client.overlay.OverlayListWidget;
 import me.shedaniel.rei.api.client.registry.category.CategoryRegistry;
 import me.shedaniel.rei.api.client.registry.display.DisplayCategory;
+import me.shedaniel.rei.api.client.registry.screen.ScreenRegistry;
 import me.shedaniel.rei.api.client.view.ViewSearchBuilder;
 import me.shedaniel.rei.api.common.category.CategoryIdentifier;
 import me.shedaniel.rei.api.common.display.Display;
@@ -17,6 +22,7 @@ import me.shedaniel.rei.api.common.entry.EntryStack;
 import me.shedaniel.rei.api.common.entry.type.VanillaEntryTypes;
 import me.shedaniel.rei.api.common.util.EntryStacks;
 import me.shedaniel.rei.impl.display.DisplaySpec;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
@@ -27,6 +33,27 @@ public final class ReiAdapter implements RecipeAdapter {
 
     @Override public String viewerId() { return "rei"; }
     @Override public String viewerVersion() { return RecipeAdapters.modVersion("roughlyenoughitems"); }
+
+    @Override
+    public ItemStack hoveredStack(double mx, double my) {
+        var runtime = REIRuntime.getInstance();
+        var screen = Minecraft.getInstance().screen;
+        var overlay = runtime.getOverlay().orElse(null);
+        if (overlay != null && runtime.isOverlayVisible() && ScreenRegistry.getInstance().getDeciders(screen)
+                .stream().anyMatch(decider -> decider.getRendererProvider() != null)) {
+            if (runtime.getSearchTextField().isFocused()) return null;
+            var entry = overlay.getFavoritesList().map(OverlayListWidget::getFocusedStack)
+                    .filter(stack -> !stack.isEmpty()).orElseGet(() -> overlay.getEntryList().getFocusedStack());
+            if (entry.getType() == VanillaEntryTypes.ITEM) return entry.castValue();
+        }
+        if (screen instanceof DisplayScreen) {
+            for (Slot slot : Widgets.<Slot>walk(screen.children(), widget -> widget instanceof Slot)) {
+                var entry = slot.getCurrentEntry();
+                if (slot.containsMouse(mx, my) && entry.getType() == VanillaEntryTypes.ITEM) return entry.castValue();
+            }
+        }
+        return ItemStack.EMPTY;
+    }
 
     @Override
     public boolean isReady() {

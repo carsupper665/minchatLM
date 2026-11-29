@@ -23,6 +23,7 @@ import dev.emi.emi.api.widget.Widget;
 import dev.emi.emi.api.widget.WidgetHolder;
 import dev.emi.emi.bom.BoM;
 import dev.emi.emi.registry.EmiRecipes;
+import dev.emi.emi.screen.RecipeScreen;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
@@ -49,6 +50,24 @@ public final class EmiAdapter implements RecipeAdapter {
 
     @Override public String viewerId() { return "emi"; }
     @Override public String viewerVersion() { return RecipeAdapters.modVersion("emi"); }
+
+    @Override
+    public ItemStack hoveredStack(double mx, double my) {
+        if (EmiApi.isSearchFocused()) return null;
+        EmiIngredient ingredient = EmiApi.getHoveredStack((int) mx, (int) my, false).getStack();
+        if (ingredient.isEmpty() && Minecraft.getInstance().screen instanceof RecipeScreen recipes) {
+            ingredient = recipes.getHoveredStack();
+        }
+        while (ingredient instanceof ListEmiIngredient list) {
+            var alternatives = list.getIngredients();
+            if (alternatives.isEmpty()) return ItemStack.EMPTY;
+            // Match EMI's one-second cycle for recipe slots with alternative ingredients.
+            int index = (int) (System.currentTimeMillis() / 1000 % alternatives.size());
+            ingredient = alternatives.get(index);
+        }
+        return ingredient.getEmiStacks().stream().map(EmiStack::getItemStack)
+                .filter(item -> !item.isEmpty()).findFirst().orElse(ItemStack.EMPTY);
+    }
 
     @Override
     public boolean isReady() {

@@ -1,9 +1,19 @@
 package minechatlm.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import minechatlm.client.recipe.RecipeAdapters;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.MultiLineEditBox;
+import net.minecraft.client.gui.components.events.ContainerEventHandler;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.inventory.Slot;
+import net.minecraft.world.item.ItemStack;
+import net.neoforged.fml.util.ObfuscationReflectionHelper;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RecipesUpdatedEvent;
@@ -105,11 +115,37 @@ public final class ClientEvents {
     }
 
     private static void toggle(Minecraft mc) {
-        if (mc.screen instanceof AdvisorScreen) {
+        Screen prev = mc.screen;
+        if (prev instanceof AdvisorScreen) {
             mc.setScreen(null);
-        } else {
-            Screen prev = mc.screen;
-            mc.setScreen(new AdvisorScreen(prev, 0));
+            return;
         }
+        ItemStack stack = ItemStack.EMPTY;
+        if (prev != null) {
+            if (hasFocusedTextInput(prev)) return;
+            var adapter = RecipeAdapters.current();
+            if (adapter != null) {
+                var window = mc.getWindow();
+                double mx = mc.mouseHandler.xpos() * window.getGuiScaledWidth() / window.getScreenWidth();
+                double my = mc.mouseHandler.ypos() * window.getGuiScaledHeight() / window.getScreenHeight();
+                stack = adapter.hoveredStack(mx, my);
+                if (stack == null) return;
+            }
+            if (stack.isEmpty() && prev instanceof AbstractContainerScreen<?> container) {
+                // The NeoForge slot getter is absent from the vanilla client jar used at compile time.
+                Slot slot = ObfuscationReflectionHelper.getPrivateValue(
+                        AbstractContainerScreen.class, container, "hoveredSlot");
+                if (slot != null) stack = slot.getItem();
+            }
+        }
+        AdvisorScreen advisor = new AdvisorScreen(prev, 0);
+        if (!stack.isEmpty()) advisor.insertAtCaret("[item:" + BuiltInRegistries.ITEM.getKey(stack.getItem()) + "] ");
+        mc.setScreen(advisor);
+    }
+
+    private static boolean hasFocusedTextInput(Screen screen) {
+        GuiEventListener focused = screen.getFocused();
+        while (focused instanceof ContainerEventHandler container) focused = container.getFocused();
+        return focused instanceof EditBox || focused instanceof MultiLineEditBox;
     }
 }

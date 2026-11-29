@@ -1619,16 +1619,18 @@ public class AdvisorScreen extends Screen {
 
     private String clipboardText() { return clipboard.clipboardText(); }
 
+    void insertAtCaret(String text) {
+        if (inputText.length() + text.length() > 500) text = text.substring(0, Math.max(0, 500 - inputText.length()));
+        inputText = inputText.substring(0, caret) + text + inputText.substring(caret);
+        caret += text.length();
+    }
+
     private final class ClipHost implements ClipboardController.Host {
         public boolean isShowing() { return net.minecraft.client.Minecraft.getInstance().screen == AdvisorScreen.this; }
         public void toast(String msg, long ms) { AdvisorScreen.this.toast(msg, ms); }
         public void addAttachments(List<ClientState.Attachment> incoming) { AdvisorScreen.this.addAttachments(incoming); }
         public boolean inputFocused() { return AdvisorScreen.this.inputFocused; }
-        public void insertAtCaret(String clip) {
-            if (inputText.length() + clip.length() > 500) clip = clip.substring(0, Math.max(0, 500 - inputText.length()));
-            inputText = inputText.substring(0, caret) + clip + inputText.substring(caret);
-            caret += clip.length();
-        }
+        public void insertAtCaret(String clip) { AdvisorScreen.this.insertAtCaret(clip); }
         public net.minecraft.client.Minecraft minecraft() { return minecraft; }
         public int chipW() { return CHIP_W; }
         public int chipRadius() { return CHIP_RADIUS; }
