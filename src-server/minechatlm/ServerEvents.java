@@ -52,6 +52,7 @@ public final class ServerEvents {
     /** 2.6.1: structure tools run against this server's live worldgen (levels exist only after start). */
     @SubscribeEvent
     public static void onStarted(ServerStartedEvent event) {
+        MinecraftTradeSnapshot.start(event.getServer().overworld());
         try {
             minechatlm.locate.StructureService.useServer(event.getServer());
         } catch (Exception e) {
@@ -89,6 +90,7 @@ public final class ServerEvents {
 
     @SubscribeEvent
     public static void onStopping(ServerStoppingEvent event) {
+        TradeSnapshot.stop();
         SessionStore.save();
         AskService.shutdown();
         ConversationStore.flushDisk();

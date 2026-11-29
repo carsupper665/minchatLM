@@ -447,6 +447,7 @@ public final class KbTools {
                 n++;
             }
         }
+        TradeSnapshot.appendTo(a, info.id, limit);
         return a;
     }
 
