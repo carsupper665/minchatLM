@@ -10,11 +10,7 @@ import net.minecraft.world.MenuProvider;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.core.Direction;
-import net.minecraft.world.level.block.state.BlockState;
-import net.neoforged.neoforge.capabilities.Capabilities;
 import net.neoforged.neoforge.items.IItemHandler;
-import net.neoforged.neoforge.server.ServerLifecycleHooks;
 
 /** Inspects registered types and a detached default-state BE; never accesses or changes a world. */
 public final class BlockInspector {
@@ -55,22 +51,17 @@ public final class BlockInspector {
             }
             if (beError != null) out.addProperty("block_entity_error", beError);
             Class<?> beClass = be == null ? null : be.getClass();
+            out.addProperty("block_entity_class", beClass == null ? null : beClass.getName());
             out.addProperty("block_entity_type", be == null ? null : BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(be.getType()).toString());
             out.add("block_entity_class_chain", strings(InspectionFacts.classChain(beClass)));
             out.addProperty("container", beError == null ? InspectionFacts.isContainer(beClass) : null);
             out.addProperty("worldly_container", beError == null ? InspectionFacts.isWorldlyContainer(beClass) : null);
-            JsonObject handlerSides = beError == null ? itemHandlerSides(state, be) : null;
-            if (handlerSides != null) out.add("item_handler_sides", handlerSides);
-            boolean itemHandler = handlerSides != null && handlerSides.size() > 0;
-            out.addProperty("item_handler", handlerSides == null ? null : itemHandler);
-            Integer handlerSlots = null;
-            if (handlerSides != null) for (var e : handlerSides.entrySet())
-                if (e.getValue().isJsonPrimitive() && e.getValue().getAsJsonPrimitive().isNumber()) {
-                    handlerSlots = e.getValue().getAsInt();
-                    break;
-                }
+            // Registered capability providers require a Level. A detached BE can only
+            // establish that it implements IItemHandler directly.
+            IItemHandler handler = be instanceof IItemHandler h ? h : null;
+            out.addProperty("item_handler", handler == null ? null : Boolean.TRUE);
             Integer containerSlots = be instanceof Container container ? container.getContainerSize() : null;
-            Integer slots = InspectionFacts.inventorySlots(containerSlots, handlerSlots);
+            Integer slots = InspectionFacts.inventorySlots(containerSlots, handler == null ? null : handler.getSlots());
             if (slots != null) out.addProperty("slots", slots);
             boolean menuProvider = block instanceof MenuProvider || be instanceof MenuProvider;
             out.addProperty("menu_provider", menuProvider || beError == null ? menuProvider : null);
@@ -78,40 +69,11 @@ public final class BlockInspector {
             hints.add("block", strings(InspectionFacts.codeHints(block.getClass())));
             hints.add("block_entity", strings(InspectionFacts.codeHints(beClass)));
             out.add("code_hints", hints);
-            String handlerLimit = handlerSides == null ? "未能查 NeoForge item handler capability。"
-                    : itemHandler ? "item_handler_sides 列出有註冊 NeoForge item handler capability 的面（none＝無方向），漏斗通常從上方插入、從下方抽出。"
-                    : "沒有任何面註冊 NeoForge item handler capability，漏斗應無法存取。";
-            out.addProperty("limitations", "只檢查預設狀態。Container／WorldlyContainer 表示容器介面。"
-                    + handlerLimit + "插入限制（哪些物品能放）、放入後的處理及右鍵行為仍需文件或實機確認，方法名不是行為證明。");
+            out.addProperty("limitations", "只檢查未放置的預設狀態。未查世界中的 capability 或可存取面；item_handler 為 null 表示未知。");
             return out;
         } catch (Throwable e) {
             return error("inspection failed: " + e.getClass().getSimpleName());
         }
-    }
-
-    private static final Direction[] SIDES = {null, Direction.UP, Direction.DOWN,
-            Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST};
-
-    /**
-     * Queries the registered NeoForge item handler capability per side (how hoppers find inventories),
-     * using the given state/BE so no world block is read. Returns null when no server level exists here
-     * (multiplayer client in local mode).
-     */
-    private static JsonObject itemHandlerSides(BlockState state, BlockEntity be) {
-        var server = ServerLifecycleHooks.getCurrentServer();
-        if (server == null) return null;
-        var level = server.overworld();
-        JsonObject sides = new JsonObject();
-        for (Direction d : SIDES) {
-            String key = d == null ? "none" : d.getSerializedName();
-            try {
-                IItemHandler h = level.getCapability(Capabilities.ItemHandler.BLOCK, BlockPos.ZERO, state, be, d);
-                if (h != null) sides.addProperty(key, h.getSlots());
-            } catch (Throwable e) {
-                sides.addProperty(key, "error: " + e.getClass().getSimpleName());
-            }
-        }
-        return sides;
     }
 
     private static JsonArray strings(java.util.List<String> values) {

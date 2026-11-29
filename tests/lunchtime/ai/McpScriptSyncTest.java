@@ -18,7 +18,7 @@ import java.util.regex.Pattern;
 public final class McpScriptSyncTest {
     private static int fails = 0;
     static final List<String> TOOLS = List.of("search_items", "get_item", "get_recipe", "get_usage",
-            "search_docs", "get_doc", "locate_structure", "list_structures", "inspect_block");
+            "search_docs", "get_doc", "locate_structure", "list_structures", "find_mod_class", "read_class_source");
     private static final Pattern MCP_LIST = Pattern.compile("(?ms)^TOOLS\\s*=\\s*\\[(.*?)^\\]");
     private static final Pattern MCP_NAME = Pattern.compile("[\"']name[\"']\\s*:\\s*[\"']([^\"']+)[\"']");
     private static final Pattern DISPATCH_SWITCH = Pattern.compile(

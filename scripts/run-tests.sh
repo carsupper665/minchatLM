@@ -72,6 +72,8 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-server/lunchtime/ai/CliWebSearch.java" \
     "$ROOT/tests/lunchtime/ai/CliWebSearchTest.java" \
     "$ROOT/src-server/lunchtime/ai/InspectionFacts.java" \
+    "$ROOT/src-server/lunchtime/ai/ModCodeFacts.java" \
+    "$ROOT/tests/lunchtime/ai/ModCodeFactsTest.java" \
     "$ROOT/tests/lunchtime/ai/InspectionFactsTest.java" \
     "$ROOT/src-server/lunchtime/ai/Tokens.java" \
     "$ROOT/src-server/lunchtime/ai/KbFacts.java" \
@@ -104,6 +106,7 @@ if [ "$PURE" = 1 ]; then
     lunchtime.ai.ImageFitSelfTest \
     lunchtime.ai.CliWebSearchTest \
     lunchtime.ai.InspectionFactsTest \
+    lunchtime.ai.ModCodeFactsTest \
     lunchtime.ai.TokensTest \
     lunchtime.ai.ModVersionTest \
     lunchtime.ai.KnowledgeIndexTest \
@@ -173,6 +176,7 @@ run lunchtime.ai.client.SlashCommandsTest
 run lunchtime.ai.text.ZhConvTest
 run lunchtime.ai.CliWebSearchTest
 run lunchtime.ai.InspectionFactsTest
+run lunchtime.ai.ModCodeFactsTest
 run lunchtime.ai.TokensTest
 run lunchtime.ai.ModVersionTest
 run lunchtime.ai.KnowledgeIndexTest

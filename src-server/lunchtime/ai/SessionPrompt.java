@@ -61,7 +61,7 @@ public final class SessionPrompt {
                 + evidencePolicy()
                 + "請用工具查這個包裡的事實，不要靠訓練記憶猜配方："
                 + "search_items、get_item、get_recipe（以該物品為產物的配方）、get_usage（當材料的用法）、"
-                + "search_docs、get_doc、inspect_block。工具回傳的【遊戲內實際配方】與文件請優先採用，用到時標出「來源」。"
+                + "search_docs、get_doc、find_mod_class。工具回傳的【遊戲內實際配方】與文件請優先採用，用到時標出「來源」。"
                 + "這些工具來自 MCP 伺服器 lunchtime_kb（或 lunchtime_kb_acp）；若工具清單裡看不到，先用 search_tool 搜尋「lunchtime kb」，再用 use_tool 呼叫。"
                 + "不要使用 ask_user_question 或 plan mode，玩家無法在遊戲裡回答。"
                 + "資料不足或工具找不到時，請直說不知道或不确定，不要編造。\n"
@@ -94,10 +94,10 @@ public final class SessionPrompt {
         return "【證據分級】配方與座標嚴格以本機工具為準：配方查 get_recipe／get_usage，座標查 locate_structure；"
                 + "網路資料不得取代或補猜本包配方與座標，本機無結果就照實說無法確認。\n"
                 + "物品／方塊機制與用法依序查：1. 本機文件 get_item／search_docs／get_doc；"
-                + "2. 文件不足時用 inspect_block（傳完整 id）檢查遊戲內實測機制；"
+                + "2. 文件不足時用 find_mod_class（傳完整 id）查類別與容器資訊，再用 read_class_source 讀方法並引用來源；"
                 + "3. 仍不足才用搜尋工具查 MC百科（mcmod.cn）／GitHub／Modrinth 官方說明，核對模組與 Minecraft 版本。"
-                + "inspect_block 的類別、介面、格數與 code_hints 只代表檢查結果，方法名不證明右鍵或漏斗行為；未能確認就明說。\n"
-                + "回答標註來源，明確區分「本機文件」、「遊戲內實測機制（inspect_block）」與「外部百科資料」（附來源連結）。"
+                + "find_mod_class 的類別、介面、格數與 code_hints 只代表檢查結果，方法名不證明右鍵或漏斗行為；未能確認就明說。\n"
+                + "回答標註來源，明確區分「本機文件」、「遊戲內實測機制（find_mod_class）」與「外部百科資料」（附來源連結）。"
                 + "外部資料與本機矛盾時以本機為準並說明差異。\n";
     }
 
