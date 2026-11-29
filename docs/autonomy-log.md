@@ -86,6 +86,19 @@
 - skill 內容寫進：附魔要查類別覆寫 `supportsEnchantment`／`isPrimaryItemFor`；掉落機率的正確算法（`alternatives` 只取第一個符合分支、`match_tool` 是分支條件、`explosion_decay` 玩家挖掘不算）。
 - 要等 T-13 commit 後才派（兩張都改 `KbTools` 和 MCP 腳本）。
 
+## T-17a 讀檔工具 list_mods／list_files／read_file（完成）
+- worker：codex `gpt-6.2-sol` medium。
+- 我修的：worker 新寫的分段（`KbFileTools.page`）和 T-13 的 `KnowledgeIndex.docPage` 是同一套做法（兩份）。改成 `docPage` 共用 `KbFileTools.page`。第一次改時多保留 8 token 讓剛好放得下的文件也被切兩段，測試抓到，已修（先試整段，放不下才保留）。
+- 四項審查：
+  1. 品質：三個工具走 `KbTools.dispatch`，MCP 腳本同步；來源＝原版 extra jar＋NeoForge universal jar（正式環境 union 路徑用 `LibraryFinder` 對回實體 jar）＋`mods/`。`read_file` 在 server 執行中時用 `ResourceManager.getResourceStack` 列 `resource_stack` 與 `effective_pack`。完整＋`--pure` 全過；原版附魔 42 筆、Create 衝壓配方篩選有結果。
+  2. 精簡：+250 行（上限 250）；分段只剩一份。
+  3. 邊界：200 筆上限附總數；`contains` 只看文字檔；非文字檔 `read_file` 回錯誤；分段以 code point 切。`list_mods` 用反射讀版本（獨立編譯 classpath 沒有 `ArtifactVersion`）。
+  4. 計畫一致性：只動清單內的檔（`KnowledgeIndex.docPage` 是我為了去重複改的，清單外）。
+- 留給你實機測：問「Create 的衝壓機能做哪些東西」，AI 用 `list_files` 列出。
+
+## T-17b resolve_tag／lookup_lang／find_references（進行中）
+- worker：codex `gpt-6.2-sol` medium。
+
 ## 進度
-- 目前：T-17a 已派工（tmux `T-17a`）。
-- 下一張：T-17b。
+- 目前：T-17b 已派工（tmux `T-17b`）。
+- 下一張：T-17c。
