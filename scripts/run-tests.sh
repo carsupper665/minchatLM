@@ -77,6 +77,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/lunchtime/ai/InspectionFactsTest.java" \
     "$ROOT/src-server/lunchtime/ai/Tokens.java" \
     "$ROOT/src-server/lunchtime/ai/KbFacts.java" \
+    "$ROOT/src-server/lunchtime/ai/KbObtain.java" \
     "$ROOT/src-server/lunchtime/ai/KnowledgeIndex.java" \
     "$ROOT/src-server/lunchtime/ai/KbExtractor.java" \
     "$ROOT/src-server/lunchtime/ai/StreamEvents.java" \
@@ -87,6 +88,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/lunchtime/ai/TokensTest.java" \
     "$ROOT/tests/lunchtime/ai/ModVersionTest.java" \
     "$ROOT/tests/lunchtime/ai/KnowledgeIndexTest.java" \
+    "$ROOT/tests/lunchtime/ai/KbObtainTest.java" \
     "$ROOT/tests/lunchtime/ai/TokenizePunctuationReproTest.java" \
     "$ROOT/tests/lunchtime/ai/StreamEventsTest.java" \
     "$ROOT/tests/lunchtime/ai/McpScriptSyncTest.java" \
@@ -110,6 +112,7 @@ if [ "$PURE" = 1 ]; then
     lunchtime.ai.TokensTest \
     lunchtime.ai.ModVersionTest \
     lunchtime.ai.KnowledgeIndexTest \
+    lunchtime.ai.KbObtainTest \
     lunchtime.ai.TokenizePunctuationReproTest \
     lunchtime.ai.StreamEventsTest
   do
@@ -180,6 +183,7 @@ run lunchtime.ai.ModCodeFactsTest
 run lunchtime.ai.TokensTest
 run lunchtime.ai.ModVersionTest
 run lunchtime.ai.KnowledgeIndexTest
+run lunchtime.ai.KbObtainTest
 run lunchtime.ai.StreamEventsTest
 run lunchtime.ai.McpScriptSyncTest
 run lunchtime.ai.ImageFitSelfTest

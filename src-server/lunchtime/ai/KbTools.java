@@ -132,6 +132,7 @@ public final class KbTools {
         out.add("recipes", recipeArr(idx, idx.recipesFor(id), 3));
         out.add("usages", recipeArr(idx, idx.usagesFor(id), 3));
         cap(out, RESULT_TOKEN_CAP + 400);
+        capObtain(out);
         return out;
     }
 
@@ -161,6 +162,7 @@ public final class KbTools {
         }
         out.add("usages", recipeArr(idx, idx.usagesFor(id), limit));
         cap(out, RESULT_TOKEN_CAP + 400);
+        capObtain(out);
         return out;
     }
 
@@ -412,42 +414,53 @@ public final class KbTools {
     }
 
     private static JsonArray obtainArr(KnowledgeIndex idx, KnowledgeIndex.ItemInfo info, int limit) {
-        JsonArray a = new JsonArray();
-        if (info == null) return a;
-        int n = 0;
-        for (String h : info.plantHints) {
-            if (n >= limit) break;
-            JsonObject o = new JsonObject();
-            o.addProperty("kind", "hint");
-            o.addProperty("text", h);
-            a.add(o);
-            n++;
-        }
-        for (KbFacts.LootRef r : info.loot) {
-            if (n >= limit) break;
-            JsonObject o = new JsonObject();
-            o.addProperty("kind", r.kind);
-            o.addProperty("source", r.source);
-            if (!r.note.isBlank()) o.addProperty("note", r.note);
-            if (idx != null && ("block".equals(r.kind) || "entity".equals(r.kind))) {
-                o.addProperty("name", idx.displayName(r.source.contains(":") && !r.source.contains("/") ? r.source : r.source));
+        var routes = new ArrayList<>(info.obtainRoutes);
+        routes.addAll(KbTradeRoutes.forItem(info.id));
+        routes.sort(KbObtain.Route.ORDER);
+        JsonArray result = new JsonArray();
+        for (KbObtain.Route route : routes) {
+            if (result.size() >= limit) break;
+            JsonObject entry = obtainEntry(route.kind(), route.source(), route.chance(), route.conditions());
+            if ("block".equals(route.kind()) || "entity".equals(route.kind())) {
+                entry.addProperty("name", idx.displayName(route.source()));
             }
-            a.add(o);
-            n++;
+            result.add(entry);
         }
-        if (idx != null) {
-            for (KnowledgeIndex.RecipeInfo rec : idx.recipesFor(info.id)) {
-                if (n >= limit) break;
-                JsonObject o = new JsonObject();
-                o.addProperty("kind", "recipe");
-                o.addProperty("type", rec.type);
-                o.addProperty("text", idx.formatRecipe(rec));
-                o.addProperty("source", rec.source);
-                a.add(o);
-                n++;
-            }
+        for (KnowledgeIndex.RecipeInfo recipe : idx.recipesFor(info.id)) {
+            if (result.size() >= limit) break;
+            JsonObject entry = obtainEntry("recipe", recipe.source, null, List.of());
+            entry.addProperty("type", recipe.type);
+            entry.addProperty("text", idx.formatRecipe(recipe));
+            result.add(entry);
         }
-        return a;
+        for (String hint : info.plantHints) {
+            if (result.size() >= limit) break;
+            JsonObject entry = obtainEntry("hint", "語系提示", null, List.of());
+            entry.addProperty("text", hint);
+            result.add(entry);
+        }
+        return result;
+    }
+
+    private static JsonObject obtainEntry(String kind, String source, Double chance, List<String> conditions) {
+        JsonObject entry = new JsonObject();
+        entry.addProperty("kind", kind);
+        entry.addProperty("source", source);
+        if (chance == null) entry.addProperty("chance", "unknown");
+        else entry.addProperty("chance", chance);
+        JsonArray details = new JsonArray();
+        conditions.forEach(details::add);
+        entry.add("conditions", details);
+        return entry;
+    }
+
+    private static void capObtain(JsonObject result) {
+        JsonArray routes = result.getAsJsonArray("obtain");
+        if (routes == null) return;
+        while (!routes.isEmpty() && Tokens.estimate(GSON.toJson(result)) > RESULT_TOKEN_CAP) {
+            routes.remove(routes.size() - 1);
+            result.addProperty("truncated", true);
+        }
     }
 
     private static JsonArray recipeArr(KnowledgeIndex idx, List<KnowledgeIndex.RecipeInfo> list, int limit) {

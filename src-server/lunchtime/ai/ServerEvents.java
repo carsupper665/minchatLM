@@ -53,6 +53,11 @@ public final class ServerEvents {
     @SubscribeEvent
     public static void onStarted(ServerStartedEvent event) {
         try {
+            KbTradeRoutes.read(event.getServer().overworld());
+        } catch (RuntimeException e) {
+            LunchtimeAi.LOGGER.warn("[lunchtime-ai] trade index init failed", e);
+        }
+        try {
             lunchtime.ai.locate.StructureService.useServer(event.getServer());
         } catch (Exception e) {
             lunchtime.ai.locate.StructureService.unavailable(lunchtime.ai.locate.StructureService.State.ERROR,
@@ -89,6 +94,7 @@ public final class ServerEvents {
 
     @SubscribeEvent
     public static void onStopping(ServerStoppingEvent event) {
+        KbTradeRoutes.clear();
         SessionStore.save();
         AskService.shutdown();
         ConversationStore.flushDisk();
