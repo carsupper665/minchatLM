@@ -8,8 +8,7 @@ PURE=0
 if [ "${1:-}" = "--pure" ]; then PURE=1; fi
 
 # Reuse compile.sh to produce classes + populate the same environment.
-# If the jar is already built, still require testenv for the classpath.
-if [ "$PURE" != 1 ] && [ ! -d "$LUNCHTIME_OUT/lunchtime" ]; then
+if [ "$PURE" != 1 ]; then
   "$ROOT/compile.sh"
 fi
 
