@@ -97,7 +97,35 @@ final class ModCodeFacts {
 
     // CONSTANT_Class entries also cover owners of field/method accesses. Signatures
     // and descriptors carry additional types (including generic type arguments).
+    static boolean platformClass(String name) {
+        return name.startsWith("net.minecraft.") || name.startsWith("com.mojang.") || name.startsWith("net.neoforged.");
+    }
+
+    static String modClassName(String classPath) {
+        if (!classPath.endsWith(".class")) return null;
+        String name = classPath.substring(0, classPath.length() - 6).replace('/', '.');
+        return !platformClass(name) && NAME.matcher(name).matches() ? name : null;
+    }
+
+    static boolean matchesReference(byte[] bytes, String self, String query) throws IOException {
+        var reader = new ClassReader(bytes);
+        char[] buffer = new char[reader.getMaxStringLength()];
+        for (int i = 1; i < reader.getItemCount(); i++) {
+            int offset = reader.getItem(i);
+            if (offset != 0 && reader.readByte(offset - 1) == 8 && query.equals(reader.readConst(i, buffer))) return true;
+        }
+        String name = query.replace('/', '.');
+        return !name.equals(self) && NAME.matcher(name).matches() && classReferences(bytes).contains(name);
+    }
+
     static SortedSet<String> references(byte[] bytes, String self, Set<String> members) throws IOException {
+        var found = classReferences(bytes);
+        found.retainAll(members);
+        found.remove(self);
+        return found;
+    }
+
+    private static SortedSet<String> classReferences(byte[] bytes) throws IOException {
         var in = new DataInputStream(new ByteArrayInputStream(bytes));
         if (in.readInt() != 0xCAFEBABE) throw new IOException("invalid class file");
         in.skipNBytes(4);
@@ -126,8 +154,6 @@ final class ModCodeFacts {
                 while (m.find()) found.add(m.group(1).replace('/', '.'));
             }
         }
-        found.retainAll(members);
-        found.remove(self);
         return found;
     }
 

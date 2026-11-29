@@ -15,7 +15,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.TagKey;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforgespi.language.IModInfo;
@@ -50,6 +52,9 @@ public final class KbTools {
             case "list_mods" -> listMods(str(args, "query"));
             case "list_files" -> resourceFiles(str(args, "glob"), str(args, "contains"), 0, false);
             case "read_file" -> resourceFiles(str(args, "path"), "", num(args, "offset", 0), true);
+            case "resolve_tag" -> resolveTag(str(args, "registry"), str(args, "tag"));
+            case "lookup_lang" -> lookupLang(str(args, "query"));
+            case "find_references" -> findReferences(str(args, "query"));
             case "get_item" -> getItem(str(args, "id"));
             case "get_recipe" -> getRecipe(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
             case "get_usage" -> getUsage(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
@@ -58,6 +63,41 @@ public final class KbTools {
             case "locate_structure", "list_structures" -> minechatlm.locate.StructureService.call(n, args, askHeader);
             default -> err("unknown tool: " + name);
         };
+    }
+
+    private static JsonObject resolveTag(String registry, String tag) {
+        var server = ServerEvents.server();
+        if (server == null) return err("resolve_tag requires a running Minecraft server");
+        String registryId = KbLookup.registryId(registry);
+        if (registryId == null) return err("invalid registry id: " + registry);
+        var tagId = ResourceLocation.tryParse(tag.strip());
+        if (tagId == null || tagId.getPath().isEmpty()) return err("invalid tag id: " + tag);
+        var registryKey = ResourceKey.createRegistryKey(ResourceLocation.parse(registryId));
+        var live = server.registryAccess().registry(registryKey);
+        if (live.isEmpty()) return err("unknown registry: " + registryId);
+        var values = live.get().getTag(TagKey.create(registryKey, tagId));
+        if (values.isEmpty()) return err("unknown tag: " + tagId + " in " + registryId);
+        return KbLookup.tagResult(registryId, tagId.toString(), () -> values.get().stream()
+                .map(holder -> holder.unwrapKey().orElseThrow().location().toString()).iterator());
+    }
+
+    private static JsonObject lookupLang(String query) {
+        if (query.isBlank()) return err("query is required");
+        return KbLookup.language(KnowledgeBase.index().languages(), query.strip());
+    }
+
+    private static JsonObject findReferences(String query) {
+        if (query.isBlank()) return err("query is required");
+        return KbLookup.references(() -> {
+            var jars = new LinkedHashMap<Path, String>();
+            for (var mod : ModList.get().getMods()) {
+                String id = mod.getModId();
+                if (id.equals("minecraft") || id.equals("neoforge")) continue;
+                Path path = mod.getOwningFile().getFile().getFilePath().toAbsolutePath().normalize();
+                jars.merge(path, id, (a, b) -> a + "," + b);
+            }
+            return jars;
+        }, query);
     }
 
     private static JsonObject listMods(String query) {

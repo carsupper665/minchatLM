@@ -1,6 +1,8 @@
 package minechatlm;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
@@ -104,6 +106,7 @@ public final class KnowledgeIndex {
     private final Map<String, ItemInfo> items = new LinkedHashMap<>();
     private final List<RecipeInfo> recipes = new ArrayList<>();
     private final List<Chunk> chunks = new ArrayList<>();
+    private final Map<String, Map<String, String>> languages = new LinkedHashMap<>();
     final KbExtractor.Tutorials tutorials = new KbExtractor.Tutorials();
     private final Map<String, Set<String>> synonyms = new LinkedHashMap<>();
     private final Map<String, List<RecipeInfo>> recipesByResult = new HashMap<>();
@@ -240,7 +243,7 @@ public final class KnowledgeIndex {
         KnowledgeIndex idx = new KnowledgeIndex();
         idx.addStaticSynonyms();
         if (minecraftZhTw != null) {
-            KbExtractor.indexResources(idx, consumer -> consumer.accept(KbExtractor.MINECRAFT_ZH_TW,
+            idx.indexResources(consumer -> consumer.accept(KbExtractor.MINECRAFT_ZH_TW,
                     () -> Files.newInputStream(minecraftZhTw)));
         }
         if (modsDir != null && Files.isDirectory(modsDir)) {
@@ -249,7 +252,7 @@ public final class KnowledgeIndex {
             } catch (Exception ignored) {}
         }
         // The synced recipe merge keeps the first recipe with each ID.
-        for (Path source : builtins) KbExtractor.indexResources(idx, KbResources.at(source));
+        for (Path source : builtins) idx.indexResources(KbResources.at(source));
         if (faqDir != null) idx.indexFaqDir(faqDir);
         if (beforeFinish != null) {
             try {
@@ -369,7 +372,30 @@ public final class KnowledgeIndex {
         return st;
     }
 
-    public void indexJar(Path jar) { KbExtractor.indexJar(this, jar); }
+    public void indexJar(Path jar) { indexResources(KbResources.jar(jar)); }
+
+    Map<String, Map<String, String>> languages() { return languages; }
+
+    private void indexResources(KbResources resources) {
+        KbExtractor.indexResources(this, consumer -> resources.forEach((path, opener) -> {
+            String lower = path.toLowerCase(Locale.ROOT);
+            var locale = KbLookup.LANGUAGES.stream().filter(code -> lower.endsWith("/lang/" + code + ".json")).findFirst();
+            consumer.accept(path, locale.isEmpty() ? opener : () -> {
+                byte[] bytes;
+                try (var in = opener.open()) { bytes = in.readAllBytes(); }
+                if (JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)) instanceof JsonObject json) {
+                    for (var entry : json.entrySet()) {
+                        var value = entry.getValue();
+                        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() && !value.getAsString().isBlank()) {
+                            languages.computeIfAbsent(entry.getKey(), key -> new LinkedHashMap<>())
+                                    .putIfAbsent(locale.get(), value.getAsString());
+                        }
+                    }
+                }
+                return new ByteArrayInputStream(bytes);
+            });
+        }));
+    }
 
     public void indexFaqDir(Path dir) { KbExtractor.indexFaqDir(this, dir); }
 

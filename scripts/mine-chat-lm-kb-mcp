@@ -131,6 +131,22 @@ TOOLS = [
         },
     },
     {
+        "name": "resolve_tag",
+        "description": "Expand a tag from the running server's merged registry, including datapack replacements. Registry accepts a short name (e.g. item or enchantment) or a full id. Returns up to 300 ids.",
+        "inputSchema": {"type": "object", "properties": {k: {"type": "string"} for k in ("registry", "tag")},
+                        "required": ["registry", "tag"]},
+    },
+    {
+        "name": "lookup_lang",
+        "description": "Look up a translation key or search translated values by substring (up to 20 keys). Shows zh_tw, zh_cn and en_us and which locale is used.",
+        "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+    },
+    {
+        "name": "find_references",
+        "description": "Find mod classes that reference an exact string constant or a fully qualified class. Returns class and mod id, up to 50 hits in 5 seconds.",
+        "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
+    },
+    {
         "name": "list_structures",
         "description": "List structures in this world (id, Chinese name, mod, dimensions it generates in). Optional query filters by name.",
         "inputSchema": {
@@ -144,7 +160,7 @@ TOOLS = [
 # but stay under the CLI's MCP tool timeout (30 s in the generated config).
 SLOW_TOOLS = {"locate_structure": 25, "list_structures": 25, "find_mod_class": 25, "read_class_source": 25}
 LIVE_ONLY_TOOLS = {"locate_structure", "list_structures", "find_mod_class", "read_class_source"}
-LIVE_ONLY_TOOLS.update({"list_mods", "list_files", "read_file"})
+LIVE_ONLY_TOOLS.update({"list_mods", "list_files", "read_file", "resolve_tag", "lookup_lang", "find_references"})
 
 
 def endpoint():

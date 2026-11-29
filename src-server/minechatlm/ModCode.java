@@ -134,7 +134,7 @@ final class ModCode {
                 || method.length() > 256 || (!method.isEmpty() && !method.matches("[\\p{javaJavaIdentifierStart}][\\p{javaJavaIdentifierPart}]*")))
             return error("invalid class or method");
         return run(() -> {
-            if (platform(name)) return signatures(name, method);
+            if (ModCodeFacts.platformClass(name)) return signatures(name, method);
             for (var mod : ModList.get().getMods()) {
                 if (mod.getModId().equals("minecraft") || mod.getModId().equals("neoforge")) continue;
                 var file = mod.getOwningFile().getFile();
@@ -194,19 +194,12 @@ final class ModCode {
         return Files.isRegularFile(path) ? path : null;
     }
 
-    private static boolean platform(String n) {
-        return n.startsWith("net.minecraft.") || n.startsWith("com.mojang.") || n.startsWith("net.neoforged.");
-    }
-
     private static Set<String> members(FileSystem zip) throws IOException {
         var names = new HashSet<String>();
         Path root = zip.getPath("/");
         try (var entries = Files.walk(root)) {
-            entries.filter(p -> p.toString().endsWith(".class")).forEach(p -> {
-                String path = root.relativize(p).toString();
-                String name = path.substring(0, path.length() - 6).replace('/', '.');
-                if (!platform(name) && ModCodeFacts.NAME.matcher(name).matches()) names.add(name);
-            });
+            entries.map(root::relativize).map(Path::toString).map(ModCodeFacts::modClassName)
+                    .filter(Objects::nonNull).forEach(names::add);
         }
         return names;
     }
