@@ -105,6 +105,26 @@
   4. 計畫一致性：只動清單內的檔。代價：語系表常駐記憶體（三種語言、所有模組），可能數十 MB；`KbExtractor` 建教學索引時另有一份暫存語系（清單外，沒合併）。
 - 留給你實機測：問鑽石劍能上哪些附魔（AI 用 `resolve_tag`）；問 FD 番茄種子怎麼拿（AI 用 `find_references`）。
 
+## T-24a 生態域、座標資訊、史萊姆區塊、F7 認 /ai seed（完成，r49）
+- worker：agy `gemini-4-argon-medium`（codex 額度用完）。
+- 我修的：`seedArg`（解析 F7 輸入框的 `/ai seed`）原本放在世界工具 `WorldTools`，職責不對，搬到管斜線指令的 `SlashCommands`，測試一起搬。
+- 四項審查：
+  1. 品質：`locate_biome`（id／中英文名／#tag，y＝地表／地下／底部／數字）、`world_info`（生態域、地表高度、六個氣候值）、`slime_chunks`（原版公式，逐項對過：加總後再 XOR salt、Random 打亂常數、nextInt(10) 重抽規則；不回傳種子）。都走 `StructureService` 同一套世界來源。F7 視窗認 `/ai seed`、提示文字改成「這個視窗或原版聊天欄」。完整＋`--pure` 全過。
+  2. 精簡：+249 行（上限 250）。
+  3. 邊界：半徑 32～30000、史萊姆最多 20 筆、找不到回 `found:false`、超時回 `timed_out`。
+  4. 計畫一致性：票寫「用原版同一套方法」，但原版 `findClosestBiome3d` 需要真實世界物件，種子重建的世界沒有；worker 照原版演算法自寫（螺旋、水平 32 格、垂直 64 格），結果等價，接受。
+- 留給你實機測：「暖海在哪」「我腳下什麼生態域、溫度多少」「最近的史萊姆區塊」，跟 Seed Map 同種子對照；F7 視窗輸入 `/ai seed <種子>`。
+
+## T-23 網路筆記（完成，在 worktree 平行做，合併時升 r50）
+- worker：agy `gemini-4-argon-medium`。
+- 我修的：worker 在 `WebNotes` 抄了一份 glob、列檔、讀檔、分段（約 70 行，跟 `KbFileTools` 重複）。改成筆記資料夾當 `list_files`／`read_file` 的一個來源（`Source` 加路徑前綴 `notes/`、`.md` 算文字檔），刪掉複本。
+- 四項審查：
+  1. 品質：筆記暫存檔＋ATOMIC_MOVE；索引每次從全部筆記重建、同樣原子寫；`synchronized`；防路徑穿越（modid／topic 白名單＋normalize 後檢查父目錄）；重點上限 2000 字。合併後完整＋`--pure` 全過。
+  2. 精簡：+~140 行（我刪掉複本後）。
+  3. 邊界：非法 modid／topic、超長、空重點都有測試；沒給模組版本時從 ModList 查。
+  4. 計畫一致性：只動清單內的檔（`KbFileTools` 是我為了去重複改的）。合併衝突只在工具清單（MCP 腳本、`McpScriptSyncTest`），兩邊都保留。
+- 留給你實機測：問一個要查網路的模組問題，AI 存筆記；再問一次先讀筆記。
+
 ## 進度
 - 目前：使用者要求「Seed Map 查得到的 AI 都要查得到」。缺口分析在 `docs/gap-seed-map.md`，新增 T-24a（生態域、座標資訊、史萊姆區塊、F7 認 `/ai seed`）、T-24b（出生點、地物）、T-24c（洞穴峽谷），T-17c skill 加地圖查詢一節並排到 T-24 之後。
-- 下一張：T-24a。
+- 下一張：T-24b（T-22 在 worktree `wt-t22` 由 agy 平行做）。
