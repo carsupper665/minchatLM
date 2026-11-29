@@ -49,10 +49,21 @@
   4. 計畫一致性：只動清單內的檔。
 - 留給你實機測：連 server 時回覆有圖示；點中間某則的圖示開合成面板，畫面不跳；往上捲出現 ↓，點了回到底部。
 
-## T-16 原版＋NeoForge 資料收進知識庫（進行中）
-- 票改寫：加 NeoForge jar（`c:` 標籤）；原版 zh_tw 從啟動器 assets 讀、找不到退回 en_us；新路徑；版號 r44；行數上限 200 → 250（多了 NeoForge 與 zh_tw 兩塊）。
+## T-16 原版＋NeoForge 資料收進知識庫（完成）
+- worker：codex `gpt-6.2-sol` medium。
+- 我修的：worker 在 server 端的 `KnowledgeBase` 直接 import 用戶端類別 `net.minecraft.client.Minecraft`（讀 zh_tw 用）。dedicated server 雖然不會執行到，但 NeoForge 可能在載入時擋下。改成放進只在用戶端才會被載入的內部類別 `ClientOnly`。
+- 四項審查：
+  1. 品質：用 classloader 找標記資源定位原版（`data/minecraft/loot_table/blocks/stone.json`）和 NeoForge（`data/neoforge/data_maps/item/furnace_fuels.json`，worker 用 `jar tf` 查證）。jar 和 NIO 路徑共用 `KbResources` 讀檔介面，餵進既有抽取流程。zh_tw 用原版 `VanillaPackResources.listRawPaths`（會經過啟動器 assets index），比自己解析 `--assetsDir` 乾淨。指紋用 MC／NeoForge 版本字串，不讀全部內容。完整＋`--pure` 全過；實際 jar 索引到 2538 個 `minecraft:*`。
+  2. 精簡：+152 行（上限 250）。
+  3. 邊界：找不到來源記 warn、只用 mods；dedicated server 不讀 zh_tw、用 en_us；模組配方與原版同 id 時模組優先。
+  4. 計畫一致性：只動清單內的檔。
+- 清單外發現（沒改）：`KbTools` 既有的關鍵字篩選，「鑽石在哪裡掉落」會帶出礦石掉落，「鑽石怎麼拿」只回配方、沒有掉落。之後的通用工具／舊工具整理那兩張可以一起處理。
+- 留給你實機測：進遊戲 log 有「KB Minecraft data」那行；問鑽石怎麼拿查得到；物品名稱是繁中。
+
+## T-12c 村民與流浪商人交易（進行中）
+- 票改寫：依賴改成 T-16；取樣改到背景 daemon 執行緒（交接檔要求不卡主執行緒），做完整份換上；obtain 沿用既有欄位格式（`kind: trade`、`source` 職業、`level`、`price`、`sample`）；加純 Java 測試；版號 r45。
 - worker：codex `gpt-6.2-sol` medium。
 
 ## 進度
-- 目前：T-16 已派工（tmux `T-16`）。
-- 下一張：T-12c。
+- 目前：T-12c 已派工（tmux `T-12c`）。
+- 下一張：T-13。
