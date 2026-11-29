@@ -42,7 +42,7 @@ public final class KnowledgeIndex {
         public final java.util.ArrayList<String> types = new java.util.ArrayList<>();
         public final java.util.ArrayList<String> tags = new java.util.ArrayList<>();
         public final java.util.ArrayList<String> plantHints = new java.util.ArrayList<>();
-        public final java.util.ArrayList<KbFacts.LootRef> loot = new java.util.ArrayList<>();
+        List<KbObtain.Route> obtainRoutes = List.of();
         ItemInfo(String id) {
             this.id = id;
             int c = id.indexOf(':');
