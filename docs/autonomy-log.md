@@ -30,10 +30,18 @@
   4. 計畫一致性：只動清單內的檔。
 - 留給你實機測：dedicated server 問 cooking_pot 相關，不再崩；不指定 method 讀大類別會拿到大綱。
 
-## T-18 滑鼠指著物品按 F7（進行中）
-- 票改寫：新路徑、版號 r42。
-- worker：票原本建議 Claude Sonnet 5.5（前端），但自主期間 Claude 額度不足，改用 codex `gpt-6.2-sol` medium。審查時加嚴看 UI 程式。
+## T-18 滑鼠指著物品按 F7（完成）
+- worker：codex `gpt-6.2-sol` medium（原建議 Claude Sonnet，因額度改用 codex）。我沒有修改。
+- 四項審查：
+  1. 品質：配方檢視模組（EMI／JEI／REI）優先，再看原版 slot；文字輸入框有焦點（含配方模組搜尋框）時不觸發；諮詢畫面已開時照舊關閉。API 名稱 worker 都用 javap 查過（報告附版本）。完整＋`--pure` 全過。
+  2. 精簡：+120／−17。`insertAtCaret` 從貼上功能抽出共用，F7 與剪貼簿走同一份。
+  3. 邊界：EMI 多選一的材料照 EMI 每秒輪替取當下那個；`hoveredSlot` 用 `ObfuscationReflectionHelper` 讀（編譯用的原版 jar 沒有 NeoForge 的 getter）。EMI 用到非公開 API `dev.emi.emi.screen.RecipeScreen`，EMI 改版可能失效。
+  4. 計畫一致性：只動清單內的檔。行為變化：聊天欄等文字框有焦點時 F7 不再開諮詢畫面（票要求）。
+- 留給你實機測：背包、JEI／EMI／REI 清單指著物品按 F7 → 輸入框出現 `[item:...]`；空白處照舊開關；搜尋框打字時不觸發。
+
+## T-14 聊天物品小圖示、捲動（進行中）
+- 票改寫：新路徑、版號 r43；worker 改 codex（同上理由）。
 
 ## 進度
-- 目前：T-18 已派工（tmux `T-18`）。
-- 下一張：T-14。
+- 目前：T-14 已派工（tmux `T-14`）。
+- 下一張：T-16。
