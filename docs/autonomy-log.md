@@ -96,13 +96,15 @@
   4. 計畫一致性：只動清單內的檔（`KnowledgeIndex.docPage` 是我為了去重複改的，清單外）。
 - 留給你實機測：問「Create 的衝壓機能做哪些東西」，AI 用 `list_files` 列出。
 
-## T-17b resolve_tag／lookup_lang／find_references（進行中）
-- worker：codex `gpt-6.2-sol` medium。
-
-- 05:14 codex 額度用完（08:24 恢復），做到一半。已排 tmux `T-17b` 在 08:30 自動接續（同一張票，提示它沿用工作區裡已寫的部分）。
-
-- 05:55 使用者指示改用 agy 接著做（不要同一張比賽，之後跨票比較）。取消 08:30 的 codex 接續；agy `gemini-4-argon-medium` 在主工作區接手 codex 做一半的部分。
+## T-17b resolve_tag／lookup_lang／find_references（完成）
+- worker：codex `gpt-6.2-sol` medium 做到一半（額度用完，約 95k token），使用者指示改由 agy `gemini-4-argon-medium` 接續完成（約 205k token，含 cache 讀取另計 3.3M；400 秒）。我沒有修改。
+- 四項審查：
+  1. 品質：`resolve_tag` 用執行期 registry（`registryAccess().registry(...).getTag(...)`），server 沒跑回錯誤；`lookup_lang` 用建索引時保存的語系表（zh_tw → zh_cn → en_us，標 `effective_locale`），key 查詢＋反查；`find_references` 用 ASM 掃常數池的字串與類別參考，5 秒／50 筆上限，跳過原版與 NeoForge。worker 實測 FD jar 能找到流浪商人交易的 `VillagerEvents`。完整＋`--pure` 全過。
+  2. 精簡：+247 行（上限 250）。`ModCode` 的平台類別判斷與類別名轉換抽到 `ModCodeFacts` 共用。
+  3. 邊界：tag 300、反查 20、引用 50 筆上限；registry 短名自動補 `minecraft:`。
+  4. 計畫一致性：只動清單內的檔。代價：語系表常駐記憶體（三種語言、所有模組），可能數十 MB；`KbExtractor` 建教學索引時另有一份暫存語系（清單外，沒合併）。
+- 留給你實機測：問鑽石劍能上哪些附魔（AI 用 `resolve_tag`）；問 FD 番茄種子怎麼拿（AI 用 `find_references`）。
 
 ## 進度
-- 目前：T-17b 由 agy 接續（tmux `T-17b`）。
+- 目前：T-17b 完成。使用者回報種子指令問題，等使用者決定要不要插一張小票。
 - 下一張：T-17c。
