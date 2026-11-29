@@ -127,4 +127,5 @@
 
 ## 進度
 - 目前：使用者要求「Seed Map 查得到的 AI 都要查得到」。缺口分析在 `docs/gap-seed-map.md`，新增 T-24a（生態域、座標資訊、史萊姆區塊、F7 認 `/ai seed`）、T-24b（出生點、地物）、T-24c（洞穴峽谷），T-17c skill 加地圖查詢一節並排到 T-24 之後。
-- 下一張：T-24b（T-22 在 worktree `wt-t22` 由 agy 平行做）。
+- 06:42 agy 額度用完（約 10:50 恢復）：T-22 做到一半（worktree `wt-t22`，約 394k token），T-24b 沒動到。已排 tmux `T-22`、`T-24b` 在 08:30 改用 codex `gpt-6.2-sol` medium 自動接續（codex 08:24 恢復）。
+- 下一張：T-24b、T-22（08:30 自動開始）。
