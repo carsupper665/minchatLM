@@ -73,6 +73,12 @@
 - 票改寫：依賴拿掉；新名稱與路徑；改 `CliWebSearch` 的話要用錄下來的真實 CLI 輸出＋`MINE_CHAT_LM_CONTRACT=1` 才跑的 contract test；版號 r46。
 - worker：codex `gpt-6.2-sol` medium。
 
+## T-17 通用工具（已拆三張，票已寫好）
+- 自己決定：原本估 +400 行，超過每張 150～350 行，拆成 T-17a 讀檔工具（`list_mods`、`list_files`、`read_file`）、T-17b（`resolve_tag`、`lookup_lang`、`find_references`）、T-17c（skill `mine-chat-lm-research`＋物品程式碼索引＋prompt 一句）。版號 r47、r48、r49。
+- 自己決定的細節：`list_files` 上限 200 筆、`contains` 只看文字檔；`read_file` 同路徑多來源時，`data/` 用執行期 ResourceManager 標生效來源；`resolve_tag` 上限 300；`lookup_lang` 反查最多 20；`find_references` 上限 50 筆、5 秒，不掃原版與 NeoForge 的 class。
+- skill 內容寫進：附魔要查類別覆寫 `supportsEnchantment`／`isPrimaryItemFor`；掉落機率的正確算法（`alternatives` 只取第一個符合分支、`match_tool` 是分支條件、`explosion_decay` 玩家挖掘不算）。
+- 要等 T-13 commit 後才派（兩張都改 `KbTools` 和 MCP 腳本）。
+
 ## 進度
 - 目前：T-13 已派工（tmux `T-13`）。
-- 下一張：T-17。
+- 下一張：T-17a。
