@@ -266,8 +266,8 @@ public final class StreamEvents {
                     acc.answer.append(s);
                     if (p != null) p.answer(s);
                 }
-            } else if ("tool_use".equals(t)) {
-                tool(p, "工具：" + prim(c, "name", "tool_use"));
+            } else if ("tool_use".equals(t) || "server_tool_use".equals(t)) {
+                tool(p, "工具：" + prim(c, "name", t));
             }
         }
     }

@@ -72,6 +72,10 @@ public final class InspectionFactsTest {
         check(InspectionFacts.implementsNamed(Child.class, SidedInventory.class.getName()), "sided interface");
         check(!InspectionFacts.isContainer(Child.class), "unrelated class is not Minecraft Container");
         check(!InspectionFacts.isWorldlyContainer(null), "null BE");
+        check(InspectionFacts.inventorySlots(null, null) == null, "unknown slots");
+        check(InspectionFacts.inventorySlots(27, 4) == 27, "preserve vanilla container size");
+        check(InspectionFacts.inventorySlots(null, 4) == 4, "use item handler slots for handler-only BE");
+        check(InspectionFacts.inventorySlots(null, 0) == 0, "zero slots is a known capacity");
         check(InspectionFacts.codeHints(Child.class).equals(java.util.List.of("field:slots", "method:insert")), "only declared names, sorted");
         check(InspectionFacts.codeHints(ManyFields.class).size() == 48, "bounded hints");
         check(InspectionFacts.codeHints(null).isEmpty(), "no BE hints");

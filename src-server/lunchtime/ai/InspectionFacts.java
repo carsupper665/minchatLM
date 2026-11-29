@@ -16,6 +16,11 @@ public final class InspectionFacts {
         return implementsNamed(type, "net.minecraft.world.WorldlyContainer");
     }
 
+    /** Keep vanilla container sizes when available and fall back to the NeoForge handler. */
+    public static Integer inventorySlots(Integer containerSlots, Integer handlerSlots) {
+        return containerSlots != null ? containerSlots : handlerSlots;
+    }
+
     static boolean implementsNamed(Class<?> type, String name) {
         if (type == null) return false;
         if (type.getName().equals(name)) return true;
