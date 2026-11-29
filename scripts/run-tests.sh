@@ -49,8 +49,18 @@ else
 fi
 JAVAC="${JAVAC:-$(command -v javac)}"
 JAVA="${JAVA:-$(command -v java)}"
+ASM=""
+if [ -n "$TESTENV" ]; then
+  ASM="$(find "$TESTENV/" -name 'asm-9*.jar' -printf '%f\t%p\n' 2>/dev/null | sort -V | tail -1 | cut -f2- || true)"
+fi
 
 if [ "$PURE" = 1 ]; then
+  if [ -z "$ASM" ]; then
+    ASM=/tmp/asm-9.10.1.jar
+    if [ ! -s "$ASM" ]; then
+      curl -fsSL -o "$ASM" https://repo1.maven.org/maven2/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar
+    fi
+  fi
   GSON=""
   if [ -n "${TESTENV:-}" ]; then
     GSON="$(find "$TESTENV" -name 'gson-2.10.1.jar' 2>/dev/null | head -1 || true)"
@@ -64,7 +74,7 @@ if [ "$PURE" = 1 ]; then
   PURE_OUT="$ROOT/out-pure"
   rm -rf "$PURE_OUT"
   mkdir -p "$PURE_OUT"
-  "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$GSON" -d "$PURE_OUT" \
+  "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$GSON:$ASM" -d "$PURE_OUT" \
     "$ROOT/src-shared/minechatlm/text/ZhConv.java" \
     "$ROOT/src-shared/minechatlm/net/ImageFit.java" \
     "$ROOT/src-shared/minechatlm/util/JsonUtil.java" \
@@ -116,7 +126,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.StreamEventsTest
   do
     echo "======= $c ======="
-    "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$GSON" "$c"
+    "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$GSON:$ASM" "$c"
   done
   echo "pure tests ok"
   exit 0
@@ -134,6 +144,7 @@ fi
 add() { [ -n "${1:-}" ] && [ -f "$1" ] && CP="$CP:$1"; return 0; }
 findjar() { find "$CLIB" "$LIB" -name "$1" 2>/dev/null | head -1 || true; }
 CP="$MINE_CHAT_LM_OUT"
+add "$ASM"
 add "$CLIB/net/neoforged/neoforge/21.1.266/neoforge-21.1.266-universal.jar"
 add "$CLIB/net/minecraft/client/1.21.1-20240808.144430/client-1.21.1-20240808.144430-srg.jar"
 add "$LIB/net/minecraft/server/1.21.1-20240808.144430/server-1.21.1-20240808.144430-srg.jar"

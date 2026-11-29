@@ -1,5 +1,13 @@
 package minechatlm;
 
+import com.google.gson.JsonPrimitive;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.FieldVisitor;
+import org.objectweb.asm.MethodVisitor;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -11,10 +19,57 @@ final class ModCodeFacts {
     private ModCodeFacts() {}
 
     static final Pattern NAME = Pattern.compile("[\\p{javaJavaIdentifierStart}][\\p{javaJavaIdentifierPart}]*(?:\\.[\\p{javaJavaIdentifierStart}][\\p{javaJavaIdentifierPart}]*)*");
+    private static final Pattern SOURCE_HEADER = Pattern.compile("\\A(?:\\s*(?:package|import)\\h+[^;\\r\\n]+;)++\\s*");
 
     static List<String> search(Collection<String> names, String query) {
         String needle = query.trim().toLowerCase(Locale.ROOT);
         return names.stream().filter(n -> n.toLowerCase(Locale.ROOT).contains(needle)).sorted().toList();
+    }
+
+    static String stripImports(String source) {
+        return SOURCE_HEADER.matcher(source).replaceFirst("");
+    }
+
+    static String outline(byte[] data, int budget) {
+        var declarations = new ArrayList<String>();
+        var fields = new ArrayList<String>();
+        new ClassReader(data).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override public void visit(int version, int flags, String name, String signature,
+                    String parent, String[] interfaces) {
+                String kind = (flags & Opcodes.ACC_ANNOTATION) != 0 ? "@interface"
+                        : (flags & Opcodes.ACC_INTERFACE) != 0 ? "interface"
+                        : (flags & Opcodes.ACC_ENUM) != 0 ? "enum"
+                        : (flags & Opcodes.ACC_RECORD) != 0 ? "record" : "class";
+                declarations.add(kind + " " + name.replace('/', '.'));
+            }
+
+            @Override public FieldVisitor visitField(int flags, String name, String descriptor, String signature, Object value) {
+                fields.add("  " + Type.getType(descriptor).getClassName() + " " + name);
+                return null;
+            }
+
+            @Override public MethodVisitor visitMethod(int flags, String name, String descriptor,
+                    String signature, String[] exceptions) {
+                if (name.startsWith("<")) return null;
+                var arguments = new StringJoiner(", ");
+                for (Type argument : Type.getArgumentTypes(descriptor)) arguments.add(argument.getClassName());
+                declarations.add("  " + Type.getReturnType(descriptor).getClassName() + " " + name + "(" + arguments + ")");
+                return null;
+            }
+        }, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+        if (!fields.isEmpty()) declarations.add(1, fields.removeFirst());
+        declarations.addAll(fields);
+        var outline = new StringJoiner("\n");
+        for (String line : declarations) {
+            int cost = Tokens.estimate(new JsonPrimitive(line + "\n").toString());
+            if (cost > budget) {
+                if (budget > 0) outline.add("…");
+                break;
+            }
+            outline.add(line);
+            budget -= cost;
+        }
+        return outline.toString();
     }
 
     static String truncate(String s, int tokens) {

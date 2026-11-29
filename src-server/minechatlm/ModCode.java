@@ -123,9 +123,10 @@ final class ModCode {
     }
 
     private static boolean isMenu(String name) {
+        if (name.contains(".client.")) return false;
         try {
             return AbstractContainerMenu.class.isAssignableFrom(Class.forName(name, false, ModCode.class.getClassLoader()));
-        } catch (ClassNotFoundException | LinkageError ignored) { return false; }
+        } catch (ClassNotFoundException | LinkageError | RuntimeException ignored) { return false; }
     }
 
     static JsonObject read(String name, String method) {
@@ -148,6 +149,15 @@ final class ModCode {
                     var out = success();
                     out.addProperty("source", path.getFileName() + "!/" + entry(name) + (method.isEmpty() ? "" : "#" + method));
                     addList(out, "references", ModCodeFacts.references(data, name, members(zip)));
+                    if (method.isEmpty()) {
+                        out.addProperty("code", ModCodeFacts.stripImports(source));
+                        if (Tokens.estimate(out.toString()) <= CAP) return out;
+                        out.addProperty("code", "");
+                        out.addProperty("truncated", true);
+                        out.addProperty("note", "類別大綱。指定 method 可讀完整方法。");
+                        out.addProperty("code", ModCodeFacts.outline(data, CAP - Tokens.estimate(out.toString())));
+                        return out;
+                    }
                     int budget = Math.max(1, CAP - Tokens.estimate(out.toString()) - 32);
                     String excerpt = ModCodeFacts.truncate(source, budget);
                     if (!excerpt.equals(source)) out.addProperty("truncated", true);
