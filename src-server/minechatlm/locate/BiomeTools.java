@@ -21,17 +21,20 @@ final class BiomeTools {
             default -> StructureService.err("unknown tool: " + tool);
         };
     }
-    private static int[] origin(JsonObject a, ActiveAsk.Info ask, JsonObject identity) {
+    static int[] origin(JsonObject a, ActiveAsk.Info ask, JsonObject identity) {
         String kx = StructureTools.has(a, "x") ? "x" : "from_x", kz = StructureTools.has(a, "z") ? "z" : "from_z";
         if (StructureTools.has(a, kx) && StructureTools.has(a, kz)) {
             identity.addProperty("from_source", "args");
-            return new int[] {(int) Math.floor(a.get(kx).getAsDouble()), (int) Math.floor(a.get(kz).getAsDouble())};
+            return new int[] {coordinate(a, kx, 0), coordinate(a, kz, 0)};
         }
         if (ask == null) return null;
         identity.addProperty("from_source", "active_ask");
         return new int[] {ask.x(), ask.z()};
     }
-    private static String dim(JsonObject a, ActiveAsk.Info ask) {
+    static int coordinate(JsonObject a, String key, int fallback) {
+        return StructureTools.has(a, key) ? (int) Math.floor(a.get(key).getAsDouble()) : fallback;
+    }
+    static String dim(JsonObject a, ActiveAsk.Info ask) {
         return StructureTools.has(a, "dimension") ? StructureTools.normDim(StructureTools.str(a, "dimension"))
                 : ask != null && !ask.dimension().isBlank() ? ask.dimension() : "minecraft:overworld";
     }

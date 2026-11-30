@@ -25,8 +25,11 @@ import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.tags.TagKey;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.util.datafix.DataFixers;
-import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.*;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
@@ -173,6 +176,59 @@ public final class ShadowWorld implements AutoCloseable {
 
     public int surfaceY(Dim d, int x, int z) {
         return d.gen().getFirstOccupiedHeight(x, z, Heightmap.Types.WORLD_SURFACE_WG, d.height(), d.random());
+    }
+
+    int heightAt(Dim d, Heightmap.Types type, int x, int z) {
+        return d.gen().getBaseHeight(x, z, type, d.height(), d.random());
+    }
+
+    NoiseColumn column(Dim d, int x, int z) { return d.gen().getBaseColumn(x, z, d.height(), d.random()); }
+    BlockState baseBlock(Dim d, BlockPos p) { return column(d, p.getX(), p.getZ()).getBlock(p.getY()); }
+    BiomeManager biomeManager(Dim d) {
+        return new BiomeManager((x, y, z) -> d.biomes().getNoiseBiome(x, y, z, d.random().sampler()),
+                BiomeManager.obfuscateSeed(seed));
+    }
+
+    WorldgenRandom featureRandom(BlockPos origin, int index, int step) {
+        var random = new WorldgenRandom(new XoroshiroRandomSource(0L));
+        long decorationSeed = random.setDecorationSeed(seed, origin.getX(), origin.getZ());
+        random.setFeatureSeed(decorationSeed, index, step);
+        return random;
+    }
+
+    BlockPos spawn(long deadline) {
+        if (server != null) return server.getWorldData().overworldData().getSpawnPos();
+        Dim d = dim("minecraft:overworld");
+        ChunkPos center = new ChunkPos(d.random().sampler().findSpawnPosition());
+        int x = center.getMiddleBlockX(), z = center.getMiddleBlockZ();
+        int y = d.gen().getSpawnHeight(d.height());
+        if (y < d.height().getMinBuildHeight()) y = heightAt(d, Heightmap.Types.WORLD_SURFACE_WG, x, z);
+        // Match setInitialSpawn's chunk order and PlayerRespawnLogic's column order on base terrain.
+        for (var p : BlockPos.spiralAround(new BlockPos(center.x, 0, center.z), 5, Direction.EAST, Direction.SOUTH)) {
+            var chunk = new ChunkPos(p.getX(), p.getZ());
+            for (int bx = chunk.getMinBlockX(); bx <= chunk.getMaxBlockX(); bx++)
+                for (int bz = chunk.getMinBlockZ(); bz <= chunk.getMaxBlockZ(); bz++) {
+                    if (System.nanoTime() >= deadline || Thread.currentThread().isInterrupted()) return null;
+                    BlockPos pos = spawnInColumn(d, bx, bz);
+                    if (pos != null) return pos;
+                }
+        }
+        return new BlockPos(x, y, z);
+    }
+
+    private BlockPos spawnInColumn(Dim d, int x, int z) {
+        int motion = heightAt(d, Heightmap.Types.MOTION_BLOCKING, x, z) - 1;
+        if (motion < d.height().getMinBuildHeight()) return null;
+        int surface = surfaceY(d, x, z);
+        if (surface <= motion && surface > heightAt(d, Heightmap.Types.OCEAN_FLOOR_WG, x, z) - 1) return null;
+        NoiseColumn terrain = column(d, x, z);
+        for (int y = motion + 1; y >= d.height().getMinBuildHeight(); y--) {
+            var state = terrain.getBlock(y);
+            if (!state.getFluidState().isEmpty()) break;
+            BlockPos pos = new BlockPos(x, y, z);
+            if (Block.isFaceFull(state.getCollisionShape(EmptyBlockGetter.INSTANCE, pos), Direction.UP)) return pos.above();
+        }
+        return null;
     }
     public float[] climate(Dim d, int x, int y, int z) {
         var tp = d.random().sampler().sample(QuartPos.fromBlock(x), QuartPos.fromBlock(y), QuartPos.fromBlock(z));

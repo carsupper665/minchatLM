@@ -100,6 +100,8 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-server/minechatlm/WebNotes.java" \
     "$ROOT/tests/minechatlm/WebNotesTest.java" \
     "$ROOT/src-server/minechatlm/StreamEvents.java" \
+    "$ROOT/src-server/minechatlm/locate/FeaturePlacement.java" \
+    "$ROOT/tests/minechatlm/locate/FeaturePlacementTest.java" \
     "$ROOT/src-server/minechatlm/locate/WorldTools.java" \
     "$ROOT/tests/minechatlm/locate/WorldToolsTest.java" \
     "$ROOT/src-client/minechatlm/client/ItemNames.java" \
@@ -123,6 +125,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/client/WindowsDibTest.java"
   export MINE_CHAT_LM_ROOT="$ROOT"
   for c in \
+    minechatlm.locate.FeaturePlacementTest \
     minechatlm.text.ZhConvTest \
     minechatlm.client.ItemNamesTest \
     minechatlm.client.BareItemIdsTest \
@@ -198,6 +201,7 @@ run() {
   "$JAVA" -Dminechatlm.root="$ROOT" -cp "$TEST_OUT:${CP#:}" "$@"
 }
 
+run minechatlm.locate.FeaturePlacementTest
 run minechatlm.CliParseTest
 run minechatlm.VanillaKnowledgeTest
 run minechatlm.KbFileToolsTest
