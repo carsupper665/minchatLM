@@ -17,6 +17,8 @@ public final class KbLookupTest {
         check(KbLookup.registryId("item").equals("minecraft:item"), "short registry id");
         check(KbLookup.registryId("minecraft:enchantment").equals("minecraft:enchantment"), "dynamic registry id");
         check(KbLookup.registryId("custom:path/registry").equals("custom:path/registry"), "custom registry id");
+        check(KbLookup.registryId(" #minecraft:logs ").equals(KbLookup.registryId("minecraft:logs")), "namespaced tag with #");
+        check(KbLookup.registryId("#logs").equals(KbLookup.registryId("logs")), "short tag with #");
         check(KbLookup.registryId("bad:Registry") == null, "invalid registry id");
         var ids = IntStream.range(0, 301).mapToObj(i -> "example:value_" + i).toList();
         var tag = KbLookup.tagResult("minecraft:item", "example:tag", ids);

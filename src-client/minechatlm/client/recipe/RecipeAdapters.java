@@ -74,8 +74,7 @@ public final class RecipeAdapters {
             Class<?> c = Class.forName(className);
             return (RecipeAdapter) c.getDeclaredConstructor().newInstance();
         } catch (Throwable t) {
-            MineChatLmClient.LOGGER.warn("[mine-chat-lm-client] recipe adapter {} failed: {}",
-                    className, t.toString());
+            MineChatLmClient.LOGGER.warn("[mine-chat-lm-client] recipe adapter {} failed", className, t);
             return null;
         }
     }

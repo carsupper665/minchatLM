@@ -1,6 +1,7 @@
 package minechatlm.locate;
 
 import com.google.gson.*;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
@@ -12,9 +13,15 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.*;
 import net.minecraft.world.level.biome.FeatureSorter;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ProtoChunk;
+import net.minecraft.world.level.chunk.UpgradeData;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
 import net.minecraft.world.level.levelgen.placement.*;
+import net.minecraft.world.ticks.BlackholeTickAccess;
 
 import static net.minecraft.world.level.levelgen.placement.PlacementModifierType.*;
 
@@ -22,7 +29,7 @@ final class FeatureTools {
     private static final Set<PlacementModifierType<?>> SUPPORTED = Set.of(COUNT, RARITY_FILTER, IN_SQUARE,
             HEIGHT_RANGE, HEIGHTMAP, BIOME_FILTER, ENVIRONMENT_SCAN, SURFACE_RELATIVE_THRESHOLD_FILTER,
             NOISE_BASED_COUNT, NOISE_THRESHOLD_COUNT, BLOCK_PREDICATE_FILTER);
-    private record Hit(String id, BlockPos pos, double distance) {}
+    private record Hit(String id, BlockPos pos, double distance, boolean verified) {}
     private record Placement(String id, PlacedFeature feature, PlacementContext context, int index, int step) {}
     static JsonObject spawn(ShadowWorld world, long budgetMs) {
         BlockPos spawn = world.spawn(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(budgetMs));
@@ -53,9 +60,12 @@ final class FeatureTools {
         if (veins && (!(d.gen() instanceof NoiseBasedChunkGenerator noise) || !noise.generatorSettings().value().oreVeinsEnabled()))
             return StructureService.err("這個維度沒有啟用雜訊礦脈生成。");
         List<Placement> placements = new ArrayList<>();
+        Map<Long, NoiseColumn> columns = new HashMap<>();
+        Map<BlockPos, BlockEntity> blockEntities = new HashMap<>();
+        Map<Long, ProtoChunk> scratchChunks = new HashMap<>();
         int padding = 0;
         if (!veins) {
-            var level = samplingLevel(world, d);
+            var level = samplingLevel(world, d, columns, blockEntities, scratchChunks);
             var steps = FeatureSorter.buildFeaturesPerStep(List.copyOf(d.biomes().possibleBiomes()),
                     biome -> d.gen().getBiomeGenerationSettings(biome).features(), true);
             for (String id : matched) {
@@ -91,19 +101,39 @@ final class FeatureTools {
             if (System.nanoTime() >= deadline || Thread.currentThread().isInterrupted()) { timedOut = true; break; }
             var chunk = new ChunkPos(center.x + offset.getX(), center.z + offset.getZ());
             if (veins) { oreHits(world, d, chunk, from, collect); continue; }
+            columns.clear();
+            blockEntities.clear();
+            scratchChunks.clear();
+            Map<PlacedFeature, Boolean> scheduledFeatures = new HashMap<>();
             BlockPos origin = chunk.getWorldPosition().atY(SectionPos.sectionToBlockCoord(d.height().getMinSection()));
             for (Placement p : placements) {
+                boolean checkSchedule = padding != 0 || p.feature().placement().stream().noneMatch(m -> m.type() == BIOME_FILTER);
+                // Base columns omit the surface layer needed by surface features.
+                boolean surface = p.feature().placement().stream().anyMatch(m -> m.type() == HEIGHTMAP);
                 var random = world.featureRandom(origin, p.index(), p.step());
+                var feature = p.feature().feature().value();
                 try {
-                    var positions = FeaturePlacement.positions(origin, p.feature().placement(), (modifier, pos) -> {
+                    FeaturePlacement.positions(origin, p.feature().placement(), (modifier, pos) -> {
                         try { return modifier.getPositions(p.context(), random, pos); }
                         catch (UnsupportedOperationException e) {
                             throw new UnsupportedOperationException(modifierName(modifier) + "（" + e.getMessage() + "）", e);
                         }
-                    }).map(BlockPos::immutable).toList();
-                    if (!positions.isEmpty() && (padding == 0 && p.feature().placement().stream().anyMatch(m -> m.type() == BIOME_FILTER)
-                            || scheduled(d, p.feature(), chunk)))
-                        positions.forEach(pos -> collect.accept(new Hit(p.id(), pos, ShadowWorld.horiz(from, pos.getX(), pos.getZ()))));
+                    }).forEach(pos -> {
+                        // The next modifier roll must observe the random draws made by this placement.
+                        if (checkSchedule && !scheduledFeatures.computeIfAbsent(p.feature(), f -> scheduled(d, f, chunk))) return;
+                        var candidate = pos.immutable();
+                        boolean verified = false;
+                        if (!surface) {
+                            try {
+                                if (!feature.place(p.context().getLevel(), d.gen(), random, candidate)) return;
+                                verified = true;
+                            } catch (UnsupportedOperationException e) {
+                                // Keep the placement candidate when the proxy cannot verify it.
+                            }
+                        }
+                        collect.accept(new Hit(p.id(), candidate,
+                                ShadowWorld.horiz(from, candidate.getX(), candidate.getZ()), verified));
+                    });
                 } catch (UnsupportedOperationException e) {
                     return StructureService.err("無法模擬「" + p.id() + "」的放置修飾：" + e.getMessage());
                 }
@@ -114,13 +144,14 @@ final class FeatureTools {
         out.addProperty("world_source", world.live() ? "server" : "local");
         out.addProperty("timed_out", timedOut); out.addProperty("radius", radius);
         out.addProperty("note", "放置推算，可能不存在。"
-                + (veins ? "礦脈依每個區塊的取樣點搜尋。" : "地形取樣未套用雕刻、地表層或其他地物的變更；未執行地物生成，後續嘗試的隨機序列可能不同。"));
+                + (veins ? "礦脈依每個區塊的取樣點搜尋。" : "基礎地形取樣不含雕刻洞穴、地表層及較早生成的地物，結果並非百分之百準確。"));
         JsonArray results = new JsonArray();
         hits.stream().sorted(nearest).forEach(hit -> {
             JsonObject result = position(hit.pos());
             result.addProperty("id", hit.id());
             result.addProperty("distance", hit.distance());
             result.addProperty("direction", StructureTools.direction(hit.pos().getX() - x, hit.pos().getZ() - z));
+            if (!hit.verified()) result.addProperty("note", "未驗證");
             results.add(result);
         });
         out.add("hits", results); return out;
@@ -143,18 +174,55 @@ final class FeatureTools {
         return false;
     }
 
-    private static WorldGenLevel samplingLevel(ShadowWorld world, ShadowWorld.Dim d) {
+    private static WorldGenLevel samplingLevel(ShadowWorld world, ShadowWorld.Dim d, Map<Long, NoiseColumn> columns,
+                                               Map<BlockPos, BlockEntity> blockEntities,
+                                               Map<Long, ProtoChunk> scratchChunks) {
         var biomes = world.biomeManager(d);
         return (WorldGenLevel) Proxy.newProxyInstance(WorldGenLevel.class.getClassLoader(), new Class<?>[] {WorldGenLevel.class},
                 (proxy, method, args) -> switch (method.getName()) {
                     case "getHeight" -> args == null ? d.height().getHeight()
                             : world.heightAt(d, (Heightmap.Types) args[0], (int) args[1], (int) args[2]);
                     case "getMinBuildHeight" -> d.height().getMinBuildHeight();
-                    case "getBiome" -> biomes.getBiome((BlockPos) args[0]);
-                    case "getBlockState" -> world.baseBlock(d, (BlockPos) args[0]);
-                    case "isOutsideBuildHeight" -> d.height().isOutsideBuildHeight(args[0] instanceof BlockPos pos ? pos.getY() : (int) args[0]);
-                    default -> throw new UnsupportedOperationException(method.getName());
+                    case "getBiomeManager" -> biomes;
+                    case "getSeed" -> d.state().getLevelSeed();
+                    case "getBlockState" -> {
+                        var pos = (BlockPos) args[0];
+                        yield sampledColumn(world, d, columns, pos.getX(), pos.getZ()).getBlock(pos.getY());
+                    }
+                    case "getFluidState" -> ((WorldGenLevel) proxy).getBlockState((BlockPos) args[0]).getFluidState();
+                    case "setBlock" -> {
+                        var pos = (BlockPos) args[0];
+                        var state = (BlockState) args[1];
+                        if (state.getBlock() instanceof EntityBlock block) {
+                            var key = pos.immutable();
+                            blockEntities.put(key, block.newBlockEntity(key, state));
+                        } else {
+                            blockEntities.remove(pos);
+                        }
+                        yield true;
+                    }
+                    case "removeBlock", "destroyBlock" -> true;
+                    case "scheduleTick" -> null;
+                    case "getBlockTicks", "getFluidTicks" -> BlackholeTickAccess.emptyLevelList();
+                    default -> {
+                        if (method.isDefault()) yield InvocationHandler.invokeDefault(proxy, method, args);
+                        yield switch (method.getName()) {
+                            case "getBlockEntity" -> blockEntities.get((BlockPos) args[0]);
+                            // Vanilla marks post-processing on the returned chunk. These chunks are discarded.
+                            case "getChunk" -> scratchChunks.computeIfAbsent(ChunkPos.asLong((int) args[0], (int) args[1]),
+                                    key -> scratchChunk(world, d, new ChunkPos((int) args[0], (int) args[1])));
+                            default -> throw new UnsupportedOperationException(method.getName());
+                        };
+                    }
                 });
+    }
+
+    private static NoiseColumn sampledColumn(ShadowWorld world, ShadowWorld.Dim d, Map<Long, NoiseColumn> columns, int x, int z) {
+        return columns.computeIfAbsent(ChunkPos.asLong(x, z), key -> world.column(d, x, z));
+    }
+
+    private static ProtoChunk scratchChunk(ShadowWorld world, ShadowWorld.Dim d, ChunkPos pos) {
+        return new ProtoChunk(pos, UpgradeData.EMPTY, d.height(), world.registries.registryOrThrow(Registries.BIOME), null);
     }
 
     private static void oreHits(ShadowWorld world, ShadowWorld.Dim d, ChunkPos chunk, BlockPos from, Consumer<Hit> collect) {
@@ -167,7 +235,7 @@ final class FeatureTools {
                 String id = state.is(Blocks.COPPER_ORE) || state.is(Blocks.RAW_COPPER_BLOCK) ? "copper"
                         : state.is(Blocks.DEEPSLATE_IRON_ORE) || state.is(Blocks.RAW_IRON_BLOCK) ? "iron" : null;
                 if (id == null) continue;
-                Hit hit = new Hit(id, new BlockPos(x, y, z), ShadowWorld.horiz(from, x, z));
+                Hit hit = new Hit(id, new BlockPos(x, y, z), ShadowWorld.horiz(from, x, z), true);
                 nearest.merge(id, hit, (first, second) -> first.distance() <= second.distance() ? first : second);
             }
         }

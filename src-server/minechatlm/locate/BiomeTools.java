@@ -83,12 +83,14 @@ final class BiomeTools {
         int surfY = world.surfaceY(d, xz[0], xz[1]);
         WorldTools.YSpec ys = WorldTools.parseY(StructureTools.str(a, "y"));
         int y = "surface".equals(ys.mode()) ? surfY : "underground".equals(ys.mode()) ? (ask != null ? ask.y() : 0) : ys.y();
-        String bid = world.noiseBiome(d, QuartPos.fromBlock(xz[0]), QuartPos.fromBlock(y), QuartPos.fromBlock(xz[1]));
+        var biome = d.biomes().getNoiseBiome(QuartPos.fromBlock(xz[0]), QuartPos.fromBlock(y),
+                QuartPos.fromBlock(xz[1]), d.random().sampler());
+        String bid = biome.unwrapKey().map(key -> key.location().toString()).orElse("?");
         float[] c = world.climate(d, xz[0], y, xz[1]);
         JsonObject out = new JsonObject(), cl = new JsonObject();
         out.addProperty("ok", true); out.addProperty("dimension", dim); out.addProperty("x", xz[0]); out.addProperty("y", y); out.addProperty("z", xz[1]);
         out.addProperty("surface_y", surfY); out.addProperty("biome_id", bid); out.addProperty("biome_name", WorldTools.biomeName(bid, KbTools.languages()));
-        cl.addProperty("temperature", c[0]); cl.addProperty("humidity", c[1]); cl.addProperty("continentalness", c[2]);
+        cl.addProperty("temperature", biome.value().getBaseTemperature()); cl.addProperty("humidity", c[1]); cl.addProperty("continentalness", c[2]);
         cl.addProperty("erosion", c[3]); cl.addProperty("weirdness", c[4]); cl.addProperty("depth", c[5]);
         out.add("climate", cl); out.addProperty("world_source", world.live() ? "server" : "local");
         return out;

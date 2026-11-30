@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -20,6 +21,12 @@ import static minechatlm.util.JsonUtil.str;
 /** Codex app-server JSON-RPC over stdio, as described by generate-ts. */
 final class CodexAppServer implements AutoCloseable {
     private static final Gson GSON = new Gson();
+    static List<String> launchArgs(String executable) {
+        return List.of(executable, "app-server",
+                "-c", "approval_policy=\"on-request\"",
+                "-c", "sandbox_mode=\"read-only\"");
+    }
+
     static JsonObject object(Map<String, ?> fields) {
         return GSON.toJsonTree(fields).getAsJsonObject();
     }

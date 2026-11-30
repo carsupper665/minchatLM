@@ -511,6 +511,16 @@ public final class CliBackend {
         }
     }
 
+    static void addGrokEnvironment(ProcessBuilder builder, boolean viaWsl) {
+        // 2.6.3: grok skips repo-local MCP servers (our KB tools) in a folder the user never
+        // trusted. Lift the gate for this process only; nothing is written to ~/.grok.
+        builder.environment().put("GROK_FOLDER_TRUST", "0");
+        if (viaWsl) {
+            String wslenv = builder.environment().getOrDefault("WSLENV", "");
+            if (!wslenv.contains("GROK_FOLDER_TRUST")) builder.environment().put("WSLENV", (wslenv.isBlank() ? "" : wslenv + ":") + "GROK_FOLDER_TRUST/u");
+        }
+    }
+
     private static Result exec(CliResolver.Resolved cli, List<String> argv, Path work,
                                String resumeSessionId, String kind,
                                StreamEvents.Progress progress) {
@@ -529,15 +539,7 @@ public final class CliBackend {
                 builder.directory(work.toFile());
             }
             WslSupport.enrichPath(builder, cli.path, AiConfig.get());
-            if ("grok".equals(kind)) {
-                // 2.6.3: grok skips repo-local MCP servers (our KB tools) in a folder the user never
-                // trusted. Lift the gate for this process only; nothing is written to ~/.grok.
-                builder.environment().put("GROK_FOLDER_TRUST", "0");
-                if (cli.viaWsl) {
-                    String wslenv = builder.environment().getOrDefault("WSLENV", "");
-                    if (!wslenv.contains("GROK_FOLDER_TRUST")) builder.environment().put("WSLENV", (wslenv.isBlank() ? "" : wslenv + ":") + "GROK_FOLDER_TRUST/u");
-                }
-            }
+            if ("grok".equals(kind)) addGrokEnvironment(builder, cli.viaWsl);
             // 2.6.1: lets mine-chat-lm-kb-mcp tag tool calls with the in-flight ask (if the CLI passes env down).
             String askId = ActiveAsk.currentId();
             if (!askId.isEmpty()) {

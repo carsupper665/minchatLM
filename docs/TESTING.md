@@ -52,7 +52,7 @@ Resolved from `$LUNCHTIME_TESTENV/client/libraries` and `.../dedicated/libraries
 - `jna-platform-5.14.0.jar`
 - `joml-1.10.5.jar`
 
-Optional, compile-only (the jar still runs without them; recipe-viewer adapters are optional at runtime):
+Optional, compile-only. If the EMI, JEI, or REI API jar is absent, the built jar omits that integration.
 
 - `emi-1.1.24+1.21.1+neoforge.jar` (from `client/mods`)
 - `architectury-13.0.11-neoforge.jar`

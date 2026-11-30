@@ -7,6 +7,8 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import static minechatlm.util.JsonUtil.shorten;
 
 /** Rules shared by the resident permission callbacks and the generated Claude hook. */
@@ -20,7 +22,7 @@ public final class ToolPolicy {
     private static final String SCREENSHOT_ONLY = "只能讀取上傳資料夾內的截圖";
     private static final Pattern ALLOWED_TOOL = Pattern.compile(ALLOWED);
     private static final Pattern IMAGE_FILE = Pattern.compile(IMAGE);
-    private static final System.Logger LOG = System.getLogger(ToolPolicy.class.getName());
+    private static final Logger LOG = LoggerFactory.getLogger(ToolPolicy.class);
     private static Blocked blocked = new Blocked(0, "");
 
     private ToolPolicy() {}
@@ -54,7 +56,7 @@ public final class ToolPolicy {
 
     static synchronized void record(UUID player, String cli, String tool, String reason) {
         String label = shorten(tool.replace('\r', ' '), 100);
-        LOG.log(System.Logger.Level.INFO, "工具審核 player={0} cli={1} tool={2} reason={3}",
+        LOG.info("工具審核 player={} cli={} tool={} reason={}",
                 player == null ? "unknown" : player.toString(), cli, label, reason);
         blocked = new Blocked(blocked.count() + 1, cli + " / " + label + "（" + reason + "）");
     }

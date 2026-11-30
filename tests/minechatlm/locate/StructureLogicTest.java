@@ -3,7 +3,9 @@ package minechatlm.locate;
 import com.google.gson.JsonObject;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.SharedConstants;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.Bootstrap;
 
 /**
  * T-08 / REV-14：StructureTools 與 StructureCatalog 純計算邏輯的行為保護測試。
@@ -16,6 +18,7 @@ public final class StructureLogicTest {
 
     public static void main(String[] args) throws Exception {
         testListStructures();
+        testCherryGroveTemperature();
         // 8 方位 + 就在這裡（0 度 = 北 -Z，90 度 = 東 +X）
         eq("dir here (0,0)", "就在這裡", StructureTools.direction(0, 0));
         eq("dir here (0.5,-0.5)", "就在這裡", StructureTools.direction(0.5, -0.5));
@@ -60,6 +63,28 @@ public final class StructureLogicTest {
             System.exit(1);
         }
         System.out.println("StructureLogicTest ok");
+    }
+
+    private static void testCherryGroveTemperature() throws Exception {
+        SharedConstants.tryDetectVersion();
+        var stdout = System.out;
+        var stderr = System.err;
+        try {
+            Bootstrap.bootStrap();
+        } finally {
+            System.setOut(stdout);
+            System.setErr(stderr);
+        }
+        try (var world = ShadowWorld.create(20261130L, List.of())) {
+            var args = new JsonObject();
+            args.addProperty("x", 0);
+            args.addProperty("y", "64");
+            args.addProperty("z", 0);
+            var out = BiomeTools.dispatch("world_info", args, world, null, new JsonObject(), 0);
+            eq("world_info biome", "minecraft:cherry_grove", out.get("biome_id").getAsString());
+            eq("world_info cherry grove temperature", 0.5f,
+                    out.getAsJsonObject("climate").get("temperature").getAsFloat());
+        }
     }
 
     @SuppressWarnings("unchecked")

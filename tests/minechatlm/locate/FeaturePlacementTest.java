@@ -25,6 +25,14 @@ public final class FeaturePlacementTest {
 
         Function<Integer, Stream<Integer>> rejectAll = y -> Stream.empty();
         equal(List.of(), FeaturePlacement.positions(0, List.of(rejectAll, count, heightRange), Function::apply).toList());
+
+        var random = Arrays.stream(new int[] {12, 1, 24, 0, 36, 1}).iterator();
+        Function<Integer, Stream<Integer>> draw = y -> Stream.of(random.nextInt());
+        var placed = new ArrayList<Integer>();
+        FeaturePlacement.positions(0, List.of(count, draw), Function::apply).forEach(y -> {
+            if (random.nextInt() == 1) placed.add(y);
+        });
+        equal(List.of(12, 36), placed);
         System.out.println("FeaturePlacementTest ok");
     }
 
