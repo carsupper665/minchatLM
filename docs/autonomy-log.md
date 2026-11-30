@@ -125,7 +125,18 @@
   4. 計畫一致性：只動清單內的檔（`KbFileTools` 是我為了去重複改的）。合併衝突只在工具清單（MCP 腳本、`McpScriptSyncTest`），兩邊都保留。
 - 留給你實機測：問一個要查網路的模組問題，AI 存筆記；再問一次先讀筆記。
 
+## T-24b 出生點、地物（完成，r51）
+- worker：agy 額度用完沒動到，改由 codex `gpt-6.2-sol` medium 在 08:30 自動接手完成。
+- 我補的：`McpScriptSyncTest` 工具清單加 `world_spawn`、`locate_feature`（worker 回報不在它的白名單）。
+- 四項審查：
+  1. 品質：`world_spawn` 伺服器模式讀存檔出生點，本地模式照原版 `setInitialSpawn`／`PlayerRespawnLogic` 的搜尋順序在種子地形上推算並標「推算值」；`locate_feature` 用 `FeatureSorter` 取得各步驟地物、用原版裝飾亂數種子（`setDecorationSeed`／`setFeatureSeed`）套放置修飾算位置，礦脈取樣雜訊柱。不支援的放置修飾會列出 id。worker 用 javap 查證 API。完整＋`--pure` 全過（第一次 `SendLagReproTest` 因我同時在錄 codex、機器忙而超時，重跑通過）。
+  2. 精簡：+299 行（上限 300）；座標、維度沿用 T-24a 的 `BiomeTools` 方法。
+  3. 邊界：結果標明是放置估算（地形取樣沒有挖洞與表層處理，地物可能不存在）；礦脈每區塊取 4 欄。
+  4. 計畫一致性：地物沒有官方中文名，worker 寫了一份小對照表（地牢、晶洞、化石、沙漠水井、熔岩池、礦脈），比照結構名稱的做法，接受。取樣世界用 `java.lang.reflect.Proxy` 做最小的 level 介面（為了跑原版放置修飾），有點取巧但範圍小。
+- 留給你實機測：問出生點、最近的地牢／晶洞／沙漠水井，跟 Seed Map 同種子對照。
+
 ## 進度
 - 目前：使用者要求「Seed Map 查得到的 AI 都要查得到」。缺口分析在 `docs/gap-seed-map.md`，新增 T-24a（生態域、座標資訊、史萊姆區塊、F7 認 `/ai seed`）、T-24b（出生點、地物）、T-24c（洞穴峽谷），T-17c skill 加地圖查詢一節並排到 T-24 之後。
 - 06:42 agy 額度用完（約 10:50 恢復）：T-22 做到一半（worktree `wt-t22`，約 394k token），T-24b 沒動到。已排 tmux `T-22`、`T-24b` 在 08:30 改用 codex `gpt-6.2-sol` medium 自動接續（codex 08:24 恢復）。
-- 下一張：T-24b、T-22（08:30 自動開始）。
+- T-22：codex 做完第一輪，審查退回兩件事（缺成功回合的真實 fixture——我已自己錄 `turn-success.jsonl`；app-server 路徑沒把推理／工具進度送到遊戲內進度顯示），codex 修正中（worktree `wt-t22`）。
+- 下一張：T-24c（codex，主工作區）。
