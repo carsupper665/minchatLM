@@ -159,6 +159,16 @@
 - ADR：`docs/adr/0001-no-terminal-generic-tools.md`、`docs/adr/0002-codex-app-server.md`。
 - 新票：`T-25-tool-cleanup.md`（舊工具整理，含「鑽石怎麼拿」漏掉落）、`T-21-tool-review.md`（工具審核）。
 
+## T-17c 通用 skill＋物品程式碼索引（完成，r54）
+- worker：codex `gpt-6.2-sol` medium。
+- 我修的：讀模組版本的反射程式重複三處（`KbTools` 兩處、`ModCode` 一處）→ 抽成 `ModVersion.of`；拿掉只是轉呼叫的 `ModCode.modFileFor`；skill 描述「整合包」改「伺服器」。
+- 四項審查：
+  1. 品質：skill 內容含資料位置、資料 vs 程式碼的判斷、附魔流程（含查類別覆寫 `supportsEnchantment`／`isPrimaryItemFor`）、掉落機率正確算法、列某類配方、地圖查詢（列出現有全部地圖工具與精度說明、多條件查詢組合）、網路筆記。隨 jar 打包，寫到工作資料夾 `.claude/skills`、`.agents/skills`、`.grok/skills`。prompt 一句指向 skill；玩家訊息有 `[item:...]` 時附最多 3 個物品的模組、版本、jar、物品／方塊／方塊實體類別。完整＋`--pure` 全過。
+  2. 精簡：+104 行（上限 150，不含 SKILL.md）。
+  3. 邊界：skill 資源缺失記 warn；物品查不到類別就略過。
+  4. 計畫一致性：grok 專案 skill 位置 `.grok/skills/` worker 沒查證；我看使用者機器的 `~/.grok/skills/<名稱>/SKILL.md` 結構一致，先接受，但專案層級沒有官方文件佐證。CLI 啟動參數會不會擋掉專案 skill 也沒實測。
+- 留給你實機測：問鑽石菜刀能上哪些附魔，AI 照 skill 查（含類別覆寫），不開終端機；三家 CLI 是否讀到 skill。
+
 ## 進度
-- 目前：T-17c 已派工（codex，主工作區）。
-- 之後：T-25 → T-21。
+- 目前：T-25 已派工（codex，主工作區）。
+- 之後：T-21。
