@@ -183,8 +183,8 @@ public final class KnowledgeIndex {
         if (prefix == null) return null;
         String rest = key.substring(prefix.length());
         int dot = rest.indexOf('.');
-        if (dot <= 0 || dot == rest.length() - 1) return null;
-        return rest.substring(0, dot) + ":" + rest.substring(dot + 1).replace('.', '_');
+        if (dot <= 0 || dot == rest.length() - 1 || rest.indexOf('.', dot + 1) >= 0) return null;
+        return rest.substring(0, dot) + ":" + rest.substring(dot + 1);
     }
     public List<RecipeInfo> recipes() { return recipes; }
     public List<Chunk> docs() { return chunks; }

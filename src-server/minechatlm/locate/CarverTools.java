@@ -78,7 +78,7 @@ final class CarverTools {
                     String id = holder.unwrapKey().map(key -> key.location().toString()).orElse(kind);
                     starts(carver, context, random, chunk, start -> {
                         double distance = ShadowWorld.horiz(from, start.pos().getX(), start.pos().getZ());
-                        if (distance > RADIUS) return;
+                        if (distance > RADIUS || world.baseBlock(d, start.pos()).isAir()) return;
                         hits.add(new Hit(start, id, distance));
                         if (hits.size() > count) hits.poll();
                     });

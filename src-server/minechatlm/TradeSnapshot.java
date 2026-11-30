@@ -10,10 +10,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 final class TradeSnapshot {
     record Offer(String item, String price) {}
     private record Route(String kind, String source, int level, String price, boolean sample) {}
+    private static final Logger LOGGER = LoggerFactory.getLogger("mine-chat-lm");
     private static final Gson GSON = new Gson();
     private static volatile TradeSnapshot current;
     private final Map<String, List<Route>> routes = new HashMap<>();
@@ -29,8 +32,8 @@ final class TradeSnapshot {
         snapshot.completion.completeOnTimeout(true, timeoutMillis, TimeUnit.MILLISECONDS).whenComplete((timedOut, cancelled) -> {
             if (cancelled != null || timedOut) worker.interrupt();
             if (cancelled != null) return;
-            var level = timedOut ? System.Logger.Level.WARNING : System.Logger.Level.INFO;
-            System.getLogger("mine-chat-lm").log(level, "Trade sampling {0} after {1} ms",
+            var event = timedOut ? LOGGER.atWarn() : LOGGER.atInfo();
+            event.log("Trade sampling {} after {} ms",
                     timedOut ? "timed out" : "completed", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started));
         });
         worker.start();

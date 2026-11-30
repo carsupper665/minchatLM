@@ -33,6 +33,8 @@ export MINE_CHAT_LM_TESTENV=/path/to/testenv
 ./compile.sh
 ```
 
+EMI, JEI, and REI are optional at compile time. If a viewer API jar is absent, the built jar omits that integration.
+
 The jar is written to `mine-chat-lm-1.0.0-beta2.6r56.jar` in the repo root (gitignored). Unit tests:
 
 ```bash

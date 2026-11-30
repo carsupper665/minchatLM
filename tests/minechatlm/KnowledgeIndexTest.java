@@ -16,6 +16,8 @@ public final class KnowledgeIndexTest {
 
     public static void main(String[] args) {
         testRecipeIdOf();
+        eq("langKeyToId item name", "minecraft:diamond", KnowledgeIndex.langKeyToId("item.minecraft.diamond"));
+        eq("langKeyToId description", null, KnowledgeIndex.langKeyToId("item.minecraft.diamond.desc"));
         testNormName();
         testDropStop();
         testTokenize();

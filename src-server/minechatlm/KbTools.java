@@ -114,7 +114,8 @@ public final class KbTools {
         if (server == null) return err("resolve_tag requires a running Minecraft server");
         String registryId = KbLookup.registryId(registry);
         if (registryId == null) return err("invalid registry id: " + registry);
-        var tagId = ResourceLocation.tryParse(tag.strip());
+        String normalizedTag = KbLookup.registryId(tag);
+        var tagId = ResourceLocation.tryParse(normalizedTag == null ? KbLookup.stripTagMarker(tag) : normalizedTag);
         if (tagId == null || tagId.getPath().isEmpty()) return err("invalid tag id: " + tag);
         var registryKey = ResourceKey.createRegistryKey(ResourceLocation.parse(registryId));
         var live = server.registryAccess().registry(registryKey);

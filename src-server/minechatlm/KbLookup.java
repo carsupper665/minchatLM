@@ -14,8 +14,13 @@ final class KbLookup {
 
     private KbLookup() {}
 
-    static String registryId(String name) {
+    static String stripTagMarker(String name) {
         String id = name.strip();
+        return id.startsWith("#") ? id.substring(1) : id;
+    }
+
+    static String registryId(String name) {
+        String id = stripTagMarker(name);
         if (!id.contains(":")) id = "minecraft:" + id;
         return id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+") ? id : null;
     }

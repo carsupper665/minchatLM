@@ -71,10 +71,21 @@ if [ "$PURE" = 1 ]; then
       curl -fsSL -o "$GSON" https://repo1.maven.org/maven2/com/google/code/gson/gson/2.10.1/gson-2.10.1.jar
     fi
   fi
+  SLF4J=""
+  if [ -n "$TESTENV" ]; then
+    SLF4J="$(find "$TESTENV" -name 'slf4j-api-2.0.9.jar' 2>/dev/null | head -1 || true)"
+  fi
+  if [ -z "$SLF4J" ]; then
+    SLF4J=/tmp/slf4j-api-2.0.9.jar
+    if [ ! -s "$SLF4J" ]; then
+      curl -fsSL -o "$SLF4J" https://repo1.maven.org/maven2/org/slf4j/slf4j-api/2.0.9/slf4j-api-2.0.9.jar
+    fi
+  fi
+  PURE_CP="$GSON:$ASM:$SLF4J"
   PURE_OUT="$ROOT/out-pure"
   rm -rf "$PURE_OUT"
   mkdir -p "$PURE_OUT"
-  "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$GSON:$ASM" -d "$PURE_OUT" \
+  "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$PURE_CP" -d "$PURE_OUT" \
     "$ROOT/src-shared/minechatlm/text/ZhConv.java" \
     "$ROOT/src-shared/minechatlm/net/ImageFit.java" \
     "$ROOT/src-shared/minechatlm/util/JsonUtil.java" \
@@ -164,7 +175,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.locate.WorldToolsTest
   do
     echo "======= $c ======="
-    "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$GSON:$ASM" "$c"
+    "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$PURE_CP" "$c"
   done
   if [ -z "$TESTENV" ]; then
     echo "ResearchSkillTest, KbToolsTest and StructureLogicTest skipped: set MINE_CHAT_LM_TESTENV for their classpath"
@@ -188,10 +199,11 @@ CP="$MINE_CHAT_LM_OUT"
 add "$ASM"
 add "$CLIB/net/neoforged/neoforge/21.1.266/neoforge-21.1.266-universal.jar"
 add "$CLIB/net/minecraft/client/1.21.1-20240808.144430/client-1.21.1-20240808.144430-srg.jar"
+add "$CLIB/net/minecraft/client/1.21.1-20240808.144430/client-1.21.1-20240808.144430-extra.jar"
 add "$LIB/net/minecraft/server/1.21.1-20240808.144430/server-1.21.1-20240808.144430-srg.jar"
 add "$(findjar mergetool-2.0.0-api.jar)"
 for j in bus-8.0.5.jar loader-4.0.45.jar brigadier-1.3.10.jar authlib-6.0.54.jar gson-2.10.1.jar \
-         slf4j-api-2.0.9.jar guava-32.1.2-jre.jar log4j-api-2.22.1.jar fastutil-8.5.12.jar \
+         slf4j-api-2.0.9.jar guava-32.1.2-jre.jar failureaccess-1.0.1.jar log4j-api-2.22.1.jar fastutil-8.5.12.jar \
          datafixerupper-8.0.16.jar logging-1.2.7.jar commons-lang3-3.14.0.jar \
          netty-buffer-4.1.97.Final.jar netty-common-4.1.97.Final.jar netty-codec-4.1.97.Final.jar \
          netty-transport-4.1.97.Final.jar lwjgl-3.3.3.jar lwjgl-glfw-3.3.3.jar \

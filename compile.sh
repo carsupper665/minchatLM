@@ -99,9 +99,23 @@ for j in bus-8.0.5.jar loader-4.0.45.jar brigadier-1.3.10.jar authlib-6.0.54.jar
 done
 
 # Optional recipe-viewer APIs (compile only; runtime is optional)
-add "$CMODS/emi-1.1.24+1.21.1+neoforge.jar"
-add "${XEI:+$XEI/jei-1.21.1-neoforge-19.76.1.482.jar}"
-add "${XEI:+$XEI/RoughlyEnoughItems-16.0.799-neoforge.jar}"
+RECIPE_DIR="$SRC_CLIENT/minechatlm/client/recipe"
+SOURCE_FILTER=()
+recipe_api() {
+  local jar="$1" viewer="$2"
+  shift 2
+  if [ -f "$jar" ]; then
+    add "$jar"
+  else
+    echo "warning: $viewer API jar missing; $viewer integration omitted" >&2
+    for source in "$@"; do
+      SOURCE_FILTER+=(! -path "$RECIPE_DIR/$source")
+    done
+  fi
+}
+recipe_api "$CMODS/emi-1.1.24+1.21.1+neoforge.jar" EMI EmiAdapter.java
+recipe_api "${XEI:+$XEI/jei-1.21.1-neoforge-19.76.1.482.jar}" JEI JeiAdapter.java JeiPluginBridge.java
+recipe_api "${XEI:+$XEI/RoughlyEnoughItems-16.0.799-neoforge.jar}" REI ReiAdapter.java
 add "$CMODS/architectury-13.0.11-neoforge.jar"
 add "$CMODS/cloth-config-15.0.140-neoforge.jar"
 
@@ -117,7 +131,7 @@ mkdir -p "$OUT/assets"
 [ -d "$SRC_SERVER/assets" ] && cp -a "$SRC_SERVER/assets/." "$OUT/assets/"
 [ -d "$SRC_CLIENT/assets" ] && cp -a "$SRC_CLIENT/assets/." "$OUT/assets/"
 
-mapfile -t SOURCES < <(find "$SRC_SERVER" "$SRC_SHARED" "$SRC_CLIENT" -name '*.java' | sort)
+mapfile -t SOURCES < <(find "$SRC_SERVER" "$SRC_SHARED" "$SRC_CLIENT" -name '*.java' "${SOURCE_FILTER[@]}" | sort)
 echo "Compiling unified ${#SOURCES[@]} files with $JAVAC"
 echo "testenv: $TESTENV"
 "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "${CP#:}" -d "$OUT" "${SOURCES[@]}"

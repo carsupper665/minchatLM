@@ -175,7 +175,7 @@ public final class CodexAppServerTest {
 
     private static void contract() throws Exception {
         var notices = new LinkedBlockingQueue<JsonObject>();
-        var builder = new ProcessBuilder("codex", "app-server", "-c", "approval_policy=\"never\"")
+        var builder = new ProcessBuilder(CodexAppServer.launchArgs("codex"))
                 .directory(Files.createTempDirectory("codex-app-server-contract").toFile());
         try (var server = new CodexAppServer(builder.start(), notices::add, (kind, detail) -> false, System.err::println)) {
             JsonObject info = new JsonObject();

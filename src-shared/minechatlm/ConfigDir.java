@@ -1,8 +1,6 @@
 package minechatlm;
 
 import java.io.IOException;
-import java.lang.System.Logger;
-import java.lang.System.Logger.Level;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -10,10 +8,12 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Resolves the shared config directory for dedicated, integrated and client use. */
 public final class ConfigDir {
-    private static final Logger LOGGER = System.getLogger("mine-chat-lm");
+    private static final Logger LOGGER = LoggerFactory.getLogger("mine-chat-lm");
 
     private ConfigDir() {}
 
@@ -35,10 +35,10 @@ public final class ConfigDir {
             } catch (IOException | SecurityException cleanup) {
                 e.addSuppressed(cleanup);
             }
-            LOGGER.log(Level.WARNING, "[mine-chat-lm] Config migration failed, using " + legacy, e);
+            LOGGER.warn("[mine-chat-lm] Config migration failed, using {}", legacy, e);
             return legacy;
         }
-        LOGGER.log(Level.INFO, "[mine-chat-lm] Migrated config to {0}", dest);
+        LOGGER.info("[mine-chat-lm] Migrated config to {}", dest);
         return dest;
     }
 

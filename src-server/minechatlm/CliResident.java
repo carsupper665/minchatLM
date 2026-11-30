@@ -249,20 +249,18 @@ public final class CliResident {
 
     static List<String> argv(String kind, CliResolver.Resolved cli) {
         List<String> argv = new ArrayList<>();
-        argv.add(cli == null ? "" : cli.invoke);
+        String executable = cli == null ? "" : cli.invoke;
         if ("codex".equals(kind)) {
-            argv.add("app-server");
+            argv.addAll(CodexAppServer.launchArgs(executable));
             CliWebSearch.addOptions(argv, "codex", false);
             String m = AiConfig.get().model;
             if (m != null && !m.isBlank()) codexConfig(argv, "model", new com.google.gson.JsonPrimitive(m.trim()).toString());
             String e = AiConfig.get().reasoningEffort;
             if (e != null && !e.isBlank()) codexConfig(argv, "model_reasoning_effort", new com.google.gson.JsonPrimitive(e.trim()).toString());
-            // Strictest app-server policy: commands outside codex's built-in safe list ask approve() (ToolPolicy).
-            codexConfig(argv, "approval_policy", "\"untrusted\"");
-            codexConfig(argv, "sandbox_mode", "\"read-only\"");
             addCodexMcpOptions(argv, cli != null && cli.viaWsl);
             return argv;
         }
+        argv.add(executable);
         if ("claude".equals(kind)) {
             CliWebSearch.addOptions(argv, "claude", false);
             argv.add("acp");
@@ -386,6 +384,7 @@ public final class CliResident {
         if (!slot.cli.viaWsl) pb.directory(work.toFile()); // wsl.exe: wrapForWsl does `cd <linux work>`
         pb.redirectError(ProcessBuilder.Redirect.PIPE);
         WslSupport.enrichPath(pb, slot.cli.path, AiConfig.get());
+        if ("grok".equals(slot.kind)) CliBackend.addGrokEnvironment(pb, slot.cli.viaWsl);
         if (progress != null) progress.stage("正在啟動常駐 CLI…");
         Process process = pb.start();
         if ("codex".equals(slot.kind)) {

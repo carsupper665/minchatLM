@@ -93,7 +93,8 @@ public final class KnowledgeBase {
                         + "  " + (System.currentTimeMillis() - t0) + " ms";
                 built.setStatus(status);
                 if (!builtins.isEmpty()) {
-                    MineChatLm.LOGGER.info("[mine-chat-lm] KB Minecraft data: {}; NeoForge data: {}", minecraft, neoForge);
+                    MineChatLm.LOGGER.info("[mine-chat-lm] KB Minecraft data: {}; NeoForge data: {}",
+                            builtinSources.minecraft(), builtinSources.neoForge());
                 }
                 MineChatLm.LOGGER.info("[mine-chat-lm] KB {}", status);
                 if (cancelled != null && cancelled.getAsBoolean()) {
