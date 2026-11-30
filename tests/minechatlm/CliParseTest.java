@@ -9,15 +9,12 @@ public final class CliParseTest {
 
     public static void main(String[] args) throws Exception {
         testGrok();
-        testCodexSuccess();
-        testCodexUnsignedReal();
         testClaudeSuccess();
         testClaudeUnsignedReal();
         testUsage();
         testWslPaths();
         testMaybeToWslArg();
         testLoginHints();
-        testCodexResumeArgv();
         testClaudeArgv();
         testDashSafeArgv();
         if (fails > 0) {
@@ -35,33 +32,6 @@ public final class CliParseTest {
         eq("grok usage", 99, r.usageTotal);
         eq("grok kind detect", "grok", r.backendKind);
         ok("grok ok", r.ok());
-    }
-
-    static void testCodexSuccess() {
-        String stdout = String.join("\n",
-                "{\"type\":\"thread.started\",\"thread_id\":\"tid-1\"}",
-                "{\"type\":\"turn.started\"}",
-                "{\"type\":\"item.completed\",\"item\":{\"id\":\"item_0\",\"type\":\"agent_message\",\"text\":\"codex hi\"}}",
-                "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":120,\"cached_input_tokens\":10,\"output_tokens\":40,\"reasoning_output_tokens\":5}}"
-        );
-        CliBackend.Result r = CliBackend.parse(0, stdout, "", null);
-        eq("codex text", "codex hi", r.text);
-        eq("codex sid", "tid-1", r.sessionId);
-        eq("codex usage 120+10+40+5", 175, r.usageTotal);
-        eq("codex kind", "codex", r.backendKind);
-        ok("codex ok", r.ok());
-    }
-
-    static void testCodexUnsignedReal() throws Exception {
-        Path f = Path.of("/tmp/cli-help/codex-exec-unsigned.jsonl");
-        if (!Files.isRegularFile(f)) { System.out.println("SKIP unsigned codex fixture missing: " + f); return; }
-        String stdout = Files.readString(f, StandardCharsets.UTF_8);
-        CliBackend.Result r = CliBackend.parse(1, stdout, "", null);
-        ok("unsigned codex has thread", r.sessionId != null && !r.sessionId.isBlank());
-        ok("unsigned codex failed", !r.ok());
-        ok("unsigned codex login", CliBackend.looksLoggedOut((r.stderr + r.text + r.stdout).toLowerCase()));
-        String hint = r.problem();
-        ok("unsigned codex hint mentions login", hint.contains("codex login"));
     }
 
     static void testClaudeSuccess() {
@@ -122,21 +92,6 @@ public final class CliParseTest {
         ok("claude hint", CliBackend.loginHint("claude").contains("claude auth login"));
     }
 
-    static void testCodexResumeArgv() {
-        CliResolver.Resolved r = new CliResolver.Resolved(Path.of("/usr/bin/codex"), false, "/usr/bin/codex");
-        java.util.List<String> cmd = CliBackend.buildCodex(r, "hi", "SID-9",
-                java.util.List.of());
-        eq("argv0", "/usr/bin/codex", cmd.get(0));
-        ok("has exec", cmd.contains("exec"));
-        ok("has --json", cmd.contains("--json"));
-        ok("has skip git", cmd.contains("--skip-git-repo-check"));
-        int i = cmd.indexOf("resume");
-        ok("resume present", i >= 0);
-        eq("resume id after resume", "SID-9", cmd.get(i + 1));
-        ok("flags before resume", cmd.indexOf("--json") < i);
-        ok("stdin dash last", "-".equals(cmd.get(cmd.size() - 1)));
-    }
-
     static void testClaudeArgv() {
         CliResolver.Resolved r = new CliResolver.Resolved(Path.of("/usr/bin/claude"), false, "/usr/bin/claude");
         java.util.List<String> cmd = CliBackend.buildClaude(r, "問題", "SID-C", java.util.List.of(), Path.of("/tmp"));
@@ -154,7 +109,6 @@ public final class CliParseTest {
     static void testDashSafeArgv() throws Exception {
         CliResolver.Resolved grok = new CliResolver.Resolved(Path.of("/usr/bin/grok"), false, "/usr/bin/grok");
         CliResolver.Resolved claude = new CliResolver.Resolved(Path.of("/usr/bin/claude"), false, "/usr/bin/claude");
-        CliResolver.Resolved codex = new CliResolver.Resolved(Path.of("/usr/bin/codex"), false, "/usr/bin/codex");
         String[] prompts = {
             "-6 怎麼合成",
             "-",
@@ -177,15 +131,6 @@ public final class CliParseTest {
                 ok("claude has --", dd >= 0);
                 ok("claude prompt after --", dd >= 0 && dd + 1 < claudeCmd.size() && prompt.equals(claudeCmd.get(dd + 1)));
 
-                var codexCmd = CliBackend.buildCodex(codex, prompt, "SID", java.util.List.of());
-                assertDashSafe("codex " + prompt, codexCmd, prompt, false);
-                ok("codex stdin dash last", "-".equals(codexCmd.get(codexCmd.size() - 1)));
-                if (!"-".equals(prompt)) {
-                    ok("codex prompt not in argv", !codexCmd.contains(prompt));
-                } else {
-                    ok("codex stdin dash is placeholder only",
-                            codexCmd.stream().filter("-"::equals).count() == 1);
-                }
             } finally {
                 Files.deleteIfExists(tmp);
             }

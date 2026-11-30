@@ -80,6 +80,8 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-shared/minechatlm/util/JsonUtil.java" \
     "$ROOT/src-shared/minechatlm/ConfigDir.java" \
     "$ROOT/tests/minechatlm/ConfigDirTest.java" \
+    "$ROOT/src-server/minechatlm/CodexAppServer.java" \
+    "$ROOT/tests/minechatlm/CodexAppServerTest.java" \
     "$ROOT/src-server/minechatlm/CliWebSearch.java" \
     "$ROOT/tests/minechatlm/CliWebSearchTest.java" \
     "$ROOT/src-server/minechatlm/InspectionFacts.java" \
@@ -129,6 +131,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.McpScriptSyncTest \
     minechatlm.ImageFitSelfTest \
     minechatlm.CliWebSearchTest \
+    minechatlm.CodexAppServerTest \
     minechatlm.InspectionFactsTest \
     minechatlm.ModCodeFactsTest \
     minechatlm.TokensTest \
@@ -199,6 +202,7 @@ run minechatlm.VanillaAssetsTest
 run minechatlm.GrokArgvTest
 run minechatlm.client.WindowsDibTest
 run minechatlm.CliInvokeTest
+run minechatlm.CodexAppServerTest
 # REV-13 補齊既有漏跑測試
 run minechatlm.ImageFitTest
 run minechatlm.CliResidentTest

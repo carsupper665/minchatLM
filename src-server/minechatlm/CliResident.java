@@ -12,10 +12,13 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import static minechatlm.util.JsonUtil.str;
 
 /**
  * One long-lived CLI process per player so follow-up questions go into the same
@@ -23,8 +26,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * combined with {@code --add-dir}).
  *
  * <p>Grok 1.0.92: {@code grok agent --always-approve --no-leader stdio} (ACP).
- * Claude: {@code claude acp} when {@code --help} lists it. Codex has no documented
- * persistent non-interactive mode here, so those asks stay on the spawn path.
+ * Claude: {@code claude acp} when {@code --help} lists it. Codex: {@code codex app-server} (JSON-RPC).
  *
  * <p>2.6.3 threading: {@link #ask} / {@link #compact} run only on the AI worker and hold the
  * slot's turn lock for one prompt. {@link #end} / {@link #shutdown} are called from game main
@@ -44,7 +46,9 @@ public final class CliResident {
         final String signature;
         final ReentrantLock turn = new ReentrantLock();
         volatile AcpClient acp;
+        volatile CodexAppServer codex;
         volatile String sessionId = "";
+        volatile CodexAppServer.Turn codexTurn;
         volatile long lastUsed = System.currentTimeMillis();
         /** Last session/update seen during a turn; the turn times out only after timeoutSeconds of silence. */
         volatile long lastActivity = System.currentTimeMillis();
@@ -63,10 +67,17 @@ public final class CliResident {
             this.signature = String.join("\u0001", argv(kind, cli));
         }
 
+        boolean alive() {
+            AcpClient a = acp;
+            CodexAppServer c = codex;
+            return (a != null && a.alive()) || (c != null && c.alive());
+        }
         void kill() {
             ended = true;
             AcpClient a = acp;
             if (a != null) a.close(); // non-blocking
+            CodexAppServer c = codex;
+            if (c != null) c.close();
         }
     }
 
@@ -83,6 +94,7 @@ public final class CliResident {
      */
     public static boolean supported(CliResolver.Resolved cli, String kind) {
         if (cli == null || !cli.usable() || kind == null) return false;
+        if ("codex".equals(kind)) return true;
         String invoke = cli.invoke == null ? "" : cli.invoke.toLowerCase(java.util.Locale.ROOT);
         if ("mock".equals(kind) || invoke.contains("mock")) return true;
         if (!"grok".equals(kind) && !"claude".equals(kind)) return false;
@@ -94,8 +106,11 @@ public final class CliResident {
         }
     }
 
+    /** Keep codex exec’s default approval policy (never) until T-21. */
+    public static boolean approve(String kind, JsonObject detail) { return false; }
     /** Any thread; never blocks. */
     public static java.util.concurrent.CompletableFuture<Boolean> probeAsync(CliResolver.Resolved cli, String kind) {
+        if ("codex".equals(kind)) return CompletableFuture.completedFuture(true);
         String key = cli.invoke + "\0" + kind + "\0" + cli.viaWsl;
         java.util.concurrent.CompletableFuture<Boolean> f = PROBES.compute(key, (k, old) -> {
             // Keep a pending or positive probe; a negative / failed one is retried after 5 min
@@ -164,8 +179,7 @@ public final class CliResident {
         try {
             slot.busy = true;
             slot.lastUsed = System.currentTimeMillis();
-            AcpClient a = slot.acp;
-            if (a == null || !a.alive()) open(slot, progress);
+            if (!slot.alive()) open(slot, progress);
             if (slot.ended) return fail("這段對話已結束（/new、清空或離線）。");
             if (!ensureSession(slot, resumeId, progress)) return fail(RESUME_MISS);
             return prompt(slot, prompt, images, progress);
@@ -205,6 +219,17 @@ public final class CliResident {
     static List<String> argv(String kind, CliResolver.Resolved cli) {
         List<String> argv = new ArrayList<>();
         argv.add(cli == null ? "" : cli.invoke);
+        if ("codex".equals(kind)) {
+            argv.add("app-server");
+            CliWebSearch.addOptions(argv, "codex", false);
+            String m = AiConfig.get().model;
+            if (m != null && !m.isBlank()) codexConfig(argv, "model", new com.google.gson.JsonPrimitive(m.trim()).toString());
+            String e = AiConfig.get().reasoningEffort;
+            if (e != null && !e.isBlank()) codexConfig(argv, "model_reasoning_effort", new com.google.gson.JsonPrimitive(e.trim()).toString());
+            codexConfig(argv, "approval_policy", "\"never\"");
+            addCodexMcpOptions(argv, cli != null && cli.viaWsl);
+            return argv;
+        }
         if ("claude".equals(kind)) {
             CliWebSearch.addOptions(argv, "claude", false);
             argv.add("acp");
@@ -219,6 +244,23 @@ public final class CliResident {
         return argv;
     }
 
+    private static void addCodexMcpOptions(List<String> argv, boolean viaWsl) {
+        JsonArray servers = McpSupport.acpServers(AiConfig.get().workDir(), viaWsl);
+        if (servers.isEmpty()) return;
+        JsonObject server = servers.get(0).getAsJsonObject();
+        String prefix = "mcp_servers." + McpSupport.SERVER_NAME + ".";
+        codexConfig(argv, prefix + "command", server.get("command").toString());
+        codexConfig(argv, prefix + "args", server.get("args").toString());
+        for (var entry : server.getAsJsonArray("env")) {
+            JsonObject variable = entry.getAsJsonObject();
+            codexConfig(argv, prefix + "env." + variable.get("name").getAsString(), variable.get("value").toString());
+        }
+    }
+
+    private static void codexConfig(List<String> argv, String key, String value) {
+        argv.addAll(List.of("-c", key + "=" + value));
+    }
+
     public static CliBackend.Result compact(UUID player, CliResolver.Resolved cli, String kind) {
         return compact(player, cli, kind, null);
     }
@@ -230,7 +272,7 @@ public final class CliResident {
     public static CliBackend.Result compact(UUID player, CliResolver.Resolved cli, String kind, String resumeId) {
         if (player == null) return fail("沒有玩家身分，無法 compact。");
         Slot existing = SLOTS.get(player);
-        boolean live = existing != null && !existing.ended && existing.acp != null && existing.acp.alive()
+        boolean live = existing != null && !existing.ended && existing.alive()
                 && !existing.sessionId.isBlank();
         if (!live && (resumeId == null || resumeId.isBlank())) return fail("還沒有常駐 CLI session 可以 compact。");
         startReaper();
@@ -241,14 +283,15 @@ public final class CliResident {
         try {
             slot.busy = true;
             slot.lastUsed = System.currentTimeMillis();
-            if (slot.acp == null || !slot.acp.alive()) open(slot, null);
+            if (!slot.alive()) open(slot, null);
             if (slot.sessionId.isBlank() || (resumeId != null && !resumeId.isBlank() && !resumeId.equals(slot.sessionId))) {
                 if (resumeId == null || resumeId.isBlank() || !ensureSession(slot, resumeId, null)) {
                     return fail("找不到可以 compact 的舊 session（已開新 session）。");
                 }
             }
+            if (!slot.alive() || slot.ended) return fail("CLI 行程已結束。");
+            if (slot.codex != null) return codexTurn(slot, null, null, null);
             AcpClient a = slot.acp;
-            if (a == null || !a.alive() || slot.ended) return fail("CLI 行程已結束。");
             JsonObject params = new JsonObject();
             params.addProperty("sessionId", slot.sessionId);
             try {
@@ -293,14 +336,15 @@ public final class CliResident {
     public static boolean isLive(UUID player) {
         if (player == null) return false;
         Slot s = SLOTS.get(player);
-        AcpClient a = s == null ? null : s.acp;
-        return s != null && !s.ended && a != null && a.alive();
+        return s != null && !s.ended && s.alive();
     }
 
     private static void open(Slot slot, StreamEvents.Progress progress) throws Exception {
         AcpClient old = slot.acp;
         if (old != null) old.close();
+        if (slot.codex != null) slot.codex.close();
         slot.acp = null;
+        slot.codex = null;
         slot.sessionId = "";
         slot.fresh = false;
         Path work = AiConfig.get().workDir();
@@ -312,6 +356,18 @@ public final class CliResident {
         WslSupport.enrichPath(pb, slot.cli.path, AiConfig.get());
         if (progress != null) progress.stage("正在啟動常駐 CLI…");
         Process process = pb.start();
+        if ("codex".equals(slot.kind)) {
+            CodexAppServer codex = new CodexAppServer(process, notice -> {
+                var turn = slot.codexTurn;
+                if (turn != null && turn.accept(notice)) slot.lastActivity = System.currentTimeMillis();
+            }, CliResident::approve, line -> MineChatLm.LOGGER.debug("[mine-chat-lm] codex stderr: {}", line));
+            slot.codex = codex;
+            if (slot.ended) { codex.close(); throw new IllegalStateException("對話已結束。"); }
+            JsonObject init = CodexAppServer.object(Map.of("clientInfo", Map.of("name", "mine-chat-lm", "version", MineChatLm.VERSION)));
+            codex.request("initialize", init, 20_000);
+            codex.notify("initialized");
+            return;
+        }
         AcpClient acp = new AcpClient(process, n -> handleNotice(slot, n));
         slot.acp = acp;
         if (slot.ended) { acp.close(); throw new IllegalStateException("對話已結束。"); }
@@ -350,6 +406,7 @@ public final class CliResident {
      * AskService then rebuilds a first-turn prompt and calls again with resumeId=null).
      */
     private static boolean ensureSession(Slot slot, String resumeId, StreamEvents.Progress progress) throws Exception {
+        if (slot.codex != null) return ensureCodexThread(slot, resumeId, progress);
         AcpClient acp = slot.acp;
         Path work = AiConfig.get().workDir();
         if (resumeId == null || resumeId.isBlank()) {
@@ -382,6 +439,86 @@ public final class CliResident {
         }
     }
 
+    private static boolean ensureCodexThread(Slot slot, String resumeId, StreamEvents.Progress progress) throws Exception {
+        boolean resume = resumeId != null && !resumeId.isBlank();
+        if (resume ? resumeId.equals(slot.sessionId) : slot.fresh) return true;
+        if (resume) {
+            if (progress != null) progress.stage("正在載入先前的對話…");
+            try {
+                slot.codex.request("thread/resume", CodexAppServer.object(Map.of("threadId", resumeId)), 60_000);
+                slot.sessionId = resumeId;
+                slot.fresh = false;
+                return true;
+            } catch (CodexAppServer.RpcException | TimeoutException e) {
+                // The caller will retry with a full first-turn prompt.
+            }
+        }
+        JsonObject thread = slot.codex.request("thread/start", new JsonObject(), 30_000).getAsJsonObject("thread");
+        slot.sessionId = thread.get("id").getAsString();
+        slot.fresh = true;
+        return !resume;
+    }
+
+    private static CliBackend.Result codexTurn(Slot slot, String prompt, List<Pictures.Saved> images,
+                                               StreamEvents.Progress progress) throws Exception {
+        boolean compact = prompt == null;
+        JsonObject params = CodexAppServer.object(Map.of("threadId", slot.sessionId));
+        List<String> notes = new ArrayList<>();
+        if (!compact) {
+            params.add("input", codexInput(promptBlocks(prompt, images, true, notes)));
+            if (progress != null) progress.stage(images != null && !images.isEmpty() ? "正在把圖片交給 AI…" : "正在詢問 AI…");
+        }
+        slot.lastActivity = System.currentTimeMillis();
+        var stream = new CodexAppServer.Turn(slot.sessionId, progress);
+        slot.codexTurn = stream;
+        try {
+            var outcome = slot.codex.untilStopped(stream.done);
+            slot.codex.request(compact ? "thread/compact/start" : "turn/start", params, timeoutMs());
+            slot.fresh = false;
+            JsonObject turn;
+            try {
+                turn = awaitWhileActive(ms -> outcome.get(ms, TimeUnit.MILLISECONDS), slot);
+            } catch (TimeoutException e) {
+                if (stream.id.isBlank()) throw e;
+                var interrupt = CodexAppServer.object(Map.of("threadId", slot.sessionId, "turnId", stream.id));
+                slot.codex.request("turn/interrupt", interrupt, 5_000);
+                outcome.get(5, TimeUnit.SECONDS);
+                throw new SoftFail("AI 逾時，已取消這一輪（對話仍保留）。");
+            }
+            String status = str(turn, "status", "");
+            if ("interrupted".equals(status)) throw new SoftFail("這一輪已取消。");
+            if (!"completed".equals(status)) {
+                var error = turn.get("error");
+                String message = error != null && error.isJsonObject() ? str(error.getAsJsonObject(), "message", "") : "";
+                throw new SoftFail(CliBackend.sanitizeError(message.isBlank() ? "Codex 沒有完成這一輪。" : message));
+            }
+            if (compact) return ok(slot, "已用 CLI 原生 compact 壓縮目前的對話。", false);
+            String text = stream.answer.toString().trim();
+            if (text.isBlank()) return fail("CLI 沒有產出文字。");
+            if (!notes.isEmpty()) text = String.join("\n", notes) + "\n\n" + text;
+            return new CliBackend.Result(false, false, 0, text, "", text, slot.sessionId,
+                    stream.usage, true, slot.kind, false).withSessionUsage(stream.sessionUsage);
+        } catch (CodexAppServer.RpcException e) {
+            if (!stream.id.isBlank()) throw e;
+            throw new SoftFail(CliBackend.sanitizeError(e.getMessage()));
+        } finally {
+            slot.codexTurn = null;
+        }
+    }
+
+    private static JsonArray codexInput(JsonArray blocks) {
+        for (var element : blocks) {
+            JsonObject block = element.getAsJsonObject();
+            if ("text".equals(str(block, "type", ""))) {
+                block.add("text_elements", new JsonArray());
+            } else {
+                block.addProperty("url", "data:" + block.remove("mimeType").getAsString()
+                        + ";base64," + block.remove("data").getAsString());
+            }
+        }
+        return blocks;
+    }
+
     /** ACP: images are allowed only when {@code agentCapabilities.promptCapabilities.image} is true. */
     static boolean imageCapable(JsonObject initResult) {
         try {
@@ -394,6 +531,7 @@ public final class CliResident {
 
     private static CliBackend.Result prompt(Slot slot, String prompt, List<Pictures.Saved> images,
                                             StreamEvents.Progress progress) throws Exception {
+        if (slot.codex != null) return codexTurn(slot, prompt == null ? "" : prompt, images, progress);
         return promptTurn(slot, prompt, images, progress, false);
     }
 
@@ -419,7 +557,7 @@ public final class CliResident {
             AcpClient.Pending turn = acp.send("session/prompt", params);
             JsonObject result;
             try {
-                result = awaitWhileActive(turn, slot);
+                result = awaitWhileActive(turn::await, slot);
             } catch (java.util.concurrent.TimeoutException te) {
                 // ACP cancellation: ask the agent to stop and keep the process if it does.
                 sendCancel(slot);
@@ -620,8 +758,9 @@ public final class CliResident {
         return new CliBackend.Result(false, false, 1, "", "", msg, null, 0, false, "", false);
     }
 
+    private interface TurnWait { JsonObject await(long timeoutMs) throws Exception; }
     /** Waits while the agent keeps sending updates; times out after timeoutMs() of silence or the hard cap. */
-    private static JsonObject awaitWhileActive(AcpClient.Pending turn, Slot slot) throws Exception {
+    private static JsonObject awaitWhileActive(TurnWait turn, Slot slot) throws Exception {
         long started = System.currentTimeMillis();
         while (true) {
             try {
@@ -657,8 +796,7 @@ public final class CliResident {
         for (Map.Entry<UUID, Slot> e : SLOTS.entrySet()) {
             Slot s = e.getValue();
             if (s.busy || s.turn.isLocked()) continue;
-            AcpClient a = s.acp;
-            boolean dead = a == null || !a.alive();
+            boolean dead = !s.alive();
             boolean idle = now - s.lastUsed > IDLE_MS;
             if (!dead && !idle) continue;
             if (!SLOTS.remove(e.getKey(), s)) continue;

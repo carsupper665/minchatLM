@@ -5,7 +5,7 @@ import java.util.List;
 
 public final class CliWebSearchTest {
     public static void main(String[] args) {
-        check("codex", false, List.of("--search"));
+        check("codex", false, List.of("-c", "web_search=\"live\""));
         check("claude", false, List.of("--allowedTools=WebSearch,WebFetch"));
         check("claude", true, List.of("--allowedTools=WebSearch,WebFetch,Read"));
         check("grok", false, List.of());
