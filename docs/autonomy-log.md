@@ -135,8 +135,30 @@
   4. 計畫一致性：地物沒有官方中文名，worker 寫了一份小對照表（地牢、晶洞、化石、沙漠水井、熔岩池、礦脈），比照結構名稱的做法，接受。取樣世界用 `java.lang.reflect.Proxy` 做最小的 level 介面（為了跑原版放置修飾），有點取巧但範圍小。
 - 留給你實機測：問出生點、最近的地牢／晶洞／沙漠水井，跟 Seed Map 同種子對照。
 
+## T-22 codex 改用 app-server（完成，worktree 平行做，合併升 r53）
+- worker：agy `gemini-4-argon-medium` 做一半（額度用完，約 394k token）→ codex `gpt-6.2-sol` medium 接手完成 → 審查退回一輪後 codex 修正。
+- 我做的：worker 錄 fixture 時用沒登入的暫存 codex 設定，只錄到失敗回合。我在沙盒外用使用者登入的 codex 錄 `tests/fixtures/codex-app-server/turn-success.jsonl`（兩輪成功回答、token 用量、compact、一次核准請求被拒），遮掉安裝 id、方案、家目錄路徑。
+- 退回的兩件事（codex 已修）：缺成功回合測試；app-server 路徑沒把推理／指令／工具／網路搜尋進度送到遊戲內進度顯示（exec 時代有）。
+- 四項審查：
+  1. 品質：`CodexAppServer`（JSON-RPC、請求 id 對應、讀寫執行緒、stderr、關閉）；`CliResident` 對 codex 走 app-server（每位玩家一個 slot、thread 開／接續、文字＋圖片、串流、用量、中斷、compact、閒置回收）；codex exec 路徑刪除；核准請求統一進 `CliResident.approve()`，暫時維持 exec 的預設（never，回拒絕）。協定名稱照 `generate-ts`。完整＋`--pure`＋`MINE_CHAT_LM_CONTRACT=1` 的 contract test 都過（沙盒外）。
+  2. 精簡：+350 行（上限 350），刪掉 exec 相關約 300 行。
+  3. 邊界：fixture 沒有推理內容、非指令工具呼叫、改檔核准，這三種沒有回放測試。
+  4. 計畫一致性：只動清單內的檔。清單外：`docs/AI-BRAIN.md` 還寫 codex 只能 spawn；`StreamEvents.java` 留著舊 exec 解析器（沒人用了，可在後續票刪）。
+- 留給你實機測：codex 後端連問三題同一 thread 接續；/new 開新 thread；閒置 15 分鐘回收；遊戲內看得到推理／工具進度。
+
+## T-24c 洞穴、峽谷（完成，r52）
+- worker：codex `gpt-6.2-sol` medium。我沒有修改。
+- 四項審查：
+  1. 品質：`locate_carver(kind=cave|ravine)` 用原版 carver 的種子（`setLargeFeatureSeed(seed+index, cx, cz)`）與機率，洞穴的起點讓原版 `CaveWorldCarver` 自己抽（攔截 createRoom／createTunnel 不碰地形），峽谷取起點與初始走向。主世界、下界洞穴都支援。完整＋`--pure` 全過。
+  2. 精簡：+198 行（上限 200）。
+  3. 邊界：半徑 2048、最多 20 筆、逾時回 `timed_out`；只回起點，標明是推算。
+  4. 計畫一致性：只動清單內的檔。跟 `FeatureTools` 有少量相似的「找最近 N 個」排序寫法（`FeatureTools` 不在白名單，沒合併）。
+- 留給你實機測：問最近的峽谷／洞穴，跟 Seed Map 同種子對照。
+
+## 其他文件
+- ADR：`docs/adr/0001-no-terminal-generic-tools.md`、`docs/adr/0002-codex-app-server.md`。
+- 新票：`T-25-tool-cleanup.md`（舊工具整理，含「鑽石怎麼拿」漏掉落）、`T-21-tool-review.md`（工具審核）。
+
 ## 進度
-- 目前：使用者要求「Seed Map 查得到的 AI 都要查得到」。缺口分析在 `docs/gap-seed-map.md`，新增 T-24a（生態域、座標資訊、史萊姆區塊、F7 認 `/ai seed`）、T-24b（出生點、地物）、T-24c（洞穴峽谷），T-17c skill 加地圖查詢一節並排到 T-24 之後。
-- 06:42 agy 額度用完（約 10:50 恢復）：T-22 做到一半（worktree `wt-t22`，約 394k token），T-24b 沒動到。已排 tmux `T-22`、`T-24b` 在 08:30 改用 codex `gpt-6.2-sol` medium 自動接續（codex 08:24 恢復）。
-- T-22：codex 做完第一輪，審查退回兩件事（缺成功回合的真實 fixture——我已自己錄 `turn-success.jsonl`；app-server 路徑沒把推理／工具進度送到遊戲內進度顯示），codex 修正中（worktree `wt-t22`）。
-- 下一張：T-24c（codex，主工作區）。
+- 目前：T-17c 已派工（codex，主工作區）。
+- 之後：T-25 → T-21。
