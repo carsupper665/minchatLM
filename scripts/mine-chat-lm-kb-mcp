@@ -121,6 +121,26 @@ TOOLS = [
                         "required": ["registry", "tag"]},
     },
     {
+        "name": "loot_chances",
+        "description": "Estimate drop probabilities and quantities by sampling a loot table on the running server. Tool and enchantments describe the held item.",
+        "inputSchema": {"type": "object", "properties": {
+            "table": {"type": "string"}, "tool": {"type": "string"},
+            "enchantments": {"type": "object", "additionalProperties": {"type": "integer"}},
+            "samples": {"type": "integer", "minimum": 1, "maximum": 50000, "default": 10000}},
+            "required": ["table"]},
+    },
+    {
+        "name": "enchant_check",
+        "description": "Check enchantment support, availability at an enchanting table, max level and incompatibilities. Omit enchantment to list supported enchantments.",
+        "inputSchema": {"type": "object", "properties": {k: {"type": "string"} for k in ("item", "enchantment")},
+                        "required": ["item"]},
+    },
+    {
+        "name": "list_recipes",
+        "description": "List indexed recipes of a given type (continue with next_offset), or list types and counts when type is omitted.",
+        "inputSchema": {"type": "object", "properties": {"type": {"type": "string"}, "offset": {"type": "integer"}}},
+    },
+    {
         "name": "lookup_lang",
         "description": "Look up a translation key or search translated values by substring (up to 20 keys). Shows zh_tw, zh_cn and en_us and which locale is used.",
         "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
@@ -158,7 +178,8 @@ TOOLS = [
 # but stay under the CLI's MCP tool timeout (30 s in the generated config).
 SLOW_TOOLS = {"locate_structure": 25, "locate_biome": 25, "world_info": 25, "slime_chunks": 25, "world_spawn": 25, "locate_feature": 25, "locate_carver": 25, "find_mod_class": 25, "read_class_source": 25}
 LIVE_ONLY_TOOLS = {"locate_structure", "locate_biome", "world_info", "slime_chunks", "world_spawn", "locate_feature", "locate_carver", "find_mod_class", "read_class_source"}
-LIVE_ONLY_TOOLS.update({"list_mods", "list_files", "read_file", "resolve_tag", "lookup_lang", "find_references", "save_web_note"})
+LIVE_ONLY_TOOLS.update({"list_mods", "list_files", "read_file", "resolve_tag", "lookup_lang", "find_references", "save_web_note",
+                        "loot_chances", "enchant_check"})
 
 
 def endpoint():

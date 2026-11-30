@@ -72,7 +72,7 @@ public final class SessionPrompt {
                 + evidencePolicy()
                 + "請用工具查這個伺服器的遊戲資料，不要靠訓練記憶猜配方："
                 + "search_items、get_item（產出它的配方與當材料的配方）、"
-                + "search_docs、get_doc、find_mod_class。工具回傳的【遊戲內實際配方】與文件請優先採用，用到時標出「來源」。"
+                + "search_docs、get_doc、find_mod_class、loot_chances、enchant_check、list_recipes。工具回傳的【遊戲內實際配方】與文件請優先採用，用到時標出「來源」。"
                 + "這些工具來自 MCP 伺服器 mine_chat_lm_kb（或 mine_chat_lm_kb_acp）；若工具清單裡看不到，先用 search_tool 搜尋「mine_chat_lm_kb」，再用 use_tool 呼叫。"
                 + "不要使用 ask_user_question 或 plan mode，玩家無法在遊戲裡回答。"
                 + "資料不足或工具找不到時，請直說不知道或不确定，不要編造。\n"

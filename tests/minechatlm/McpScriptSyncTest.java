@@ -20,7 +20,8 @@ public final class McpScriptSyncTest {
     static final List<String> TOOLS = List.of("search_items", "get_item",
             "search_docs", "get_doc", "locate_structure", "locate_biome", "world_info", "slime_chunks", "world_spawn", "locate_feature", "locate_carver",
             "find_mod_class", "read_class_source",
-            "list_mods", "list_files", "read_file", "resolve_tag", "lookup_lang", "find_references", "save_web_note");
+            "list_mods", "list_files", "read_file", "resolve_tag", "loot_chances", "enchant_check", "list_recipes",
+            "lookup_lang", "find_references", "save_web_note");
     private static final Pattern MCP_LIST = Pattern.compile("(?ms)^TOOLS\\s*=\\s*\\[(.*?)^\\]");
     private static final Pattern MCP_NAME = Pattern.compile("[\"']name[\"']\\s*:\\s*[\"']([^\"']+)[\"']");
     private static final Pattern DISPATCH_SWITCH = Pattern.compile(
