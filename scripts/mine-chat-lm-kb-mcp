@@ -17,7 +17,7 @@ TOOLS = [
     },
     {
         "name": "list_files",
-        "description": "List matching jar resources and sources (up to 200). * stays within a path segment; ** crosses /. Optional contains filters .json, .mcmeta, .txt and .lang by literal text.",
+        "description": "List matching jar paths, including .class files, and their sources (up to 200). For classes use a glob such as **/*Trash*.class without contains. * stays within a path segment; ** crosses /. Optional contains filters .json, .mcmeta, .txt and .lang by literal text.",
         "inputSchema": {"type": "object", "properties": {k: {"type": "string"} for k in ("glob", "contains")},
                         "required": ["glob"]},
     },
@@ -31,9 +31,9 @@ TOOLS = [
     },
     {
         "name": "find_mod_class",
-        "description": "Inspect registry classes, detached inventory and menu facts by id, or search class names in a loaded mod jar by modid and query.",
-        "inputSchema": {"type": "object", "properties": {k: {"type": "string"} for k in ("id", "modid", "query")},
-                        "oneOf": [{"required": ["id"]}, {"required": ["modid", "query"]}]},
+        "description": "Inspect registry classes, detached inventory and menu facts by item or block id.",
+        "inputSchema": {"type": "object", "properties": {"id": {"type": "string"}},
+                        "required": ["id"]},
     },
     {
         "name": "read_class_source",
@@ -56,28 +56,10 @@ TOOLS = [
     },
     {
         "name": "get_item",
-        "description": "Get one item by exact id (modid:path), including a few recipes and usages.",
+        "description": "Get one item by exact id (modid:path), including recipes that produce it, recipes that use it, and live obtain routes.",
         "inputSchema": {
             "type": "object",
             "properties": {"id": {"type": "string"}},
-            "required": ["id"],
-        },
-    },
-    {
-        "name": "get_recipe",
-        "description": "Structured recipes that OUTPUT this item id. Prefer this over guessing ingredients.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"id": {"type": "string"}, "limit": {"type": "integer"}},
-            "required": ["id"],
-        },
-    },
-    {
-        "name": "get_usage",
-        "description": "Recipes that USE this item as an ingredient.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"id": {"type": "string"}, "limit": {"type": "integer"}},
             "required": ["id"],
         },
     },
@@ -114,12 +96,15 @@ TOOLS = [
             "query = the player's words (Chinese/English/alias/id/#tag). Omit from_x/from_z/dimension to search from "
             "the asking player's current position. Returns x/z of the start chunk, horizontal distance and direction; "
             "y is unknown. needs_clarification=true means ask the player which structure. ok=false means it cannot be "
-            "computed (e.g. no seed in local mode): tell the player, never guess coordinates."
+            "computed (e.g. no seed in local mode): tell the player, never guess coordinates. "
+            "Omit query or set list=true to list structures with id, Chinese name, mod and dimensions. "
+            "With list=true, query optionally filters the list."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string"},
+                "list": {"type": "boolean"},
                 "dimension": {"type": "string", "description": "minecraft:overworld / minecraft:the_nether / minecraft:the_end; default = player's"},
                 "from_x": {"type": "integer"},
                 "from_z": {"type": "integer"},
@@ -127,7 +112,6 @@ TOOLS = [
                 "count": {"type": "integer", "description": "nearest N, 1-5, default 1"},
                 "all": {"type": "boolean", "description": "true = search every structure an ambiguous name matches"},
             },
-            "required": ["query"],
         },
     },
     {
@@ -145,14 +129,6 @@ TOOLS = [
         "name": "find_references",
         "description": "Find mod classes that reference an exact string constant or a fully qualified class. Returns class and mod id, up to 50 hits in 5 seconds.",
         "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"]},
-    },
-    {
-        "name": "list_structures",
-        "description": "List structures in this world (id, Chinese name, mod, dimensions it generates in). Optional query filters by name.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {"query": {"type": "string"}},
-        },
     },
     {"name": "locate_biome", "description": "Find the nearest matching biome (id, Chinese/English name, or #tag), like /locate biome.",
      "inputSchema": {"type": "object", "properties": {"biome": {"type": "string"}, "y": {"type": "string"}, "radius": {"type": "integer"}, "x": {"type": "integer"}, "z": {"type": "integer"}, "dimension": {"type": "string"}}, "required": ["biome"]}},
@@ -180,8 +156,8 @@ TOOLS = [
 
 # Structure searches run a worldgen simulation with an 8 s budget in the game; give HTTP more than that,
 # but stay under the CLI's MCP tool timeout (30 s in the generated config).
-SLOW_TOOLS = {"locate_structure": 25, "list_structures": 25, "locate_biome": 25, "world_info": 25, "slime_chunks": 25, "world_spawn": 25, "locate_feature": 25, "locate_carver": 25, "find_mod_class": 25, "read_class_source": 25}
-LIVE_ONLY_TOOLS = {"locate_structure", "list_structures", "locate_biome", "world_info", "slime_chunks", "world_spawn", "locate_feature", "locate_carver", "find_mod_class", "read_class_source"}
+SLOW_TOOLS = {"locate_structure": 25, "locate_biome": 25, "world_info": 25, "slime_chunks": 25, "world_spawn": 25, "locate_feature": 25, "locate_carver": 25, "find_mod_class": 25, "read_class_source": 25}
+LIVE_ONLY_TOOLS = {"locate_structure", "locate_biome", "world_info", "slime_chunks", "world_spawn", "locate_feature", "locate_carver", "find_mod_class", "read_class_source"}
 LIVE_ONLY_TOOLS.update({"list_mods", "list_files", "read_file", "resolve_tag", "lookup_lang", "find_references", "save_web_note"})
 
 
@@ -270,22 +246,11 @@ def snap_search_items(query: str, extra_ids=None, limit=8):
 def snap_get_item(iid: str):
     for it in load_snap("items"):
         if it.get("id") == iid:
-            recs = [r for r in load_snap("recipes") if r.get("result") == iid][:3]
-            uses = [r for r in load_snap("recipes") if any(i.get("id") == iid for i in r.get("ingredients") or [])][:3]
+            recipes = load_snap("recipes")
+            recs = [r for r in recipes if r.get("result") == iid][:3]
+            uses = [r for r in recipes if any(i.get("id") == iid for i in r.get("ingredients") or [])][:3]
             return {"ok": True, "item": it, "recipes": recs, "usages": uses, "via": "snapshot"}
     return {"ok": False, "error": f"unknown item: {iid}", "via": "snapshot"}
-
-
-def snap_get_recipe(iid: str, limit=6):
-    recs = [r for r in load_snap("recipes") if r.get("result") == iid][: max(1, int(limit or 6))]
-    name = next((i.get("name") for i in load_snap("items") if i.get("id") == iid), iid)
-    return {"ok": True, "id": iid, "name": name, "recipes": recs, "via": "snapshot"}
-
-
-def snap_get_usage(iid: str, limit=6):
-    recs = [r for r in load_snap("recipes") if any(i.get("id") == iid for i in r.get("ingredients") or [])][: max(1, int(limit or 6))]
-    name = next((i.get("name") for i in load_snap("items") if i.get("id") == iid), iid)
-    return {"ok": True, "id": iid, "name": name, "usages": recs, "via": "snapshot"}
 
 
 def snap_search_docs(query: str, limit=6):
@@ -318,10 +283,6 @@ def call(name: str, args: dict | None) -> dict:
         return snap_search_items(args.get("query") or "", args.get("extra_ids") or [], args.get("limit") or 8)
     if name == "get_item":
         return snap_get_item(args.get("id") or "")
-    if name == "get_recipe":
-        return snap_get_recipe(args.get("id") or "", args.get("limit") or 6)
-    if name == "get_usage":
-        return snap_get_usage(args.get("id") or "", args.get("limit") or 6)
     if name == "search_docs":
         return snap_search_docs(args.get("query") or "", args.get("limit") or 6)
     if name == "get_doc":

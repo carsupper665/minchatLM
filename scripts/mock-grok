@@ -126,7 +126,7 @@ def call_tools(question):
     items = (rec["search_items"] or {}).get("items") or []
     if items and items[0].get("id"):
         iid = items[0]["id"]
-        rec["get_recipe"] = run(["get_recipe", "--id", iid, "--limit", "4"])
+        rec["get_item"] = run(["get_item", "--id", iid])
         rec["top_id"] = iid
     rec["search_docs"] = run(["search_docs", "--query", question, "--limit", "3"])
     return rec
@@ -181,10 +181,10 @@ def format_tools(rec):
         for it in items[:4]:
             shown.append((it.get("name") or it.get("id") or "") + " [" + (it.get("id") or "") + "]")
         lines.append("search_items：" + "；".join(shown))
-    recs = ((rec.get("get_recipe") or {}).get("recipes")) or []
+    recs = ((rec.get("get_item") or {}).get("recipes")) or []
     if recs:
         for r in recs[:2]:
-            lines.append("get_recipe：" + (r.get("formatted") or r.get("result") or json.dumps(r, ensure_ascii=False)[:200]))
+            lines.append("get_item：" + (r.get("formatted") or r.get("result") or json.dumps(r, ensure_ascii=False)[:200]))
     docs = (rec.get("search_docs") or {}).get("docs") or []
     if docs:
         lines.append("search_docs：" + "；".join((d.get("source") or "") for d in docs[:3]))

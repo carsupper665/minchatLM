@@ -19,6 +19,7 @@ public final class KbFileToolsTest {
                 entry(zip, path, body);
                 entry(zip, "data/example/recipe/nested/shapes.json", body);
                 entry(zip, "data/example/recipe/shapes.bin", body);
+                entry(zip, "example/machine/TrashBlock.class", "class bytes");
                 for (int i = 0; i < 201; i++) entry(zip, "assets/example/" + i + ".txt", "example");
             }
             try (var zip = new ZipOutputStream(Files.newOutputStream(second))) {
@@ -28,6 +29,10 @@ public final class KbFileToolsTest {
             check(files(sources, "data/*/recipe/*.json", "").size() == 2, "single star stays in its segment");
             check(files(sources, "data/*/recipe/**.json", "").size() == 3, "double star crosses segments");
             check(files(sources, "data/**", "齒輪").size() == 2, "contains skips binary and nonmatching content");
+            var classes = files(sources, "**/*Trash*.class", "");
+            check(classes.size() == 1 && classes.get(0).getAsJsonObject().get("path").getAsString()
+                    .equals("example/machine/TrashBlock.class"), "class glob lists the matching jar path");
+            check(files(sources, "**/*Trash*.class", "class bytes").isEmpty(), "contains skips class files");
             var capped = KbFileTools.listFiles(sources, "assets/**", "");
             check(capped.getAsJsonArray("files").size() == 200 && capped.get("total").getAsInt() == 201
                     && capped.get("truncated").getAsBoolean(), "listing cap and exact total");

@@ -44,7 +44,6 @@ public final class KnowledgeIndex {
         public boolean placesBlock;
         public final java.util.ArrayList<String> types = new java.util.ArrayList<>();
         public final java.util.ArrayList<String> tags = new java.util.ArrayList<>();
-        public final java.util.ArrayList<String> plantHints = new java.util.ArrayList<>();
         public final java.util.ArrayList<KbFacts.LootRef> loot = new java.util.ArrayList<>();
         ItemInfo(String id) {
             this.id = id;
@@ -354,7 +353,7 @@ public final class KnowledgeIndex {
             }
         }
         // Server-only recipes. Vanilla-type ones (minecraft jar recipes such as smelting a potato,
-        // never present in the mods folder) go first so get_recipe shows the basic way before mod variants.
+        // never present in the mods folder) go first so get_item shows the basic way before mod variants.
         List<RecipeInfo> vanillaFirst = new ArrayList<>();
         for (Map.Entry<String, RecipeInfo> e : synced.entrySet()) {
             if (seen.contains(e.getKey())) continue;

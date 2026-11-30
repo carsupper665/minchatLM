@@ -36,7 +36,7 @@ public final class KbGateway {
             s.createContext("/health", KbGateway::health);
             s.createContext("/tool", KbGateway::tool);
             // 4 threads: a structure search waits on its own executor (StructureService) for up to ~14 s;
-            // it must not starve search_items / get_recipe calls.
+            // it must not starve search_items / get_item calls.
             httpPool = Executors.newFixedThreadPool(4, r -> {
                 Thread t = new Thread(r, "mine-chat-lm-kb-http");
                 t.setDaemon(true);

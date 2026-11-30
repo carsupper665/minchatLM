@@ -161,7 +161,7 @@ if [ "$PURE" = 1 ]; then
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$GSON:$ASM" "$c"
   done
   if [ -z "$TESTENV" ]; then
-    echo "ResearchSkillTest skipped: set MINE_CHAT_LM_TESTENV for its Minecraft/NeoForge classpath"
+    echo "ResearchSkillTest, KbToolsTest and StructureLogicTest skipped: set MINE_CHAT_LM_TESTENV for their classpath"
     echo "pure tests ok"
     exit 0
   fi
@@ -200,9 +200,12 @@ add "$CMODS/cloth-config-15.0.140-neoforge.jar"
 
 if [ "$PURE" = 1 ]; then
   "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$PURE_OUT:${CP#*:}" -d "$PURE_OUT" \
-    -sourcepath "$ROOT/src-server:$ROOT/src-shared:$ROOT/src-client" "$ROOT/tests/minechatlm/ResearchSkillTest.java"
-  echo "======= minechatlm.ResearchSkillTest ======="
-  "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" minechatlm.ResearchSkillTest
+    -sourcepath "$ROOT/src-server:$ROOT/src-shared:$ROOT/src-client" "$ROOT/tests/minechatlm/ResearchSkillTest.java" \
+    "$ROOT/tests/minechatlm/KbToolsTest.java" "$ROOT/tests/minechatlm/locate/StructureLogicTest.java"
+  for c in minechatlm.ResearchSkillTest minechatlm.KbToolsTest minechatlm.locate.StructureLogicTest; do
+    echo "======= $c ======="
+    "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" "$c"
+  done
   echo "pure tests ok"
   exit 0
 fi
@@ -245,6 +248,7 @@ run minechatlm.ModCodeFactsTest
 run minechatlm.TokensTest
 run minechatlm.ModVersionTest
 run minechatlm.KbLookupTest
+run minechatlm.KbToolsTest
 run minechatlm.KnowledgeIndexTest
 run minechatlm.UsageTutorialsTest
 run minechatlm.TradeSnapshotTest

@@ -12,8 +12,7 @@ import net.minecraft.world.level.levelgen.structure.Structure;
 /**
  * The AI-callable structure tools (KbTools style: JsonObject in/out, "ok", "source", namespace/mod fields).
  * <pre>
- *   locate_structure {query, dimension?, from_x?, from_z?, max_radius?, count?, all?}
- *   list_structures  {query?}
+ *   locate_structure {query?, list?, dimension?, from_x?, from_z?, max_radius?, count?, all?}
  * </pre>
  * Output never contains the world seed.
  */
@@ -32,7 +31,6 @@ public final class StructureTools {
         String n = sep >= 0 ? raw.substring(sep + 2) : raw;
         return switch (n) {
             case "locate_structure" -> locate(args, catalog, world, ask, identity, budgetMs);
-            case "list_structures" -> list(args, catalog);
             default -> StructureService.err("unknown tool: " + name);
         };
     }
@@ -40,6 +38,7 @@ public final class StructureTools {
     static JsonObject locate(JsonObject a, StructureCatalog catalog, ShadowWorld world, ActiveAsk.Info ask,
                              JsonObject identity, long budgetMs) {
         String q = str(a, "query");
+        if (q.isBlank() || bool(a, "list")) return list(q, catalog);
         StructureCatalog.Resolution res = catalog.resolve(q);
         JsonObject out = new JsonObject();
         out.addProperty("ok", true);
@@ -49,7 +48,7 @@ public final class StructureTools {
         out.add("resolved", entries(res.entries(), 12));
         if (res.entries().isEmpty()) {
             out.addProperty("ok", false);
-            out.addProperty("error", "找不到符合「" + q + "」的結構；請呼叫 list_structures 看這個世界有哪些結構，或問玩家指的是哪個。");
+            out.addProperty("error", "找不到符合「" + q + "」的結構；請呼叫 locate_structure（省略 query）看這個世界有哪些結構，或問玩家指的是哪個。");
             return out;
         }
         if (res.kind().equals("ambiguous") && !bool(a, "all")) {
@@ -155,8 +154,7 @@ public final class StructureTools {
         return out;
     }
 
-    static JsonObject list(JsonObject a, StructureCatalog catalog) {
-        String q = str(a, "query");
+    private static JsonObject list(String q, StructureCatalog catalog) {
         List<StructureCatalog.Entry> es = new ArrayList<>();
         String kind = "all";
         if (q.isBlank()) es.addAll(catalog.all());

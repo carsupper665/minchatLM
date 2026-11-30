@@ -27,7 +27,6 @@ import net.neoforged.fml.loading.FMLPaths;
  */
 public final class KbTools {
     public static final int DEFAULT_LIMIT = 8;
-    public static final int RECIPE_LIMIT = 6;
     public static final int DOC_LIMIT = 6;
     public static final int RESULT_TOKEN_CAP = 1200;
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
@@ -46,7 +45,10 @@ public final class KbTools {
         String n = sep >= 0 ? raw.substring(sep + 2) : raw;
         return switch (n) {
             case "search_items" -> searchItems(str(args, "query"), ids(args, "extra_ids"), num(args, "limit", DEFAULT_LIMIT));
-            case "find_mod_class" -> ModCode.find(str(args, "id"), str(args, "modid"), str(args, "query"));
+            case "find_mod_class" -> {
+                String id = str(args, "id");
+                yield id.isBlank() ? err("missing item or block id") : ModCode.find(id, "", "");
+            }
             case "read_class_source" -> ModCode.read(str(args, "class"), str(args, "method"));
             case "list_mods" -> listMods(str(args, "query"));
             case "list_files" -> resourceFiles(str(args, "glob"), str(args, "contains"), 0, false);
@@ -56,11 +58,9 @@ public final class KbTools {
             case "lookup_lang" -> lookupLang(str(args, "query"));
             case "find_references" -> findReferences(str(args, "query"));
             case "get_item" -> getItem(str(args, "id"));
-            case "get_recipe" -> getRecipe(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
-            case "get_usage" -> getUsage(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
             case "search_docs" -> searchDocs(str(args, "query"), ids(args, "extra_ids"), num(args, "limit", DOC_LIMIT));
             case "get_doc" -> getDoc(str(args, "source"), num(args, "offset", 0));
-            case "locate_structure", "list_structures", "locate_biome", "world_info", "slime_chunks", "world_spawn", "locate_feature", "locate_carver" -> minechatlm.locate.StructureService.call(n, args, askHeader);
+            case "locate_structure", "locate_biome", "world_info", "slime_chunks", "world_spawn", "locate_feature", "locate_carver" -> minechatlm.locate.StructureService.call(n, args, askHeader);
             default -> err("unknown tool: " + name);
         };
     }
@@ -269,35 +269,6 @@ public final class KbTools {
         return out;
     }
 
-    public static JsonObject getRecipe(String id, int limit) {
-        KnowledgeIndex idx = KnowledgeBase.index();
-        if (idx == null || id == null || id.isBlank()) return err("missing item id");
-        if (limit < 1) limit = RECIPE_LIMIT;
-        JsonObject out = ok();
-        out.addProperty("id", id);
-        out.addProperty("name", idx.displayName(id));
-        out.add("recipes", recipeArr(idx, idx.recipesFor(id), limit));
-        cap(out);
-        return out;
-    }
-
-    public static JsonObject getUsage(String id, int limit) {
-        KnowledgeIndex idx = KnowledgeBase.index();
-        if (idx == null || id == null || id.isBlank()) return err("missing item id");
-        if (limit < 1) limit = RECIPE_LIMIT;
-        JsonObject out = ok();
-        out.addProperty("id", id);
-        out.addProperty("name", idx.displayName(id));
-        KnowledgeIndex.ItemInfo info = idx.item(id);
-        if (info != null) {
-            out.add("item", itemObj(idx, info, 0, true));
-            out.add("obtain", obtainArr(idx, info, 8));
-        }
-        out.add("usages", recipeArr(idx, idx.usagesFor(id), limit));
-        cap(out, RESULT_TOKEN_CAP + 400);
-        return out;
-    }
-
     public static JsonObject searchDocs(String query, List<String> extraIds, int limit) {
         KnowledgeIndex idx = KnowledgeBase.index();
         JsonObject out = ok();
@@ -339,34 +310,28 @@ public final class KbTools {
         JsonObject out = ok();
         JsonObject items = searchItems(query, extraIds, 5);
         out.add("search_items", items);
+        KnowledgeIndex idx = KnowledgeBase.index();
         JsonArray recipes = new JsonArray();
-        if (items.has("items") && items.get("items").isJsonArray()) {
-            int n = 0;
+        JsonArray details = new JsonArray();
+        if (idx != null && items.has("items") && items.get("items").isJsonArray()) {
             for (var el : items.getAsJsonArray("items")) {
                 if (!el.isJsonObject()) continue;
-                String id = el.getAsJsonObject().has("id") ? el.getAsJsonObject().get("id").getAsString() : "";
+                String id = str(el.getAsJsonObject(), "id");
                 if (id.isBlank()) continue;
-                JsonObject rec = getRecipe(id, 4);
-                recipes.add(rec);
-                if (++n >= 3) break;
+                if (recipes.size() < 3) {
+                    JsonObject rec = ok();
+                    rec.addProperty("id", id);
+                    rec.addProperty("name", idx.displayName(id));
+                    rec.add("recipes", recipeArr(idx, idx.recipesFor(id), 4));
+                    cap(rec);
+                    recipes.add(rec);
+                }
+                if (details.size() < 3 && id.contains(":")) details.add(getItem(id));
+                if (recipes.size() >= 3 && details.size() >= 3) break;
             }
         }
         out.add("recipes", recipes);
-        boolean wantObtain = query != null && query.matches("(?s).*(種|獲得|掉落|戰利品|哪裡|哪個模組|哪一個|怎么种|怎麼種|plant|loot|harvest).*");
-        boolean amb = items.has("ambiguous") && items.get("ambiguous").isJsonPrimitive()
-                && items.get("ambiguous").getAsBoolean();
-        if ((wantObtain || amb) && items.has("items") && items.get("items").isJsonArray()) {
-            JsonArray details = new JsonArray();
-            int n = 0;
-            for (var el : items.getAsJsonArray("items")) {
-                if (!el.isJsonObject()) continue;
-                String id = el.getAsJsonObject().has("id") ? el.getAsJsonObject().get("id").getAsString() : "";
-                if (id.isBlank() || !id.contains(":")) continue;
-                details.add(getItem(id));
-                if (++n >= 3) break;
-            }
-            out.add("item_details", details);
-        }
+        out.add("item_details", details);
         JsonObject docs = searchDocs(query, extraIds, 4);
         out.add("search_docs", docs);
         cap(out, RESULT_TOKEN_CAP * 2);
@@ -542,14 +507,6 @@ public final class KbTools {
         JsonArray a = new JsonArray();
         if (info == null) return a;
         int n = 0;
-        for (String h : info.plantHints) {
-            if (n >= limit) break;
-            JsonObject o = new JsonObject();
-            o.addProperty("kind", "hint");
-            o.addProperty("text", h);
-            a.add(o);
-            n++;
-        }
         for (KbFacts.LootRef r : info.loot) {
             if (n >= limit) break;
             JsonObject o = new JsonObject();

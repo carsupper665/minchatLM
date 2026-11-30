@@ -71,14 +71,14 @@ public final class SessionPrompt {
                 + "查機制、附魔、掉落或某類配方時，先依 mine-chat-lm-research skill 的流程使用通用工具。\n"
                 + evidencePolicy()
                 + "請用工具查這個伺服器的遊戲資料，不要靠訓練記憶猜配方："
-                + "search_items、get_item、get_recipe（以該物品為產物的配方）、get_usage（當材料的用法）、"
+                + "search_items、get_item（產出它的配方與當材料的配方）、"
                 + "search_docs、get_doc、find_mod_class。工具回傳的【遊戲內實際配方】與文件請優先採用，用到時標出「來源」。"
                 + "這些工具來自 MCP 伺服器 mine_chat_lm_kb（或 mine_chat_lm_kb_acp）；若工具清單裡看不到，先用 search_tool 搜尋「mine_chat_lm_kb」，再用 use_tool 呼叫。"
                 + "不要使用 ask_user_question 或 plan mode，玩家無法在遊戲裡回答。"
                 + "資料不足或工具找不到時，請直說不知道或不确定，不要編造。\n"
                 + "問到某種結構在哪（村莊、沼澤小屋／女巫小屋、地獄要塞、堡壘遺蹟、要塞、林地府邸…）時，呼叫 locate_structure："
                 + "query 直接用玩家的說法；以玩家目前位置為起點時不要帶座標（工具會自動用提問玩家的維度與座標），玩家指定別的起點才帶 from_x／from_z／dimension；"
-                + "要多個就設 count（最多 5）。名字不確定用 list_structures。回 needs_clarification 時先問玩家是哪一個。"
+                + "要多個就設 count（最多 5）。名字不確定用 locate_structure（省略 query 或帶 list=true）。回 needs_clarification 時先問玩家是哪一個。"
                 + "回答時給 x、z、水平距離與方位，並說明這是結構起點區塊、Y 不明；工具回 ok=false（例如本地模式沒有種子、種子不符）就照實轉告，絕對不要憑印象或估計給座標。\n"
                 + "同一個中文或英文顯示名稱可能來自不同模組（例如稻米、番茄、爐灶）。"
                 + "工具會標出 namespace id、模組顯示名（繁中）與類型（種子／作物／食物／方塊），並把同名衝突標成 ambiguous。"
@@ -86,7 +86,7 @@ public final class SessionPrompt {
                 + "若玩家上下文已能確定是哪一個——手持物品、截圖／tooltip 上的模組名或 id、上一題焦點、配方脈絡——就只答那一個；"
                 + "否則請簡短列出各個模組的差異，或反問要哪一個。\n"
                 + "若工具回傳 c: 標籤（如 c:seeds/rice、c:crops/rice），可說明不同模組物品是否在同一共通標籤下等效，不要把不同 id 當成同一個物品。\n"
-                + "問「要怎麼獲得／怎麼種」時，請看 get_item／get_usage 的 obtain：配方、方塊／箱子／生物戰利品，以及可從語言檔或進度推得的種植條件。本機資料不足時依上述機制證據順序補查，不要編造。\n"
+                + "問「要怎麼獲得／怎麼種」時，請看 get_item 的 obtain（如配方、戰利品、交易）。本機資料不足時依上述機制證據順序補查，不要編造。\n"
                 + "這是一段會延續的對話（同一 CLI session）。請記住先前的問題、你的思考與結論。"
                 + "遇到「那個」「它」「這碗」「剛剛」「上一題」等指示詞，請用 session 裡已出現的事物來理解；"
                 + "若仍不清楚，再向玩家確認或再呼叫工具。\n\n";
@@ -102,11 +102,11 @@ public final class SessionPrompt {
 
     /** Keep the same evidence rules on fresh and resumed sessions. */
     private static String evidencePolicy() {
-        return "【證據分級】配方與座標嚴格以本機工具為準：配方查 get_recipe／get_usage，座標查 locate_structure；"
+        return "【證據分級】配方與座標嚴格以本機工具為準：配方查 get_item 的 recipes 和 usages，座標查 locate_structure；"
                 + "網路資料不得取代或補猜這個伺服器的配方與座標，本機無結果就照實說無法確認。\n"
                 + "取得途徑先查 get_item 的 obtain，不足才查網路。\n"
                 + "物品／方塊機制與用法依序查：1. 整合包教學（Ponder、手冊、tooltip），用 search_docs／get_doc 查閱，必要時依 next_offset 續讀；"
-                + "2. 文件不足時用 find_mod_class（傳完整 id）查類別與容器資訊，再用 read_class_source 讀方法並引用來源；"
+                + "2. 文件不足時用 find_mod_class（傳完整 id）查類別與容器資訊，依名稱找類別用 list_files(\"**/*Trash*.class\")（省略 contains），再用 read_class_source 讀方法並引用來源；"
                 + "3. 仍不足才查網路教學，優先 MC百科（mcmod.cn）、官方 wiki、GitHub README／Modrinth，讀網頁正文並核對模組與 Minecraft 版本。"
                 + "查網路前先 read_file(\"notes/web/INDEX.md\") 看有沒有筆記；查了網路就用 save_web_note 記重點。"
                 + "find_mod_class 的類別、介面、格數與 code_hints 只代表檢查結果，方法名不證明右鍵或漏斗行為；未能確認就明說。\n"

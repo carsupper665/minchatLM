@@ -21,8 +21,7 @@ import java.util.regex.Pattern;
 
 /**
  * Extra pack facts layered on {@link KnowledgeIndex}: mod display names,
- * item/block tags, loot sources, block-placement flags, and plant/obtain hints
- * derivable from lang and datapacks (no invented farming rules).
+ * item/block tags, loot sources, and block-placement flags.
  */
 final class KbFacts {
     static final class LootRef {
@@ -40,8 +39,6 @@ final class KbFacts {
             "modId\\s*=\\s*\"([^\"]+)\"");
     private static final Pattern TOML_NAME = Pattern.compile(
             "displayName\\s*=\\s*\"([^\"]+)\"");
-    private static final Pattern ID_IN_TEXT = Pattern.compile(
-            "\\b([a-z0-9_.-]+:[a-z0-9_./-]+)\\b", Pattern.CASE_INSENSITIVE);
 
     /** modId -> zh_tw display (item group / tab). Preferred for output. */
     final Map<String, String> modZhTw = new LinkedHashMap<>();
@@ -59,8 +56,6 @@ final class KbFacts {
     final Map<String, List<LootRef>> lootOf = new HashMap<>();
     /** ids that have a block (lang block.* or blockstate). */
     final Set<String> blocks = new HashSet<>();
-    /** lang key -> text for later plant-hint attachment. */
-    private final List<String[]> hintLang = new ArrayList<>(); // [key, value]
 
     void indexEntry(String path, InputStream in) {
         if (path == null) return;
@@ -88,15 +83,6 @@ final class KbFacts {
             } else {
                 putGroup(modEn, mod, value, prefer);
             }
-            return;
-        }
-        String k = key.toLowerCase(Locale.ROOT);
-        boolean hintish = k.endsWith(".invalid_placement")
-                || k.contains("jei.") && k.contains(".info.")
-                || (k.contains("advancements.") && (k.endsWith(".description") || k.endsWith(".desc")))
-                || k.contains("tooltip.");
-        if (hintish && looksPlantOrObtain(value)) {
-            hintLang.add(new String[] { key, value });
         }
     }
 
@@ -292,7 +278,6 @@ final class KbFacts {
                 }
             }
         }
-        attachHints(idx);
         idx.rebuildCollisions();
     }
 
@@ -317,53 +302,6 @@ final class KbFacts {
         info.types.addAll(types);
     }
 
-    private void attachHints(KnowledgeIndex idx) {
-        for (String[] kv : hintLang) {
-            String key = kv[0];
-            String value = kv[1];
-            Set<String> targets = new LinkedHashSet<>();
-            Matcher m = ID_IN_TEXT.matcher(key + " " + value);
-            while (m.find()) {
-                String id = m.group(1).toLowerCase(Locale.ROOT);
-                if (idx.item(id) != null) targets.add(id);
-            }
-            String fromKey = idFromHintKey(key);
-            if (fromKey != null && idx.item(fromKey) != null) targets.add(fromKey);
-            if (targets.isEmpty()) {
-                String mod = namespaceFromLangKey(key);
-                if (mod != null) {
-                    String vl = value.toLowerCase(Locale.ROOT);
-                    for (KnowledgeIndex.ItemInfo info : idx.items().values()) {
-                        if (!mod.equals(info.modId)) continue;
-                        String path = info.id.contains(":") ? info.id.substring(info.id.indexOf(':') + 1) : info.id;
-                        boolean nameHit = (!info.zh.isBlank() && value.contains(info.zh))
-                                || (!info.en.isBlank() && vl.contains(info.en.toLowerCase(Locale.ROOT)));
-                        boolean cropWord = (value.contains("稻") || vl.contains("rice")) && path.contains("rice")
-                                || (value.contains("番茄") || vl.contains("tomato")) && path.contains("tomato")
-                                || (value.contains("生菜") || vl.contains("lettuce")) && path.contains("lettuce")
-                                || (value.contains("高麗菜") || value.contains("包菜") || vl.contains("cabbage")) && path.contains("cabbage");
-                        if (nameHit || cropWord) {
-                            if (info.types.contains("seed") || info.types.contains("crop")
-                                    || nameHit || path.equals("rice") || path.equals("tomato")
-                                    || path.endsWith("_seed") || path.endsWith("_seeds")) {
-                                targets.add(info.id);
-                            }
-                        }
-                    }
-                    if (targets.size() > 6) targets.clear(); // too vague
-                }
-            }
-            String hint = value.trim();
-            if (hint.length() > 160) hint = hint.substring(0, 160) + "…";
-            for (String id : targets) {
-                KnowledgeIndex.ItemInfo info = idx.item(id);
-                if (info == null) continue;
-                if (info.plantHints.size() >= 4) continue;
-                if (!info.plantHints.contains(hint)) info.plantHints.add(hint);
-            }
-        }
-    }
-
     private static boolean hasTagPrefix(KnowledgeIndex.ItemInfo info, String prefix) {
         for (String t : info.tags) if (t.equals(prefix) || t.startsWith(prefix + "/")) return true;
         return false;
@@ -380,17 +318,6 @@ final class KbFacts {
                 || t.equals("minecraft:bee_growables")) return true;
         if (t.endsWith(":wild_crops") || t.endsWith(":seeds") || t.contains(":crops")) return true;
         return false;
-    }
-
-    private static boolean looksPlantOrObtain(String value) {
-        if (value == null) return false;
-        String v = value.toLowerCase(Locale.ROOT);
-        return v.contains("種") || v.contains("插秧") || v.contains("水田") || v.contains("水洼")
-                || v.contains("水窪") || v.contains("farmland") || v.contains("plant")
-                || v.contains("shallow water") || v.contains("padd") || v.contains("土壤")
-                || v.contains("存活") || v.contains("must be planted") || v.contains("found")
-                || v.contains("可以在") || v.contains("濕地") || v.contains("沼泽") || v.contains("沼澤")
-                || v.contains("獲得") || v.contains("掉落") || v.contains("開墾");
     }
 
     private static boolean preferGroupKey(String key, String mod) {
@@ -422,46 +349,6 @@ final class KbFacts {
             String rest = key.substring("item_group.".length());
             int dot = rest.indexOf('.');
             return dot < 0 ? rest : rest.substring(0, dot);
-        }
-        return null;
-    }
-
-    static String idFromHintKey(String key) {
-        // block.farmersdelight.rice.invalid_placement
-        // jei.farmersdelight.info.wild_rice
-        // item.kaleidoscope_cookery.rice
-        if (key.startsWith("block.") || key.startsWith("item.")) {
-            String id = KnowledgeIndex.langKeyToIdPublic(key.contains(".invalid_")
-                    ? key.substring(0, key.lastIndexOf('.')) : key);
-            return id;
-        }
-        String k = key.toLowerCase(Locale.ROOT);
-        int info = k.indexOf(".info.");
-        if (info > 0) {
-            // jei.farmersdelight.info.wild_rice  — mod is not in standard item. form
-            String after = key.substring(info + 6);
-            // try to find a id with known mods later; extract last two hops if "mod.info.id"
-            // key = jei.farmersdelight.info.wild_rice → farmersdelight:wild_rice
-            String[] parts = key.split("\\.");
-            if (parts.length >= 4) {
-                return parts[1] + ":" + parts[parts.length - 1];
-            }
-        }
-        return null;
-    }
-
-    static String namespaceFromLangKey(String key) {
-        String[] parts = key.split("\\.");
-        if (parts.length >= 2) {
-            // advancements.kaleidoscope_cookery.iron_hoe.description
-            // tooltip.kaleidoscope_cookery.stove
-            // jei.farmersdelight.info.wild_rice
-            // block.farmersdelight.rice.invalid_placement
-            if (parts[0].equals("advancements") || parts[0].equals("tooltip")
-                    || parts[0].equals("jei") || parts[0].equals("item")
-                    || parts[0].equals("block") || parts[0].equals("item_group")) {
-                return parts[1];
-            }
         }
         return null;
     }

@@ -1,5 +1,10 @@
 package minechatlm.locate;
 
+import com.google.gson.JsonObject;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.resources.ResourceLocation;
+
 /**
  * T-08 / REV-14：StructureTools 與 StructureCatalog 純計算邏輯的行為保護測試。
  * 涵蓋：8 方位換算與「就在這裡」、維度名稱正規化、主世界↔地獄座標比例換算、結構名稱正規化與美化。
@@ -9,7 +14,8 @@ package minechatlm.locate;
 public final class StructureLogicTest {
     private static int fails = 0;
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
+        testListStructures();
         // 8 方位 + 就在這裡（0 度 = 北 -Z，90 度 = 東 +X）
         eq("dir here (0,0)", "就在這裡", StructureTools.direction(0, 0));
         eq("dir here (0.5,-0.5)", "就在這裡", StructureTools.direction(0.5, -0.5));
@@ -54,6 +60,30 @@ public final class StructureLogicTest {
             System.exit(1);
         }
         System.out.println("StructureLogicTest ok");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void testListStructures() throws ReflectiveOperationException {
+        var catalog = new StructureCatalog();
+        var id = ResourceLocation.parse("minecraft:swamp_hut");
+        var dims = List.of("minecraft:overworld");
+        var field = StructureCatalog.class.getDeclaredField("entries");
+        field.setAccessible(true);
+        var entries = (Map<ResourceLocation, StructureCatalog.Entry>) field.get(catalog);
+        entries.put(id, new StructureCatalog.Entry(null, id, "minecraft", "Minecraft", "女巫小屋",
+                List.of(), "test", List.of(), dims));
+
+        var args = new JsonObject();
+        var out = StructureTools.dispatch("locate_structure", args, catalog, null, null, null, 0);
+        var row = out.getAsJsonArray("structures").get(0).getAsJsonObject();
+        eq("list structure id", id.toString(), row.get("id").getAsString());
+        eq("list structure name", "女巫小屋", row.get("name").getAsString());
+        eq("list structure mod", "Minecraft", row.get("mod").getAsString());
+        eq("list structure dimension", dims.getFirst(), row.getAsJsonArray("dimensions").get(0).getAsString());
+        args.addProperty("list", true);
+        args.addProperty("query", "test:unlisted_structure");
+        eq("explicit list mode filters by query", 0,
+                StructureTools.dispatch("locate_structure", args, catalog, null, null, null, 0).get("count").getAsInt());
     }
 
     private static void eq(String name, Object expected, Object actual) {

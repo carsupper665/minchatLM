@@ -15,7 +15,7 @@ description: 查這個伺服器的遊戲機制、附魔、掉落、配方類型�
 - NeoForge jar 提供 `c:` 共用標籤（`data/c/tags`）。用 `resolve_tag` 查目前已合併的標籤。
 
 配方、掉落、標籤和附魔定義先看資料檔。用 `list_files` 找路徑，再用 `read_file` 讀內容，有 `next_offset` 就續讀。
-物品行為、機器用法或事件加上的效果要查程式碼。用 `find_mod_class` 查完整 id 對應的類別，用 `read_class_source` 讀相關方法。
+物品行為、機器用法或事件加上的效果要查程式碼。用 `find_mod_class` 查完整物品／方塊 id 對應的類別，依名稱找類別用 `list_files("**/*Trash*.class")`（省略 `contains`），再用 `read_class_source` 讀相關方法。
 要找哪個模組加了某個效果或交易，用 `find_references` 查精確 id 字串或完整類別名，再查命中的註冊或事件處理程式碼。
 
 ## 附魔
@@ -42,7 +42,7 @@ description: 查這個伺服器的遊戲機制、附魔、掉落、配方類型�
 
 本地模式要先請玩家輸入 `/ai seed <種子>`，F7 視窗或原版聊天欄都可。工具無法計算時，回報原因並停止推測座標。
 
-- 結構用 `locate_structure`。名稱或維度不確定時用 `list_structures`。結果是結構起點區塊的角落，Y 未知。
+- 結構用 `locate_structure`。名稱或維度不確定時用 `locate_structure`（省略 `query` 或帶 `list: true`）。結果是結構起點區塊的角落，Y 未知。
 - 生態域用 `locate_biome`。查某個座標的生態域、地表高度或氣候值用 `world_info`。
 - 用 `slime_chunks` 判斷或搜尋主世界史萊姆區塊，用 `world_spawn` 查主世界出生點，本地模式回傳估計位置。
 - 地牢、紫水晶晶洞、化石和礦脈等地物用 `locate_feature`。結果是可能的放置位置，實際世界可能沒有該地物。

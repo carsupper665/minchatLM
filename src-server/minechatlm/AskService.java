@@ -652,7 +652,7 @@ public final class AskService {
         String old = session.grokSessionId;
         String extra = "";
         if (session.focusIds != null && !session.focusIds.isEmpty()) {
-            extra = "焦點物品（請用 get_item / get_recipe 自行查詢，不必等我們重貼全文）："
+            extra = "焦點物品（請用 get_item 自行查詢，不必等我們重貼全文）："
                     + String.join("、", session.focusIds);
         }
         CliBackend.Result c = CliBackend.compact(cli, old, extra, session.uuid());

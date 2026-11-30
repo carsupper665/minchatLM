@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the single mine-chat-lm-1.0.0-beta2.6r54.jar (server + client UI).
+# Build the single mine-chat-lm-1.0.0-beta2.6r55.jar (server + client UI).
 # This is a portable version of scripts/compile.box.sh (the original in-box script).
 set -euo pipefail
 
@@ -8,7 +8,7 @@ SRC_SERVER="$ROOT/src-server"
 SRC_SHARED="$ROOT/src-shared"
 SRC_CLIENT="$ROOT/src-client"
 OUT="${MINE_CHAT_LM_OUT:-$ROOT/out}"
-DEST="${MINE_CHAT_LM_JAR:-$ROOT/mine-chat-lm-1.0.0-beta2.6r54.jar}"
+DEST="${MINE_CHAT_LM_JAR:-$ROOT/mine-chat-lm-1.0.0-beta2.6r55.jar}"
 
 pick_javac() {
   if [ -n "${JAVAC:-}" ] && [ -x "$JAVAC" ]; then
