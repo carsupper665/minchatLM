@@ -55,6 +55,24 @@ public final class KbTools {
             case "read_file" -> resourceFiles(str(args, "path"), "", num(args, "offset", 0), true);
             case "save_web_note" -> saveWebNote(args);
             case "resolve_tag" -> resolveTag(str(args, "registry"), str(args, "tag"));
+            case "loot_chances", "enchant_check" -> {
+                var server = ServerEvents.server();
+                if (server == null) yield err(n + " requires a running Minecraft server");
+                var registry = server.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT);
+                try {
+                    JsonObject out = ok();
+                    if (n.equals("loot_chances")) {
+                        LootChances.estimate(out, server, registry, str(args, "table"), str(args, "tool"),
+                                args.get("enchantments"), Math.clamp(num(args, "samples", 10_000), 1, 50_000));
+                    } else {
+                        out.add("enchantments", EnchantCheck.check(registry, str(args, "item"), str(args, "enchantment")));
+                    }
+                    yield out;
+                } catch (IllegalArgumentException e) {
+                    yield err(e.getMessage());
+                }
+            }
+            case "list_recipes" -> listRecipes(str(args, "type"), num(args, "offset", 0));
             case "lookup_lang" -> lookupLang(str(args, "query"));
             case "find_references" -> findReferences(str(args, "query"));
             case "get_item" -> getItem(str(args, "id"));
@@ -68,6 +86,27 @@ public final class KbTools {
     public static java.util.Map<String, java.util.Map<String, String>> languages() {
         var idx = KnowledgeBase.index();
         return idx == null ? java.util.Map.of() : idx.languages();
+    }
+
+    private static JsonObject listRecipes(String type, int offset) {
+        var index = KnowledgeBase.index();
+        JsonObject out = ok();
+        if (type.isBlank()) {
+            var types = new java.util.TreeMap<String, Integer>();
+            for (var recipe : index.recipes()) types.merge(recipe.type, 1, Integer::sum);
+            var counts = new JsonObject();
+            types.forEach(counts::addProperty);
+            out.add("types", counts);
+        } else {
+            var recipes = index.recipes().stream().filter(recipe -> recipe.type.equals(type))
+                    .map(index::formatRecipe).toList();
+            var page = KbFileTools.page(String.join("\n", recipes), offset, RESULT_TOKEN_CAP);
+            out.addProperty("type", type);
+            out.addProperty("count", recipes.size());
+            out.addProperty("text", page.text());
+            if (page.next() >= 0) out.addProperty("next_offset", page.next());
+        }
+        return out;
     }
 
     private static JsonObject resolveTag(String registry, String tag) {

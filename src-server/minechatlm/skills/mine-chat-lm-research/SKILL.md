@@ -20,6 +20,9 @@ description: 查這個伺服器的遊戲機制、附魔、掉落、配方類型�
 
 ## 附魔
 
+先用 `enchant_check` 查物品支援哪些附魔、附魔台會不會出現，以及附魔互斥。要查特定附魔時傳 `enchantment` id。
+只在工具回錯誤時按以下步驟查詢，並說明結果是人工判讀。
+
 1. 用 `read_file` 讀 `data/<ns>/enchantment/<id>.json`。
 2. 用 `resolve_tag`（`registry: item`）展開 `supported_items`、`primary_items` 引用的標籤。
 3. 看 `exclusive_set`，再查附魔是否在 `#minecraft:in_enchanting_table` 或 `#minecraft:treasure`（`registry: enchantment`）。
@@ -28,15 +31,13 @@ description: 查這個伺服器的遊戲機制、附魔、掉落、配方類型�
 
 ## 掉落機率
 
-1. 用 `list_files("data/*/loot_table/**", "<物品 id>")` 找可能的表，再用 `read_file` 確認掉落分支和條件。找方塊自身的掉落時，也查對應的方塊戰利品表。
-2. `random_chance`、`random_chance_with_enchanted_bonus`、`table_bonus` 是機率條件。依玩家的附魔等級選正確值，也要計入抽取次數和加權項目。
-3. `alternatives` 只採用第一個符合的分支。`match_tool`（例如絲綢之觸）是分支條件。依玩家的工具選分支，再計算其中的機率。
-4. `explosion_decay` 只在爆炸時影響掉落數量。計算玩家挖掘時的掉落機率，略過這個函式。
+1. 用 `list_files` 或 `find_references` 找對應的戰利品表，確認完整 id。
+2. 用 `loot_chances` 查掉落機率與數量。玩家有指定工具或附魔時，傳入 `tool` id 和 `enchantments` 等級。
+3. 依回傳的統計估計值回答。工具回錯誤時說明原因，不要自行推算。
 
 ## 列出某類配方
 
-用 `list_files("data/*/recipe/**", "\"type\": \"create:pressing\"")`。文字篩選是逐字比對，再用配方類型 id 搜尋可涵蓋不同空白排版。
-逐份用 `read_file` 核對 `type`、輸入及產出，回報這類配方實際包含哪些項目。
+用 `list_recipes` 傳入配方類型 id（例如 `create:pressing`），有 `next_offset` 就用 `offset` 續讀。省略 `type` 可查所有類型及各自的配方數。
 
 ## 地圖查詢
 
