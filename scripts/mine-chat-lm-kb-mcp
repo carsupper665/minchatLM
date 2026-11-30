@@ -164,6 +164,8 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "locate_feature", "description": "Find nearby possible placements of a feature by id or localized name, including ore_vein. Radius is in blocks. Results may not exist in the generated world.",
      "inputSchema": {"type": "object", "properties": {"feature": {"type": "string"}, "x": {"type": "integer"}, "z": {"type": "integer"}, "count": {"type": "integer"}, "radius": {"type": "integer"}}, "required": ["feature"]}},
+    {"name": "locate_carver", "description": "Find nearby predicted cave or ravine carver starts and their initial headings. Results are start positions only.",
+     "inputSchema": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["cave", "ravine", "canyon"]}, "x": {"type": "integer"}, "z": {"type": "integer"}, "count": {"type": "integer"}}, "required": ["kind"]}},
     {
         "name": "save_web_note",
         "description": "Save a concise web research note under notes/web/<modid>/<topic>.md (points max 2000 chars total) and rebuild notes/web/INDEX.md.",
@@ -178,8 +180,8 @@ TOOLS = [
 
 # Structure searches run a worldgen simulation with an 8 s budget in the game; give HTTP more than that,
 # but stay under the CLI's MCP tool timeout (30 s in the generated config).
-SLOW_TOOLS = {"locate_structure": 25, "list_structures": 25, "locate_biome": 25, "world_info": 25, "slime_chunks": 25, "world_spawn": 25, "locate_feature": 25, "find_mod_class": 25, "read_class_source": 25}
-LIVE_ONLY_TOOLS = {"locate_structure", "list_structures", "locate_biome", "world_info", "slime_chunks", "world_spawn", "locate_feature", "find_mod_class", "read_class_source"}
+SLOW_TOOLS = {"locate_structure": 25, "list_structures": 25, "locate_biome": 25, "world_info": 25, "slime_chunks": 25, "world_spawn": 25, "locate_feature": 25, "locate_carver": 25, "find_mod_class": 25, "read_class_source": 25}
+LIVE_ONLY_TOOLS = {"locate_structure", "list_structures", "locate_biome", "world_info", "slime_chunks", "world_spawn", "locate_feature", "locate_carver", "find_mod_class", "read_class_source"}
 LIVE_ONLY_TOOLS.update({"list_mods", "list_files", "read_file", "resolve_tag", "lookup_lang", "find_references", "save_web_note"})
 
 

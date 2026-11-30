@@ -61,7 +61,7 @@ public final class KbTools {
             case "get_usage" -> getUsage(str(args, "id"), num(args, "limit", RECIPE_LIMIT));
             case "search_docs" -> searchDocs(str(args, "query"), ids(args, "extra_ids"), num(args, "limit", DOC_LIMIT));
             case "get_doc" -> getDoc(str(args, "source"), num(args, "offset", 0));
-            case "locate_structure", "list_structures", "locate_biome", "world_info", "slime_chunks", "world_spawn", "locate_feature" -> minechatlm.locate.StructureService.call(n, args, askHeader);
+            case "locate_structure", "list_structures", "locate_biome", "world_info", "slime_chunks", "world_spawn", "locate_feature", "locate_carver" -> minechatlm.locate.StructureService.call(n, args, askHeader);
             default -> err("unknown tool: " + name);
         };
     }

@@ -136,6 +136,7 @@ public final class StructureService {
                 JsonObject out = switch (tool) {
                     case "world_spawn" -> FeatureTools.spawn(s.world, budgetMs);
                     case "locate_feature" -> FeatureTools.locate(args, s.world, ask, identity, budgetMs);
+                    case "locate_carver" -> CarverTools.locate(args, s.world, ask, identity, budgetMs);
                     case "locate_biome", "world_info", "slime_chunks" -> BiomeTools.dispatch(tool, args, s.world, ask, identity, budgetMs);
                     default -> StructureTools.dispatch(tool, args, s.catalog(), s.world, ask, identity, budgetMs);
                 };
