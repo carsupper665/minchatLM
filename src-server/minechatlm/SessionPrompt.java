@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.minecraft.SharedConstants;
@@ -67,6 +68,7 @@ public final class SessionPrompt {
                 + " / NeoForge " + neoForgeVersion + "）" + pack + "。"
                 + "請一律用繁體中文（台灣用詞）回答，精簡實用。不要編造這個伺服器沒有的模組。"
                 + "可用 Markdown（標題、清單、粗體、程式碼、表格、連結）。提到物品時用 [item:modid:id]，用戶端會顯示可點的圖示。\n"
+                + "查機制、附魔、掉落或某類配方時，先依 mine-chat-lm-research skill 的流程使用通用工具。\n"
                 + evidencePolicy()
                 + "請用工具查這個伺服器的遊戲資料，不要靠訓練記憶猜配方："
                 + "search_items、get_item、get_recipe（以該物品為產物的配方）、get_usage（當材料的用法）、"
@@ -118,10 +120,8 @@ public final class SessionPrompt {
     }
 
     public static List<String> extractItemIds(String text) {
-        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        LinkedHashSet<String> ids = taggedItemIds(text, Integer.MAX_VALUE);
         if (text == null || text.isBlank()) return new ArrayList<>();
-        Matcher m = ITEM_TAG.matcher(text);
-        while (m.find()) ids.add(m.group(1).toLowerCase(Locale.ROOT));
         KnowledgeIndex idx = KnowledgeBase.index();
         Matcher b = BARE_ID.matcher(text);
         while (b.find()) {
@@ -129,6 +129,29 @@ public final class SessionPrompt {
             if (idx != null && idx.item(id) != null) ids.add(id);
         }
         return new ArrayList<>(ids);
+    }
+
+    private static LinkedHashSet<String> taggedItemIds(String text, int limit) {
+        LinkedHashSet<String> ids = new LinkedHashSet<>();
+        if (text == null) return ids;
+        Matcher matcher = ITEM_TAG.matcher(text);
+        while (ids.size() < limit && matcher.find()) ids.add(matcher.group(1).toLowerCase(Locale.ROOT));
+        return ids;
+    }
+
+    static String itemCodeIndex(String question, Function<String, ModCode.ItemClasses> lookup) {
+        StringBuilder rows = new StringBuilder();
+        for (String id : taggedItemIds(question, 3)) {
+            var classes = lookup.apply(id);
+            if (classes == null) continue;
+            rows.append("- ").append(id).append("｜").append(classes.modName())
+                    .append(" ").append(classes.version()).append("｜").append(classes.jar()).append('\n');
+            rows.append("  物品 ").append(classes.item());
+            if (!classes.block().isEmpty()) rows.append("｜方塊 ").append(classes.block());
+            if (!classes.blockEntity().isEmpty()) rows.append("｜方塊實體 ").append(classes.blockEntity());
+            rows.append('\n');
+        }
+        return rows.isEmpty() ? "" : "【物品程式碼索引】\n" + rows;
     }
 
     public static List<String> extraIds(String question, GameContext ctx, PlayerSession session, UUID playerId) {
@@ -255,6 +278,7 @@ public final class SessionPrompt {
             sec.system = continuePrefix();
         }
         sec.context = "【玩家狀態】\n" + (ctx == null ? "" : ctx.format()) + "\n";
+        sec.context += itemCodeIndex(question, ModCode::itemClasses);
         if (b.seededWithMemo) {
             sec.history = "【先前對話摘要（因壓縮或無法續用舊 session 而寫入）】\n" + memo.trim() + "\n";
         } else if (firstTurn && playerId != null) {

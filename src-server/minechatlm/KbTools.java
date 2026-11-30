@@ -20,7 +20,6 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
-import net.neoforged.neoforgespi.language.IModInfo;
 
 /**
  * Structured knowledge tools. The model (via MCP) or a local fallback calls these
@@ -109,23 +108,17 @@ public final class KbTools {
     private static JsonObject listMods(String query) {
         String match = query.toLowerCase(Locale.ROOT);
         JsonArray mods = new JsonArray();
-        try {
-            // The loader exposes ArtifactVersion, which is not on the standalone build classpath.
-            var version = IModInfo.class.getMethod("getVersion");
-            for (var mod : ModList.get().getMods()) {
-                String id = mod.getModId();
-                String displayName = mod.getDisplayName();
-                if (!id.toLowerCase(Locale.ROOT).contains(match)
-                        && !displayName.toLowerCase(Locale.ROOT).contains(match)) continue;
-                JsonObject row = new JsonObject();
-                row.addProperty("modid", id);
-                row.addProperty("name", displayName);
-                row.addProperty("version", version.invoke(mod).toString());
-                row.addProperty("jar", mod.getOwningFile().getFile().getFileName());
-                mods.add(row);
-            }
-        } catch (ReflectiveOperationException e) {
-            return err(e.toString());
+        for (var mod : ModList.get().getMods()) {
+            String id = mod.getModId();
+            String displayName = mod.getDisplayName();
+            if (!id.toLowerCase(Locale.ROOT).contains(match)
+                    && !displayName.toLowerCase(Locale.ROOT).contains(match)) continue;
+            JsonObject row = new JsonObject();
+            row.addProperty("modid", id);
+            row.addProperty("name", displayName);
+            row.addProperty("version", ModVersion.of(mod));
+            row.addProperty("jar", mod.getOwningFile().getFile().getFileName());
+            mods.add(row);
         }
         JsonObject out = ok();
         out.add("mods", mods);
@@ -183,13 +176,10 @@ public final class KbTools {
     private static JsonObject saveWebNote(JsonObject args) {
         String modid = str(args, "modid").strip(), ver = str(args, "mod_version").strip();
         if (ver.isEmpty() && !modid.isEmpty()) {
-            try {
-                var list = ModList.get();
-                var version = IModInfo.class.getMethod("getVersion");
-                if (list != null) for (var mod : list.getMods()) {
-                    if (mod.getModId().equalsIgnoreCase(modid)) { ver = version.invoke(mod).toString(); break; }
-                }
-            } catch (Exception ignored) {}
+            var list = ModList.get();
+            if (list != null) for (var mod : list.getMods()) {
+                if (mod.getModId().equalsIgnoreCase(modid)) { ver = ModVersion.of(mod); break; }
+            }
         }
         return WebNotes.save(AiConfig.root(), modid, str(args, "topic"), str(args, "url"), ver, ids(args, "points"));
     }

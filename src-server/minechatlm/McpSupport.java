@@ -1,5 +1,6 @@
 package minechatlm;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -85,6 +86,7 @@ public final class McpSupport {
 
     public static void writeProjectConfig(Path work) {
         if (work == null) return;
+        writeResearchSkill(work);
         try {
             Files.createDirectories(work);
             Path script = extractScript(work);
@@ -129,6 +131,24 @@ public final class McpSupport {
             Files.writeString(work.resolve(".mcp.json"), json, StandardCharsets.UTF_8);
         } catch (Exception e) {
             MineChatLm.LOGGER.warn("[mine-chat-lm] MCP config write failed: {}", e.toString());
+        }
+    }
+
+    private static void writeResearchSkill(Path work) {
+        String skill = "skills/mine-chat-lm-research/SKILL.md";
+        try (InputStream in = McpSupport.class.getResourceAsStream("/minechatlm/" + skill)) {
+            if (in == null) {
+                MineChatLm.LOGGER.warn("[mine-chat-lm] bundled research skill missing");
+                return;
+            }
+            byte[] content = in.readAllBytes();
+            for (String cli : List.of(".claude", ".agents", ".grok")) {
+                Path dest = work.resolve(cli).resolve(skill);
+                Files.createDirectories(dest.getParent());
+                Files.write(dest, content);
+            }
+        } catch (IOException e) {
+            MineChatLm.LOGGER.warn("[mine-chat-lm] research skill write failed: {}", e.toString());
         }
     }
 

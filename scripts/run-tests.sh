@@ -160,8 +160,11 @@ if [ "$PURE" = 1 ]; then
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$GSON:$ASM" "$c"
   done
-  echo "pure tests ok"
-  exit 0
+  if [ -z "$TESTENV" ]; then
+    echo "ResearchSkillTest skipped: set MINE_CHAT_LM_TESTENV for its Minecraft/NeoForge classpath"
+    echo "pure tests ok"
+    exit 0
+  fi
 fi
 
 LIB="$TESTENV/dedicated/libraries"
@@ -194,6 +197,15 @@ add "${XEI:+$XEI/jei-1.21.1-neoforge-19.76.1.482.jar}"
 add "${XEI:+$XEI/RoughlyEnoughItems-16.0.799-neoforge.jar}"
 add "$CMODS/architectury-13.0.11-neoforge.jar"
 add "$CMODS/cloth-config-15.0.140-neoforge.jar"
+
+if [ "$PURE" = 1 ]; then
+  "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$PURE_OUT:${CP#*:}" -d "$PURE_OUT" \
+    -sourcepath "$ROOT/src-server:$ROOT/src-shared:$ROOT/src-client" "$ROOT/tests/minechatlm/ResearchSkillTest.java"
+  echo "======= minechatlm.ResearchSkillTest ======="
+  "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" minechatlm.ResearchSkillTest
+  echo "pure tests ok"
+  exit 0
+fi
 
 TEST_OUT="$ROOT/out-tests"
 rm -rf "$TEST_OUT"
@@ -242,6 +254,7 @@ run minechatlm.ImageFitSelfTest
 run minechatlm.AiConfigAndWslTest
 run minechatlm.ConfigDirTest
 run minechatlm.SessionPromptTest
+run minechatlm.ResearchSkillTest
 run minechatlm.locate.StructureLogicTest
 run minechatlm.locate.WorldToolsTest
 run minechatlm.client.recipe.UnifiedRecipeBookTest

@@ -194,6 +194,29 @@ final class ModCode {
         return Files.isRegularFile(path) ? path : null;
     }
 
+    record ItemClasses(String modName, String version, String jar, String item, String block, String blockEntity) {}
+
+    static ItemClasses itemClasses(String id) {
+        ResourceLocation key = ResourceLocation.tryParse(id);
+        if (key == null) return null;
+        var file = ModList.get().getModFileById(key.getNamespace());
+        if (file == null) return null;
+        JsonObject classes = BlockInspector.inspect(id);
+        String itemClass = className(classes, "item_class");
+        if (itemClass.isEmpty()) return null;
+        for (var mod : file.getMods()) {
+            if (!mod.getModId().equals(key.getNamespace())) continue;
+            return new ItemClasses(mod.getDisplayName(), ModVersion.of(mod), file.getFile().getFileName(),
+                    itemClass, className(classes, "block_class"), className(classes, "block_entity_class"));
+        }
+        return null;
+    }
+
+    private static String className(JsonObject classes, String field) {
+        var value = classes.get(field);
+        return value == null || value.isJsonNull() ? "" : value.getAsString();
+    }
+
     private static Set<String> members(FileSystem zip) throws IOException {
         var names = new HashSet<String>();
         Path root = zip.getPath("/");
