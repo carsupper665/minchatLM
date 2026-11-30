@@ -46,7 +46,10 @@ public class AdvisorScreen extends Screen {
     private int maxScroll;
     /** Chat tab: follow new content only while the user is at the bottom. */
     private boolean stickToBottom = true;
+    private boolean laidRecipesOpen;
     private static final int HIT_SLASH = 260; // + index
+    /** Unsent composer text kept across F7 close/open; memory only, cleared by send. */
+    private static String draft = "";
     private String inputText = "";
     private int caret;
     private boolean inputFocused = true;
@@ -136,6 +139,9 @@ public class AdvisorScreen extends Screen {
         super(Component.literal("Mine Chat LM"));
         this.parent = parent;
         this.tab = tab;
+        // Restore in the constructor: ClientEvents.toggle inserts [item:...] after construction.
+        this.inputText = draft;
+        this.caret = draft.length();
     }
 
     /** Previous screen, if F7 was opened over a container (used by EMI fill). */
@@ -395,15 +401,26 @@ public class AdvisorScreen extends Screen {
         Bubble anchor = null;
         int anchorOffset = 0;
         int anchorHeight = 0;
+        int anchorText = -1;
+        int anchorTextOffset = 0;
         boolean reflow = tab == 0 && !bubbles.isEmpty()
                 && (bodyW != bubbles.getFirst().laidBodyW || !fontEnv.equals(bubbles.getFirst().laidFontEnv));
-        boolean pinReflow = reflow && scroll == maxScroll;
-        if (reflow && !pinReflow && !stickToBottom) {
+        // Opening or closing the recipe panel narrows the body: keep the reading position even when pinned.
+        boolean panelToggled = recipes.isOpen() != laidRecipesOpen;
+        laidRecipesOpen = recipes.isOpen();
+        boolean pinReflow = reflow && !panelToggled && scroll == maxScroll;
+        if (reflow && !pinReflow && (!stickToBottom || panelToggled)) {
             for (Bubble b : bubbles) {
                 if (scroll < b.bubbleY + b.bubbleH) {
                     anchor = b;
                     anchorOffset = scroll - b.bubbleY;
                     anchorHeight = b.bubbleH;
+                    // Wrapping changes line counts, so anchor on the text under the top edge instead.
+                    int[] at = scroll >= b.contentY ? b.view.anchorAt(scroll - b.contentY) : null;
+                    if (at != null) {
+                        anchorText = at[0];
+                        anchorTextOffset = at[1];
+                    }
                     break;
                 }
             }
@@ -471,8 +488,11 @@ public class AdvisorScreen extends Screen {
             if (pinReflow) {
                 scroll = maxScroll;
             } else if (anchor != null && bubbles.contains(anchor)) {
-                scroll = anchor.bubbleY + (anchorOffset < 0 ? anchorOffset
+                int textY = anchorText >= 0 ? anchor.view.yOfTextStart(anchorText) : -1;
+                scroll = textY >= 0 ? anchor.contentY + textY + anchorTextOffset
+                        : anchor.bubbleY + (anchorOffset < 0 ? anchorOffset
                         : (int) Math.round(anchorOffset * (double) anchor.bubbleH / anchorHeight));
+                if (panelToggled) noteUserScroll();
             }
         } else if (tab == 2) {
             maxScroll = settingsMaxScroll();
@@ -821,6 +841,7 @@ public class AdvisorScreen extends Screen {
 
     @Override
     public void removed() {
+        draft = inputText;
         for (UiDraw.Tex t : thumbs.values()) t.close();
         thumbs.clear();
         super.removed();
@@ -1452,6 +1473,11 @@ public class AdvisorScreen extends Screen {
             relayout(true);
             return true;
         }
+        boolean typing = composerBox != null && composerBox.isFocused() && GLFW.glfwGetKeyName(key, scancode) != null;
+        if (!typing && ClientEvents.OPEN.matches(key, scancode)) {
+            onClose();
+            return true;
+        }
         if (tab == 2) {
             String clip = null;
             if (ctrl && (key == InputConstants.KEY_V || key == GLFW.GLFW_KEY_V)) {
@@ -1832,7 +1858,7 @@ public class AdvisorScreen extends Screen {
         return UiFonts.wrapLines(text, UiFonts.Style.REGULAR, px, maxW);
     }
 
-    private void toast(String msg, long ms) {
+    void toast(String msg, long ms) {
         toast = msg;
         toastUntil = System.currentTimeMillis() + ms;
     }

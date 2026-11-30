@@ -119,6 +119,7 @@ public final class LocalStructures {
     private static void say(String msg) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player != null) mc.player.displayClientMessage(Component.literal("[Mine Chat LM] " + msg), false);
+        if (mc.screen instanceof AdvisorScreen advisor) advisor.toast(msg, 4000);
     }
 
     private static boolean modeAllowsSeed() {

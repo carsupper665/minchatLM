@@ -25,6 +25,7 @@ import org.lwjgl.glfw.GLFW;
 public final class ClientEvents {
     public static KeyMapping OPEN;
     private static boolean inited;
+    private static boolean legacyKeyChecked;
 
     private ClientEvents() {}
 
@@ -108,9 +109,29 @@ public final class ClientEvents {
         if (OPEN != null) {
             while (OPEN.consumeClick()) { /* ignore */ }
         }
+        if (!legacyKeyChecked && OPEN != null) {
+            legacyKeyChecked = true; // first tick: Options.load(true) has already read the new key line
+            migrateLegacyKey(Minecraft.getInstance());
+        }
         AiMode.tick();
         try { LocalStructures.tick(); } catch (Throwable t) {
             MineChatLmClient.LOGGER.warn("[mine-chat-lm-client] structure tick failed: {}", t.toString());
+        }
+    }
+
+    /** Old installs saved the F7 rebind under key_key.lunchtime_ai.open; adopt it unless the new key was changed. */
+    private static void migrateLegacyKey(Minecraft mc) {
+        if (!OPEN.isDefault()) return;
+        try {
+            java.io.File file = new java.io.File(mc.gameDirectory, "options.txt");
+            if (!file.isFile()) return;
+            String key = LegacyKeyOption.find(java.nio.file.Files.readAllLines(file.toPath()));
+            if (key == null) return;
+            OPEN.setKey(InputConstants.getKey(key));
+            KeyMapping.resetMapping();
+            mc.options.save();
+        } catch (Exception e) {
+            MineChatLmClient.LOGGER.warn("[mine-chat-lm-client] legacy key migration failed: {}", e.toString());
         }
     }
 

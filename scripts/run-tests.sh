@@ -112,6 +112,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/locate/WorldToolsTest.java" \
     "$ROOT/src-client/minechatlm/client/ItemNames.java" \
     "$ROOT/src-client/minechatlm/client/BareItemIds.java" \
+    "$ROOT/src-client/minechatlm/client/LegacyKeyOption.java" \
     "$ROOT/src-client/minechatlm/client/SlashCommands.java" \
     "$ROOT/src-client/minechatlm/client/WindowsDib.java" \
     "$ROOT/tests/minechatlm/text/ZhConvTest.java" \
@@ -126,6 +127,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/ImageFitSelfTest.java" \
     "$ROOT/tests/minechatlm/client/ItemNamesTest.java" \
     "$ROOT/tests/minechatlm/client/BareItemIdsTest.java" \
+    "$ROOT/tests/minechatlm/client/LegacyKeyOptionTest.java" \
     "$ROOT/tests/minechatlm/client/SendLagReproTest.java" \
     "$ROOT/tests/minechatlm/client/SlashCommandsTest.java" \
     "$ROOT/tests/minechatlm/client/WindowsDibTest.java"
@@ -136,6 +138,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.text.ZhConvTest \
     minechatlm.client.ItemNamesTest \
     minechatlm.client.BareItemIdsTest \
+    minechatlm.client.LegacyKeyOptionTest \
     minechatlm.client.SendLagReproTest \
     minechatlm.client.SlashCommandsTest \
     minechatlm.client.WindowsDibTest \
@@ -245,6 +248,7 @@ run minechatlm.ImageFitTest
 run minechatlm.CliResidentTest
 run minechatlm.client.ItemNamesTest
 run minechatlm.client.BareItemIdsTest
+run minechatlm.client.LegacyKeyOptionTest
 run minechatlm.client.SendLagReproTest
 run minechatlm.client.SlashCommandsTest
 # 新增行為保護測試（對應 docs/tickets/T-01 ~ T-08）

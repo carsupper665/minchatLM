@@ -7,8 +7,7 @@ import java.util.regex.Pattern;
 /** Finds candidate item IDs in inline text. The renderer handles fenced blocks. */
 final class BareItemIds {
     private static final Pattern INLINE = Pattern.compile(
-            "(?<!`)(`+)(?!`).*?(?<!`)\\1(?!`)"
-            + "|(?i:(?<![a-z0-9_.+-])(?:[a-z][a-z0-9+.-]*://|www\\."
+            "(?i:(?<![a-z0-9_.+-])(?:[a-z][a-z0-9+.-]*://|www\\."
             + "|(?:[a-z0-9-]+\\.)+[a-z]{2,}(?::[0-9]+)?(?=[/?#])))[^\\s<>`，。；！？、（）「」]+"
             + "|(?<![A-Za-z0-9_./:-])(?<id>[a-z0-9_.-]+:[a-z0-9_./-]+)(?![A-Za-z0-9_./:-])");
     private static final Pattern TIME = Pattern.compile("[0-9]+:[0-9]+");
