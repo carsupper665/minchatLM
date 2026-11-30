@@ -169,6 +169,15 @@
   4. 計畫一致性：grok 專案 skill 位置 `.grok/skills/` worker 沒查證；我看使用者機器的 `~/.grok/skills/<名稱>/SKILL.md` 結構一致，先接受，但專案層級沒有官方文件佐證。CLI 啟動參數會不會擋掉專案 skill 也沒實測。
 - 留給你實機測：問鑽石菜刀能上哪些附魔，AI 照 skill 查（含類別覆寫），不開終端機；三家 CLI 是否讀到 skill。
 
+## T-25 舊工具整理（完成，r55）
+- worker：codex `gpt-6.2-sol` medium。
+- 我修的：清單外還有地方用已刪的工具——`AskService` 給 AI 的提示寫「用 get_recipe 查」（會叫到不存在的工具）、`scripts/mock-grok` 呼叫 `get_recipe`，都改成 `get_item`；三處註解的舊工具名也改掉。
+- 四項審查：
+  1. 品質：`get_recipe`／`get_usage` 刪除，`get_item` 回 `recipes`（產出）與 `usages`（當材料）；`find_mod_class` 只收完整 id，依名稱找類別改用 `list_files("**/*Trash*.class")`；`list_structures` 併進 `locate_structure`（省略 query 或 `list=true`）；寫死的 `plantHints` 整段刪除；取得途徑不再看問句關鍵字，一律附（有上限），修掉「鑽石怎麼拿」漏掉落。完整＋`--pure` 全過。
+  2. 精簡：淨增 +141 行、刪 254 行。
+  3. 邊界：`find_mod_class` 沒給 id 回錯誤；清單模式沿用原本的結構清單格式。
+  4. 計畫一致性：只動清單內的檔（我改的 `AskService`、`mock-grok`、三處註解是清單外）。
+- 留給你實機測：問「鑽石怎麼拿」有掉落；問某物品合成與用途一次拿到；問「有哪些結構」。
+
 ## 進度
-- 目前：T-25 已派工（codex，主工作區）。
-- 之後：T-21。
+- 目前：T-21 已派工（codex，主工作區）——最後一張。
