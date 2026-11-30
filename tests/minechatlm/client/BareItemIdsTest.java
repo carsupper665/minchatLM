@@ -15,7 +15,9 @@ public final class BareItemIdsTest {
         }
         expect("1mod:123 123:part", "1mod:123", "123:part");
         expect("[item:minecraft:stone] minecraft:dirt", "minecraft:dirt");
-        expect("`minecraft:stone` and ``minecraft:dirt`` and minecraft:apple", "minecraft:apple");
+        expect("`minecraft:stone` and ``minecraft:dirt`` and minecraft:apple",
+                "minecraft:stone", "minecraft:dirt", "minecraft:apple");
+        expect("`https://example.com/?item=minecraft:stone` and `minecraft:dirt`", "minecraft:dirt");
         expect("https://example.com/?item=minecraft:stone www.example.com/?q=minecraft:dirt");
         expect("example.com/?item=minecraft:stone //example.com:8080/?q=minecraft:dirt");
         expect("[Wiki](https://example.com/?item=minecraft:stone) minecraft:dirt", "minecraft:dirt");

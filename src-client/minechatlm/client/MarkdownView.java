@@ -56,6 +56,8 @@ public final class MarkdownView {
         int px;
         UiFonts.Style style;
         int charStart = -1, charEnd = -1;
+        /** Text length before this span, newlines not counted; unlike charStart it does not move when wrapping changes. */
+        int textStart;
     }
 
     private final List<Span> spans = new ArrayList<>();
@@ -149,17 +151,37 @@ public final class MarkdownView {
 
     private void indexChars() {
         int i = 0;
+        int textLen = 0;
         int lastY = Integer.MIN_VALUE;
         for (Span s : spans) {
             if (s.text == null || s.text.isEmpty()) continue;
             if (s.item != null || s.imageUrl != null || s.hr || s.quoteBar || s.tableBox || s.codeBg) continue;
             if (lastY != Integer.MIN_VALUE && s.y > lastY) i++; // newline between visual lines
+            s.textStart = textLen;
+            textLen += s.text.length();
             s.charStart = i;
             s.charEnd = i + s.text.length();
             i = s.charEnd;
             lastY = s.y;
         }
         plainLength = i;
+    }
+
+    /** First text span ending below contentY: {its textStart, contentY minus its top}, or null if none. */
+    public int[] anchorAt(int contentY) {
+        for (Span s : spans) {
+            if (s.charStart < 0 || s.y + s.h <= contentY) continue;
+            return new int[] {s.textStart, contentY - s.y};
+        }
+        return null;
+    }
+
+    /** Top y of the text span covering textStart (see anchorAt), or -1. */
+    public int yOfTextStart(int textStart) {
+        for (Span s : spans) {
+            if (s.charStart >= 0 && textStart >= s.textStart && textStart < s.textStart + s.text.length()) return s.y;
+        }
+        return -1;
     }
 
     private int plainLength;
@@ -495,6 +517,7 @@ public final class MarkdownView {
             Tok t = Tok.text(text);
             t.bold = bold;
             t.italic = italic;
+            t.code = code;
             return t;
         }
     }
@@ -571,7 +594,7 @@ public final class MarkdownView {
             } else if ("code".equals(kind) && mCode.lookingAt()) {
                 Tok t = Tok.text(mCode.group(1));
                 t.code = true;
-                out.add(t);
+                addBareItems(out, t, offset + nearest + mCode.start(1), ids);
                 rest = tail.substring(mCode.end());
             } else if ("bold".equals(kind) && mBold.lookingAt()) {
                 Tok t = Tok.text(mBold.group(1));
