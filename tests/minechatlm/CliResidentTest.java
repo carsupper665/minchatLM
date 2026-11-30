@@ -1,5 +1,6 @@
 package minechatlm;
 
+import com.google.gson.JsonParser;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,6 +21,7 @@ public final class CliResidentTest {
         Path tmp = Files.createTempDirectory("lt-resident-");
         AiConfig.loadAt(tmp.resolve("config").resolve("mine-chat-lm"));
         AiConfig.get().timeoutSeconds = 20;
+        verifyRecordedClaudePermission();
         CliResolver.Resolved cli = new CliResolver.Resolved(mock, false, mock.toString());
         ok("mock is treated as resident-capable", CliResident.supported(cli, "grok"));
 
@@ -100,6 +102,17 @@ public final class CliResidentTest {
             System.exit(1);
         }
         System.out.println("CliResidentTest ok");
+    }
+
+    private static void verifyRecordedClaudePermission() throws Exception {
+        Path fixture = Path.of(System.getProperty("minechatlm.root", "."),
+                "tests/fixtures/claude-acp/permission-deny.jsonl");
+        var request = JsonParser.parseString(Files.readString(fixture)).getAsJsonObject().getAsJsonObject("value");
+        ok("recorded Claude ACP permission request", "session/request_permission".equals(request.get("method").getAsString()));
+        long blocked = ToolPolicy.blocked().count();
+        ok("recorded Claude ACP Bash request selects the reject option",
+                "reject".equals(AcpClient.pickAllow(request.getAsJsonObject("params"))));
+        ok("recorded Claude ACP Bash request was counted", ToolPolicy.blocked().count() == blocked + 1);
     }
 
     static void ok(String label, boolean cond) {

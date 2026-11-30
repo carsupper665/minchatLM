@@ -1,6 +1,7 @@
 package minechatlm.client;
 
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.nio.file.Path;
@@ -759,7 +760,29 @@ public class AdvisorScreen extends Screen {
     }
 
     private void renderStatus(GuiGraphics g) {
-        maxScroll = StatusView.render(g, bodyX, bodyY, bodyW, bodyH, scroll, modePrefLabel());
+        int reviewHeight = 0;
+        JsonObject fields = null;
+        try {
+            if (JsonParser.parseString(ClientState.statusJson) instanceof JsonObject status) fields = status;
+        } catch (JsonParseException ignored) {}
+        if (fields != null && fields.has("toolBlockedCount")) {
+            String text = "工具審核被擋次數：" + minechatlm.util.JsonUtil.str(fields, "toolBlockedCount", "0");
+            String latest = minechatlm.util.JsonUtil.str(fields, "toolBlockedLatest", "");
+            if (!latest.isBlank()) text += "\n最近一筆：" + latest;
+            var style = UiFonts.Style.REGULAR;
+            int lineHeight = UiFonts.lineHeight(style, UiTheme.BODY) + 4;
+            var lines = UiFonts.wrapLines(text, style, UiTheme.BODY, Math.max(8, bodyW));
+            reviewHeight = 8 + lines.size() * lineHeight;
+            UiPx.scissor(g, bodyX, bodyY, bodyW + 10, bodyH);
+            int y = bodyY + 8;
+            for (String line : lines) {
+                UiFonts.draw(g, line, bodyX, y, style, UiTheme.BODY, UiTheme.TEXT_DIM);
+                y += lineHeight;
+            }
+            g.disableScissor();
+        }
+        maxScroll = StatusView.render(g, bodyX, bodyY + reviewHeight, bodyW,
+                Math.max(0, bodyH - reviewHeight), scroll, modePrefLabel());
     }
 
     // Compact chat-app tiles above the composer: square preview + corner ×.

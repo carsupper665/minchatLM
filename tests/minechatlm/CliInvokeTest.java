@@ -86,7 +86,15 @@ public final class CliInvokeTest {
         CliResolver.Resolved resolved = CliResolver.resolveEx(cfg);
         var player = java.util.UUID.randomUUID();
         try {
+            long blocked = ToolPolicy.blocked().count();
             CodexAppServerTest.replaySuccess(CliResident::approve);
+            ok("codex recorded approval was counted", ToolPolicy.blocked().count() == blocked + 1);
+            ok("codex recorded command was blocked",
+                    ToolPolicy.blocked().latest().startsWith("codex / commandExecution（"));
+            var status = minechatlm.net.AiS2C.status("{\"tokensUsed\":0}");
+            var fields = com.google.gson.JsonParser.parseString(status.text).getAsJsonObject();
+            ok("status carries the denial count", fields.get("toolBlockedCount").getAsLong() == blocked + 1);
+            ok("status carries the latest denial", fields.get("toolBlockedLatest").getAsString().equals(ToolPolicy.blocked().latest()));
             ok("codex uses app-server", CliResident.argv("codex", resolved).get(1).equals("app-server"));
             ok("codex launch enables search", CliResident.argv("codex", resolved).contains("web_search=\"live\""));
             String thread = CodexAppServerTest.recordedThread("turn-failure");

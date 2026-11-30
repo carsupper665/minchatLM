@@ -206,7 +206,7 @@ public final class CliBackend {
         if ("codex".equals(kind) || (player != null && CliResident.supported(cli, kind))) {
             return CliResident.ask(player, cli, kind, prompt, images, progress, resumeSessionId);
         }
-        return invoke(cli, kind, prompt, resumeSessionId, images, false, progress);
+        return invoke(cli, kind, prompt, resumeSessionId, images, false, progress, player);
     }
 
     public static Result compact(CliResolver.Resolved cli, String resumeSessionId) {
@@ -233,7 +233,7 @@ public final class CliBackend {
             return new Result(false, false, 1, "", "沒有 session 可 compact。", "", null, 0, false);
         }
         if (!"codex".equals(kind)) {
-            Result slash = invoke(cli, kind, "/compact", resumeSessionId, List.of(), true, null);
+            Result slash = invoke(cli, kind, "/compact", resumeSessionId, List.of(), true, null, player);
             if (slash.ok() || slash.exitCode == 0) {
                 String sid = slash.sessionId != null && !slash.sessionId.isBlank()
                         ? slash.sessionId : resumeSessionId;
@@ -244,7 +244,7 @@ public final class CliBackend {
             }
             MineChatLm.LOGGER.warn("[mine-chat-lm] native /compact failed for {}: {}", kind, slash.problem());
         }
-        return compactFallback(cli, kind, resumeSessionId, extraSeed);
+        return compactFallback(cli, kind, resumeSessionId, extraSeed, player);
     }
 
     static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId) {
@@ -252,9 +252,14 @@ public final class CliBackend {
     }
 
     static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId, String extraSeed) {
+        return compactFallback(cli, kind, resumeSessionId, extraSeed, null);
+    }
+
+    private static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId,
+                                          String extraSeed, java.util.UUID player) {
         String sumPrompt = "請用繁體中文寫一份精簡的會話摘要，涵蓋先前對話的關鍵結論、玩家偏好與未完成事項。"
                 + "只要摘要正文，不要開場白、不要再回答舊問題。";
-        Result sum = invoke(cli, kind, sumPrompt, resumeSessionId, List.of(), false, null);
+        Result sum = invoke(cli, kind, sumPrompt, resumeSessionId, List.of(), false, null, player);
         if (!sum.ok()) {
             return new Result(sum.missing, sum.timedOut, sum.exitCode == 0 ? 1 : sum.exitCode,
                     sum.stdout, sum.stderr,
@@ -267,7 +272,7 @@ public final class CliBackend {
         if (extraSeed != null && !extraSeed.isBlank()) {
             seed += "\n【仍相關的知識庫片段】\n" + extraSeed.trim();
         }
-        Result fresh = invoke(cli, kind, seed, null, List.of(), false, null);
+        Result fresh = invoke(cli, kind, seed, null, List.of(), false, null, player);
         if (!fresh.ok()) {
             return new Result(fresh.missing, fresh.timedOut, fresh.exitCode == 0 ? 1 : fresh.exitCode,
                     fresh.stdout, fresh.stderr,
@@ -283,10 +288,11 @@ public final class CliBackend {
 
     private static Result invoke(CliResolver.Resolved cli, String kind, String prompt,
                                  String resumeSessionId, List<Pictures.Saved> images, boolean compact,
-                                 StreamEvents.Progress progress) {
+                                 StreamEvents.Progress progress, java.util.UUID player) {
         AiConfig cfg = AiConfig.get();
         Path work = cfg.workDir();
         Path tmp = null;
+        McpSupport.ClaudeHook hook = null;
         try {
             Files.createDirectories(work);
             try { McpSupport.writeProjectConfig(work); } catch (Exception ignored) {}
@@ -301,7 +307,9 @@ public final class CliBackend {
                 WslSupport.writeUtf8Lf(tmp, prompt);
                 argv = expand(cfg.compactCommand, Path.of(cli.invoke), tmp, resumeSessionId);
             } else if ("claude".equals(kind)) {
+                hook = McpSupport.writeClaudeHook(work, cli.viaWsl, player);
                 argv = buildClaude(cli, prompt, resumeSessionId, images, work);
+                argv.addAll(1, List.of("--settings", WslSupport.toCliPath(hook.settings(), cli.viaWsl)));
             } else {
                 // grok: never put --prompt-json (or any prompt text/JSON) on the
                 // argv. Windows CommandLineToArgvW splits on the quotes inside
@@ -323,6 +331,7 @@ public final class CliBackend {
         } catch (Exception e) {
             return new Result(true, false, -1, "", "無法啟動：" + e.getMessage(), "", null, 0, false, kind, false);
         } finally {
+            if (hook != null) hook.close();
             if (tmp != null) {
                 try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
             }
@@ -431,6 +440,7 @@ public final class CliBackend {
         c.add("-p");
         c.add("--output-format");
         c.add("stream-json");
+        c.add("--verbose"); // claude rejects --print with stream-json unless --verbose is set
         c.add("--include-partial-messages");
         c.add("--permission-mode");
         c.add("dontAsk");

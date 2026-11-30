@@ -249,21 +249,23 @@ public final class AcpClient implements AutoCloseable {
         enqueue(reply);
     }
 
-    /** Prefer allow_always, then allow_once (ACP PermissionOptionKind). */
+    /** Review each call before selecting an ACP permission option. */
     static String pickAllow(JsonObject params) {
+        boolean allowed = CliResident.approve("session/request_permission", params);
         if (!params.has("options") || !params.get("options").isJsonArray()) return null;
         JsonArray opts = params.getAsJsonArray("options");
-        String once = null;
+        String rejectAlways = null;
         for (JsonElement el : opts) {
             if (!el.isJsonObject()) continue;
             JsonObject o = el.getAsJsonObject();
             String kind = o.has("kind") && o.get("kind").isJsonPrimitive() ? o.get("kind").getAsString() : "";
             String id = o.has("optionId") && o.get("optionId").isJsonPrimitive() ? o.get("optionId").getAsString() : null;
             if (id == null) continue;
-            if ("allow_always".equals(kind)) return id;
-            if ("allow_once".equals(kind) && once == null) once = id;
+            if (allowed && "allow_once".equals(kind)) return id;
+            if (!allowed && "reject_once".equals(kind)) return id;
+            if (!allowed && "reject_always".equals(kind)) rejectAlways = id;
         }
-        return once;
+        return rejectAlways;
     }
 
     private void failAll(String why) {

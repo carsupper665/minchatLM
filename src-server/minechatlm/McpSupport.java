@@ -1,5 +1,7 @@
 package minechatlm;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -8,6 +10,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 /** Writes project-scoped MCP config so grok / claude / codex can call mine_chat_lm_kb tools. */
 public final class McpSupport {
@@ -131,6 +135,49 @@ public final class McpSupport {
             Files.writeString(work.resolve(".mcp.json"), json, StandardCharsets.UTF_8);
         } catch (Exception e) {
             MineChatLm.LOGGER.warn("[mine-chat-lm] MCP config write failed: {}", e.toString());
+        }
+    }
+
+    static ClaudeHook writeClaudeHook(Path work, boolean viaWsl, UUID player) throws IOException {
+        var hook = new ClaudeHook(Files.createTempDirectory(work, ".tool-review-"), player);
+        try {
+            Files.writeString(hook.script(), ToolPolicy.claudeHook(), StandardCharsets.UTF_8);
+            String path = WslSupport.toCliPath(hook.script(), viaWsl).replace('\\', '/');
+            String command = (viaWsl ? "python3" : python()) + " " + WslSupport.shellQuote(path);
+            var handler = Map.of("type", "command", "command", command);
+            var settings = Map.of("hooks", Map.of("PreToolUse", List.of(Map.of("hooks", List.of(handler)))));
+            Files.writeString(hook.settings(), new Gson().toJson(settings), StandardCharsets.UTF_8);
+            return hook;
+        } catch (IOException e) {
+            hook.close();
+            throw e;
+        }
+    }
+
+    record ClaudeHook(Path dir, UUID player) implements AutoCloseable {
+        Path settings() { return dir.resolve("settings.json"); }
+        private Path script() { return dir.resolve("pre-tool-use.py"); }
+
+        @Override
+        public void close() {
+            Path blocked = dir.resolve("blocked.jsonl");
+            try {
+                if (Files.exists(blocked)) {
+                    for (String line : Files.readAllLines(blocked, StandardCharsets.UTF_8)) {
+                        var entry = JsonParser.parseString(line).getAsJsonArray();
+                        ToolPolicy.record(player, "claude", entry.get(0).getAsString(), entry.get(1).getAsString());
+                    }
+                }
+            } catch (IOException | RuntimeException e) {
+                MineChatLm.LOGGER.warn("[mine-chat-lm] Claude hook log read failed: {}", e.toString());
+            } finally {
+                for (Path path : List.of(blocked, script(), settings(), dir)) {
+                    try { Files.deleteIfExists(path); }
+                    catch (IOException e) {
+                        MineChatLm.LOGGER.warn("[mine-chat-lm] Claude hook cleanup failed: {}", e.toString());
+                    }
+                }
+            }
         }
     }
 

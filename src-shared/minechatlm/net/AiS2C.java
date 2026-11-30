@@ -1,5 +1,9 @@
 package minechatlm.net;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+import minechatlm.ToolPolicy;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -33,7 +37,17 @@ public final class AiS2C implements CustomPacketPayload {
         this.text = text == null ? "" : text;
     }
 
-    public static AiS2C status(String json) { return new AiS2C(STATUS, 0, json); }
+    public static AiS2C status(String json) {
+        try {
+            if (json != null && JsonParser.parseString(json) instanceof JsonObject status && status.has("tokensUsed")) {
+                var blocked = ToolPolicy.blocked();
+                status.addProperty("toolBlockedCount", blocked.count());
+                status.addProperty("toolBlockedLatest", blocked.latest());
+                json = status.toString();
+            }
+        } catch (JsonParseException ignored) {}
+        return new AiS2C(STATUS, 0, json);
+    }
     public static AiS2C history(String json) { return new AiS2C(HISTORY, 0, json); }
     public static AiS2C reply(int requestId, String markdown) { return new AiS2C(REPLY, requestId, markdown); }
     public static AiS2C error(int requestId, String msg) { return new AiS2C(ERROR, requestId, msg); }

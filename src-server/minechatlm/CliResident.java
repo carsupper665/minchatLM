@@ -25,7 +25,7 @@ import static minechatlm.util.JsonUtil.str;
  * session instead of spawn + {@code --resume} (which Grok 1.0.92 rejects when
  * combined with {@code --add-dir}).
  *
- * <p>Grok 1.0.92: {@code grok agent --always-approve --no-leader stdio} (ACP).
+ * <p>Grok 1.0.92: {@code grok agent --no-leader stdio} (ACP; permission requests go through ToolPolicy).
  * Claude: {@code claude acp} when {@code --help} lists it. Codex: {@code codex app-server} (JSON-RPC).
  *
  * <p>2.6.3 threading: {@link #ask} / {@link #compact} run only on the AI worker and hold the
@@ -106,8 +106,39 @@ public final class CliResident {
         }
     }
 
-    /** Keep codex exec’s default approval policy (never) until T-21. */
-    public static boolean approve(String kind, JsonObject detail) { return false; }
+    public static boolean approve(String method, JsonObject detail) {
+        boolean acp = "session/request_permission".equals(method);
+        String sessionId = str(detail, acp ? "sessionId" : "threadId", "");
+        Slot slot = sessionId.isBlank() ? null : SLOTS.values().stream()
+                .filter(s -> sessionId.equals(s.sessionId) && acp != "codex".equals(s.kind))
+                .findFirst().orElse(null);
+        String cli = slot == null ? (acp ? "acp" : "codex") : slot.kind;
+        String tool = switch (method) {
+            case "item/commandExecution/requestApproval" -> "commandExecution";
+            case "item/fileChange/requestApproval" -> "fileChange";
+            default -> method;
+        };
+        String command = str(detail, "command", "");
+        String path = "";
+        if (acp && detail.get("toolCall") instanceof JsonObject call) {
+            tool = str(call, "name", "");
+            if (call.get("rawInput") instanceof JsonObject input) {
+                command = str(input, "command", "");
+                path = str(input, "file_path", "");
+            }
+            if (path.isBlank() && call.get("locations") instanceof JsonArray locations && locations.size() == 1
+                    && locations.get(0) instanceof JsonObject location) {
+                path = str(location, "path", "");
+            }
+            if (tool.isBlank()) tool = str(call, "kind", "unknown");
+            if (slot != null && slot.cli.viaWsl && WslSupport.isWindows() && path.matches("/mnt/[a-z]/.*")) {
+                path = path.charAt(5) + ":" + path.substring(6);
+            }
+        }
+        var decision = ToolPolicy.review(AiConfig.get().workDir(), tool, command, path);
+        if (!decision.allowed()) ToolPolicy.record(slot == null ? null : slot.player, cli, tool, decision.reason());
+        return decision.allowed();
+    }
     /** Any thread; never blocks. */
     public static java.util.concurrent.CompletableFuture<Boolean> probeAsync(CliResolver.Resolved cli, String kind) {
         if ("codex".equals(kind)) return CompletableFuture.completedFuture(true);
@@ -226,7 +257,9 @@ public final class CliResident {
             if (m != null && !m.isBlank()) codexConfig(argv, "model", new com.google.gson.JsonPrimitive(m.trim()).toString());
             String e = AiConfig.get().reasoningEffort;
             if (e != null && !e.isBlank()) codexConfig(argv, "model_reasoning_effort", new com.google.gson.JsonPrimitive(e.trim()).toString());
-            codexConfig(argv, "approval_policy", "\"never\"");
+            // Strictest app-server policy: commands outside codex's built-in safe list ask approve() (ToolPolicy).
+            codexConfig(argv, "approval_policy", "\"untrusted\"");
+            codexConfig(argv, "sandbox_mode", "\"read-only\"");
             addCodexMcpOptions(argv, cli != null && cli.viaWsl);
             return argv;
         }
@@ -236,7 +269,6 @@ public final class CliResident {
             return argv;
         }
         argv.add("agent");
-        argv.add("--always-approve");
         argv.add("--no-leader");
         // 2.6.3: the player's model / effort choice (grok agent has -m and --reasoning-effort).
         if (!"mock".equals(kind)) CliBackend.addModelEffort(argv, "grok");
