@@ -6,7 +6,6 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -204,19 +203,12 @@ public final class CliBackend {
             return missing();
         }
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
-        if (player != null && CliResident.supported(cli, kind)) {
+        if ("codex".equals(kind) || (player != null && CliResident.supported(cli, kind))) {
             return CliResident.ask(player, cli, kind, prompt, images, progress, resumeSessionId);
         }
         return invoke(cli, kind, prompt, resumeSessionId, images, false, progress);
     }
 
-    /**
-     * Compact the current CLI session. Grok and Claude have a documented headless path
-     * (prompt {@code /compact} with {@code --resume}). Codex CLI 0.172.0 {@code exec}
-     * has no documented compact flag — {@code /compact} is a TUI slash command — so we
-     * fall back to summarize-then-new-session. If a native compact fails, the same
-     * fallback is used for the other backends too.
-     */
     public static Result compact(CliResolver.Resolved cli, String resumeSessionId) {
         return compact(cli, resumeSessionId, "");
     }
@@ -230,6 +222,7 @@ public final class CliBackend {
             return missing();
         }
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
+        if ("codex".equals(kind)) return CliResident.compact(player, cli, kind, resumeSessionId);
         if (player != null && CliResident.supported(cli, kind)) {
             Result live = CliResident.compact(player, cli, kind, resumeSessionId);
             if (live.ok() || live.exitCode == 0) return live;
@@ -294,12 +287,10 @@ public final class CliBackend {
         AiConfig cfg = AiConfig.get();
         Path work = cfg.workDir();
         Path tmp = null;
-        Path stdinFile = null;
         try {
             Files.createDirectories(work);
             try { McpSupport.writeProjectConfig(work); } catch (Exception ignored) {}
             List<String> argv;
-            boolean useStdin = false;
             if (!compact && cfg.command != null && !cfg.command.isBlank() && "custom".equals(cfg.backend)) {
                 tmp = Files.createTempFile(work, "ask-", ".txt").toAbsolutePath();
                 WslSupport.writeUtf8Lf(tmp, prompt);
@@ -309,11 +300,6 @@ public final class CliBackend {
                 tmp = Files.createTempFile(work, "compact-", ".txt").toAbsolutePath();
                 WslSupport.writeUtf8Lf(tmp, prompt);
                 argv = expand(cfg.compactCommand, Path.of(cli.invoke), tmp, resumeSessionId);
-            } else if ("codex".equals(kind)) {
-                argv = buildCodex(cli, prompt, resumeSessionId, images);
-                useStdin = true;
-                stdinFile = Files.createTempFile(work, "codex-prompt-", ".txt").toAbsolutePath();
-                WslSupport.writeUtf8Lf(stdinFile, prompt);
             } else if ("claude".equals(kind)) {
                 argv = buildClaude(cli, prompt, resumeSessionId, images, work);
             } else {
@@ -332,16 +318,13 @@ public final class CliBackend {
                     resumeSessionId != null && !resumeSessionId.isBlank(),
                     images == null ? 0 : images.size(),
                     cli.viaWsl);
-            return exec(cli, argv, work, useStdin ? stdinFile : null, resumeSessionId, kind,
+            return exec(cli, argv, work, resumeSessionId, kind,
                     compact ? null : progress);
         } catch (Exception e) {
             return new Result(true, false, -1, "", "無法啟動：" + e.getMessage(), "", null, 0, false, kind, false);
         } finally {
             if (tmp != null) {
                 try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
-            }
-            if (stdinFile != null) {
-                try { Files.deleteIfExists(stdinFile); } catch (IOException ignored) {}
             }
         }
     }
@@ -430,43 +413,6 @@ public final class CliBackend {
     }
 
     /**
-     * Codex CLI 0.172.0 (verified {@code codex exec --help} / {@code codex exec resume --help}
-     * and official non-interactive docs):
-     * <ul>
-     *   <li>Non-interactive: {@code codex exec} (alias {@code e})</li>
-     *   <li>JSONL: {@code --json}</li>
-     *   <li>Prompt on stdin: last arg {@code -}</li>
-     *   <li>Resume: {@code codex exec --json resume <SESSION_ID> -} — flags go between {@code exec} and {@code resume}</li>
-     *   <li>Images: {@code -i/--image FILE} (repeatable), also on resume</li>
-     *   <li>Must {@code --skip-git-repo-check} in a Minecraft work directory</li>
-     * </ul>
-     */
-    static List<String> buildCodex(CliResolver.Resolved cli, String prompt, String resume,
-                                   List<Pictures.Saved> images) {
-        List<String> c = new ArrayList<>();
-        c.add(cli.invoke);
-        CliWebSearch.addOptions(c, "codex", false);
-        c.add("exec");
-        c.add("--json");
-        c.add("--skip-git-repo-check");
-        addModel(c, "-m");
-        addEffort(c, "codex");
-        if (resume != null && !resume.isBlank()) {
-            c.add("resume");
-            c.add(resume);
-        }
-        if (images != null) {
-            for (Pictures.Saved img : images) {
-                if (img == null || img.path == null) continue;
-                c.add("-i");
-                c.add(img.path.toAbsolutePath().normalize().toString());
-            }
-        }
-        c.add("-");
-        return c;
-    }
-
-    /**
      * Claude Code 2.1.332 (verified {@code claude --help} and official headless / sessions docs):
      * <ul>
      *   <li>Non-interactive: {@code -p}/{@code --print}</li>
@@ -542,11 +488,6 @@ public final class CliBackend {
         }
     }
 
-    /**
-     * Verified effort flags:
-     * grok {@code --reasoning-effort}; claude {@code --effort};
-     * codex {@code -c model_reasoning_effort="…"}.
-     */
     private static void addEffort(List<String> c, String kind) {
         String e = AiConfig.get().reasoningEffort;
         if (e == null || e.isBlank()) return;
@@ -554,9 +495,6 @@ public final class CliBackend {
         if ("claude".equals(kind)) {
             c.add("--effort");
             c.add(e);
-        } else if ("codex".equals(kind)) {
-            c.add("-c");
-            c.add("model_reasoning_effort=\"" + e.replace("\"", "") + "\"");
         } else {
             c.add("--reasoning-effort");
             c.add(e);
@@ -564,7 +502,7 @@ public final class CliBackend {
     }
 
     private static Result exec(CliResolver.Resolved cli, List<String> argv, Path work,
-                               Path stdinFile, String resumeSessionId, String kind,
+                               String resumeSessionId, String kind,
                                StreamEvents.Progress progress) {
         Process process = null;
         try {
@@ -605,8 +543,6 @@ public final class CliBackend {
             StringBuilder outBuf = new StringBuilder();
             StringBuilder errBuf = new StringBuilder();
             StreamEvents.Acc acc = new StreamEvents.Acc();
-            // 2.6.3: readers first, then feed stdin on its own thread. Writing a large prompt
-            // before anyone drains stdout/stderr could deadlock once both pipes fill up.
             java.util.concurrent.atomic.AtomicLong lastOutput = new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
             Thread tOut = slurp(process.getInputStream(), outBuf, line -> {
                 lastOutput.set(System.currentTimeMillis());
@@ -615,16 +551,7 @@ public final class CliBackend {
             Thread tErr = slurp(process.getErrorStream(), errBuf, null);
             tOut.start();
             tErr.start();
-            final Process proc = process;
-            final Path stdinSrc = stdinFile;
-            Thread tIn = new Thread(() -> {
-                try (OutputStream in = proc.getOutputStream()) {
-                    if (stdinSrc != null && Files.isRegularFile(stdinSrc)) Files.copy(stdinSrc, in);
-                } catch (IOException ignored) {
-                }
-            }, "mine-chat-lm-stdin");
-            tIn.setDaemon(true);
-            tIn.start();
+            process.getOutputStream().close();
             int waitSec = TIMEOUT_OVERRIDE.get() != null ? TIMEOUT_OVERRIDE.get()
                     : Math.max(15, AiConfig.get().timeoutSeconds);
             long started = System.currentTimeMillis();
@@ -664,10 +591,6 @@ public final class CliBackend {
     /** Backward-compatible entry used by tests: auto-detect format. */
     static Result parse(int exit, String stdout, String stderr, String fallbackSession) {
         String trimmed = stdout == null ? "" : stdout.strip();
-        if (trimmed.contains("\"thread.started\"") || trimmed.contains("\"type\":\"turn.completed\"")
-                || trimmed.contains("\"type\": \"thread.started\"")) {
-            return parseFor("codex", exit, stdout, stderr, fallbackSession);
-        }
         if (trimmed.contains("\"session_id\"") && (trimmed.contains("\"type\":\"result\"")
                 || trimmed.contains("\"type\": \"result\""))) {
             return parseFor("claude", exit, stdout, stderr, fallbackSession);
@@ -811,7 +734,7 @@ public final class CliBackend {
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
         TIMEOUT_OVERRIDE.set(15);
         try {
-            Result ver = exec(cli, java.util.List.of(cli.invoke, "--version"), AiConfig.get().workDir(), null, null, kind, null);
+            Result ver = exec(cli, java.util.List.of(cli.invoke, "--version"), AiConfig.get().workDir(), null, kind, null);
             String version = firstLine(ver.stdout.isBlank() ? ver.stderr : ver.stdout);
             if (version.isBlank()) version = firstLine(ver.text);
             boolean ran = !ver.missing && !ver.timedOut;
@@ -823,9 +746,9 @@ public final class CliBackend {
             }
             Result st = null;
             if ("claude".equals(kind)) {
-                st = exec(cli, java.util.List.of(cli.invoke, "auth", "status"), AiConfig.get().workDir(), null, null, kind, null);
+                st = exec(cli, java.util.List.of(cli.invoke, "auth", "status"), AiConfig.get().workDir(), null, kind, null);
             } else if ("codex".equals(kind)) {
-                st = exec(cli, java.util.List.of(cli.invoke, "login", "status"), AiConfig.get().workDir(), null, null, kind, null);
+                st = exec(cli, java.util.List.of(cli.invoke, "login", "status"), AiConfig.get().workDir(), null, kind, null);
             } else if ("grok".equals(kind)) {
                 // 1.0.92 has no documented non-interactive "auth status"; report version only.
                 login = "未直接查詢（Grok 沒有已核對的非互動 status 指令）";

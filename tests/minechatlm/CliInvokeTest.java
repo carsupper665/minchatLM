@@ -22,7 +22,7 @@ public final class CliInvokeTest {
             throw new IllegalStateException("mock CLI scripts not found: " + scripts
                     + " (set MINE_CHAT_LM_SCRIPTS or run from the repo root)");
         }
-        testMock("codex", scripts.resolve("mock-codex"), saved, true);
+        testCodex(scripts.resolve("mock-codex"), saved);
         testMock("claude", scripts.resolve("mock-claude"), saved, false);
         testMock("grok", scripts.resolve("mock-grok"), saved, false);
 
@@ -76,6 +76,42 @@ public final class CliInvokeTest {
         }
     }
 
+    static void testCodex(Path cli, Pictures.Saved image) throws Exception {
+        AiConfig cfg = AiConfig.get();
+        cfg.backend = "codex";
+        cfg.cliPath = cli.toAbsolutePath().toString();
+        cfg.model = "";
+        cfg.timeoutSeconds = 20;
+        cfg.sanitize();
+        CliResolver.Resolved resolved = CliResolver.resolveEx(cfg);
+        var player = java.util.UUID.randomUUID();
+        try {
+            CodexAppServerTest.replaySuccess(CliResident::approve);
+            ok("codex uses app-server", CliResident.argv("codex", resolved).get(1).equals("app-server"));
+            ok("codex launch enables search", CliResident.argv("codex", resolved).contains("web_search=\"live\""));
+            String thread = CodexAppServerTest.recordedThread("turn-failure");
+            codexFailure(CliBackend.ask(resolved, "你好，這是第一次提問。", null, List.of(), null, player));
+            codexFailure(CliBackend.ask(resolved, "續問第二次。", thread, List.of(), null, player));
+            codexFailure(CliBackend.ask(resolved, "請看圖。", thread, List.of(image), null, player));
+            CliBackend.Result compact = CliBackend.compact(resolved, thread, "", player);
+            ok("codex waits for recorded compact failure", compact.exitCode != 0 && !compact.usedCompactFallback
+                    && !compact.problem().contains("CLI 行程已結束"));
+            CliResident.reapOnce(System.currentTimeMillis());
+            ok("codex stays live between turns", CliResident.isLive(player));
+            CliResident.reapOnce(System.currentTimeMillis() + CliResident.IDLE_MS + 1);
+            ok("codex idle slot reaped", !CliResident.isLive(player));
+            codexFailure(CliBackend.ask(resolved, "你好，這是第一次提問。", null, List.of(), null, player));
+            CliResident.end(player);
+            ok("codex session end closes slot", !CliResident.isLive(player));
+        } finally {
+            CliResident.end(player);
+        }
+    }
+
+    private static void codexFailure(CliBackend.Result result) {
+        ok("codex returns recorded turn failure", !result.ok() && result.problem().contains("workspace routing discovery failed"));
+    }
+
     /** Mock CLIs shipped in this repo's scripts/ directory. */
     static Path scriptDir() {
         String env = System.getenv("MINE_CHAT_LM_SCRIPTS");
@@ -98,23 +134,7 @@ public final class CliInvokeTest {
         Path root = (bin != null && !bin.isBlank())
                 ? Path.of(bin)
                 : Path.of("/workspace/mine-chat-lm/tools/npm-cli/bin");
-        Path codex = root.resolve("codex");
         Path claude = root.resolve("claude");
-        if (Files.isRegularFile(codex)) {
-            AiConfig cfg = AiConfig.get();
-            cfg.backend = "codex";
-            cfg.cliPath = codex.toAbsolutePath().toString();
-            cfg.timeoutSeconds = 25;
-            cfg.sanitize();
-            CliResolver.Resolved r = CliResolver.resolveEx(cfg);
-            CliBackend.Result res = CliBackend.ask(r, "hi", null, List.of());
-            dump("REAL unsigned codex 0.172.0", res);
-            ok("real unsigned codex not ok", !res.ok());
-            ok("real unsigned looks logged out or 401",
-                    CliBackend.looksLoggedOut((res.problem() + res.stdout + res.stderr).toLowerCase())
-                            || res.problem().toLowerCase().contains("401")
-                            || res.problem().contains("codex login"));
-        }
         if (Files.isRegularFile(claude)) {
             AiConfig cfg = AiConfig.get();
             cfg.backend = "claude";

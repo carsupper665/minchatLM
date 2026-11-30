@@ -54,14 +54,6 @@ public final class GrokArgvTest {
             ok("1.0.92 fallback no --image", !legacy.contains("--image"));
             ok("1.0.92 still --prompt-file", legacy.contains("--prompt-file"));
 
-            List<String> codex = CliBackend.buildCodex(
-                    new CliResolver.Resolved(Path.of("/usr/bin/codex"), false, "/usr/bin/codex"),
-                    "請看圖", null, List.of(saved));
-            ok("codex global web search", codex.indexOf("--search") > 0 && codex.indexOf("--search") < codex.indexOf("exec"));
-            ok("codex -i", codex.contains("-i"));
-            ok("codex image path", codex.contains(img.toAbsolutePath().normalize().toString()));
-            ok("codex no 22", !codex.contains("22"));
-
             List<String> claude = CliBackend.buildClaude(
                     new CliResolver.Resolved(Path.of("/usr/bin/claude"), false, "/usr/bin/claude"),
                     "請看圖", null, List.of(saved), Path.of("/tmp"));
