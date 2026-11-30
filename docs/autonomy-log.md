@@ -179,5 +179,33 @@
   4. 計畫一致性：只動清單內的檔（我改的 `AskService`、`mock-grok`、三處註解是清單外）。
 - 留給你實機測：問「鑽石怎麼拿」有掉落；問某物品合成與用途一次拿到；問「有哪些結構」。
 
+## T-21 工具審核（完成，r56）
+- worker：codex `gpt-6.2-sol` medium。
+- 我修的（清單外，但不改工具審核就形同虛設）：
+  1. codex 啟動設 `approval_policy="never"`，永遠不送核准請求 → 改成 `untrusted`（app-server 最嚴的選項，用 `generate-ts` 確認可用值）＋ `sandbox_mode="read-only"`。
+  2. grok 啟動帶 `--always-approve`，全部自動放行 → 拿掉，權限請求走 `AcpClient.pickAllow` → `ToolPolicy`。
+  3. contract test 抓到既有錯誤：claude 單次模式 `-p --output-format stream-json` 少 `--verbose`，claude 直接拒跑（只在沒有玩家的單次路徑會遇到）→ 補上。
+- 四項審查：
+  1. 品質：`ToolPolicy` 准 `mine_chat_lm_kb`（含 `_acp`）MCP 工具、WebSearch、WebFetch、讀上傳資料夾內的截圖；其餘擋下並回「請改用 mine_chat_lm_kb 的通用工具」。接到 ACP（pickAllow）、claude 單次（`--settings` 掛 PreToolUse hook，規則常數共用）、codex（`approve()`）。被擋寫 log、狀態分頁顯示次數與最近一筆。完整＋`--pure`＋`MINE_CHAT_LM_CONTRACT=1` 全過——contract test 實際讓 claude 跑 Bash，被擋且有記錄。
+  2. 精簡：+267 行（上限 300）。hook 是 Python，判斷邏輯 Java、Python 各一份，規則字串共用。
+  3. 邊界：`..` 穿越、上傳資料夾外截圖、符號連結都有測試。
+  4. 計畫一致性：清單內＋我改的三處。
+- **已知限制**：codex `untrusted` 仍讓內建「已知安全」的唯讀指令（`ls`、`cat`）不經核准就跑（沙盒唯讀、無網路），找不到完全關 shell 的設定；codex 預設開著 `apps`、`browser_use`、`computer_use`，沒處理。grok 沒安裝、沒錄到真實 `session/request_permission`、沒實測。
+- 留給你實機測：三家 CLI 各問會想開終端機的問題，AI 被擋後改用通用工具；狀態分頁有被擋次數；grok 拿掉 `--always-approve` 後是否正常。
+
+## 總結（2026-11-30）
+- 全部票完成，main 在 r56，**沒有 push**。
+- 完成：T-19、T-20、T-15、T-18、T-14、T-16、T-12c、T-13、T-17a、T-17b、T-24a、T-23、T-24b、T-24c、T-22、T-17c、T-25、T-21；ADR 0001、0002；缺口分析 `docs/gap-seed-map.md`。
+- worker：codex `gpt-6.2-sol` medium 為主；codex 額度用完期間改用 agy `gemini-4-argon-medium`（T-17b 後半、T-24a、T-23、T-22 前半）。
+- 每張都由我逐檔讀 diff、沙盒外重跑完整＋`--pure`、四項審查；我修的都記在各票。
+- **要你決定**：
+  1. `addStaticSynonyms` 是整合包專用詞，要不要改成伺服器主人的設定檔。
+  2. grok 讀網頁全文要不要加允許規則。
+  3. `README-zh_tw.md`、`docs/TESTING.md`、`docs/AI-BRAIN.md` 還是舊名／舊說明。
+  4. codex 工具審核的已知限制要不要再處理。
+  5. 根目錄舊 jar（`lunchtime-ai-*r38/r39.jar`）可刪。
+  6. push 時機。
+- **實機要測**：見各票。最新 jar：`mine-chat-lm-1.0.0-beta2.6r56.jar`（移除 `mods/` 裡舊的 `lunchtime-ai-*.jar`）。
+
 ## 進度
-- 目前：T-21 已派工（codex，主工作區）——最後一張。
+- 全部完成（見上方總結）。
