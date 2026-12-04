@@ -153,45 +153,46 @@ public final class AskService {
             fail(player, requestId, "一次最多附上 " + cfg.maxImagesPerAsk + " 張圖片。", vanillaChat);
             return;
         }
-        PlayerSession session;
-        synchronized (SessionStore.class) {
-            session = SessionStore.get(player.uuid(), player.name());
-            session.rollDaily(PlayerSession.today(cfg));
-            long now = System.currentTimeMillis();
-            if (cfg.cooldownSeconds > 0 && session.lastAskEpochMs > 0
-                    && now - session.lastAskEpochMs < cfg.cooldownSeconds * 1000L) {
-                long wait = (cfg.cooldownSeconds * 1000L - (now - session.lastAskEpochMs) + 999) / 1000;
-                fail(player, requestId, "冷卻中，請再等 " + wait + " 秒。", vanillaChat);
-                return;
-            }
-            if (cfg.dailyCap > 0 && session.asksToday >= cfg.dailyCap) {
-                fail(player, requestId, "今天的提問次數已用完（" + cfg.dailyCap + " 次，時區 " + cfg.dailyCapZone + "）。", vanillaChat);
-                return;
-            }
-            if (imageCount > 0 && cfg.imagesPerDay > 0
-                    && session.imagesToday + imageCount > cfg.imagesPerDay) {
-                fail(player, requestId, "今天的圖片次數已用完（" + session.imagesToday + " / " + cfg.imagesPerDay + "）。", vanillaChat);
-                return;
-            }
-            session.lastAskEpochMs = now;
-            session.asksToday++;
-            session.imagesToday += imageCount;
-        }
-        saveLater();
-        final GameContext ctx = player.capture();
-        final String q = question.trim();
-        final String recipeCtx = recipeContext == null ? "" : recipeContext;
         final UUID id = player.uuid();
         final int epoch = beginAsk(id);
         if (epoch < 0) {
-            synchronized (SessionStore.class) {
-                session.asksToday = Math.max(0, session.asksToday - 1);
-                session.imagesToday = Math.max(0, session.imagesToday - imageCount);
-            }
-            saveLater();
             fail(player, requestId, "目前正在壓縮對話，請等它結束再提問。", vanillaChat);
             return;
         }
+        final GameContext ctx;
+        boolean prepared = false;
+        try {
+            synchronized (SessionStore.class) {
+                PlayerSession session = SessionStore.get(id, player.name());
+                session.rollDaily(PlayerSession.today(cfg));
+                long now = System.currentTimeMillis();
+                if (cfg.cooldownSeconds > 0 && session.lastAskEpochMs > 0
+                        && now - session.lastAskEpochMs < cfg.cooldownSeconds * 1000L) {
+                    long wait = (cfg.cooldownSeconds * 1000L - (now - session.lastAskEpochMs) + 999) / 1000;
+                    fail(player, requestId, "冷卻中，請再等 " + wait + " 秒。", vanillaChat);
+                    return;
+                }
+                if (cfg.dailyCap > 0 && session.asksToday >= cfg.dailyCap) {
+                    fail(player, requestId, "今天的提問次數已用完（" + cfg.dailyCap + " 次，時區 " + cfg.dailyCapZone + "）。", vanillaChat);
+                    return;
+                }
+                if (imageCount > 0 && cfg.imagesPerDay > 0
+                        && session.imagesToday + imageCount > cfg.imagesPerDay) {
+                    fail(player, requestId, "今天的圖片次數已用完（" + session.imagesToday + " / " + cfg.imagesPerDay + "）。", vanillaChat);
+                    return;
+                }
+                session.lastAskEpochMs = now;
+                session.asksToday++;
+                session.imagesToday += imageCount;
+            }
+            saveLater();
+            ctx = player.capture();
+            prepared = true;
+        } finally {
+            if (!prepared) endBusy(id, epoch);
+        }
+        final String q = question.trim();
+        final String recipeCtx = recipeContext == null ? "" : recipeContext;
         List<String> imageNames = new ArrayList<>();
         for (Pictures.Saved s : imgs) imageNames.add(s.path.getFileName().toString());
         for (RawImage r : rawList) imageNames.add(rawImageFileName(r));

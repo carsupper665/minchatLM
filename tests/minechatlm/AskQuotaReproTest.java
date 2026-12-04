@@ -4,9 +4,13 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import javax.imageio.ImageIO;
 import minechatlm.net.AiS2C;
 
@@ -17,7 +21,7 @@ import minechatlm.net.AiS2C;
  * 2. REV-01：RawImage 為 PNG bytes 時，寫入 ConversationStore 的圖片檔名副檔名應為 .png 而非硬編碼 .jpg。
  *
  * <p>執行條件：依賴 AskService / AiS2C（含 net.minecraft.*），需在具備 testenv 的環境下編譯執行。
- * REV-01 修正前本測試預期失敗（exit 1）；修正後應通過並納入 scripts/run-tests.sh。
+ * 另驗證壓縮拒收與重試的記帳，以及配額拒收和 shutdown 的 busy 清理。
  */
 public final class AskQuotaReproTest {
     private static int fails = 0;
@@ -26,7 +30,8 @@ public final class AskQuotaReproTest {
     static final class FakePeer implements AiPeer {
         final UUID id;
         final String name;
-        final List<AiS2C> sent = new ArrayList<>();
+        final List<AiS2C> sent = new CopyOnWriteArrayList<>();
+        Consumer<AiS2C> onSend = payload -> {};
 
         FakePeer(UUID id, String name) {
             this.id = id;
@@ -35,7 +40,10 @@ public final class AskQuotaReproTest {
 
         @Override public UUID uuid() { return id; }
         @Override public String name() { return name; }
-        @Override public void send(AiS2C payload) { sent.add(payload); }
+        @Override public void send(AiS2C payload) {
+            sent.add(payload);
+            onSend.accept(payload);
+        }
         @Override public boolean allowed() { return true; }
         @Override public String denyMessage() { return ""; }
         @Override public boolean canEdit() { return false; }
@@ -48,12 +56,15 @@ public final class AskQuotaReproTest {
     public static void main(String[] args) throws Exception {
         Path tmp = Files.createTempDirectory("mine-chat-lm-ask-quota");
         AiConfig.loadAt(tmp);
+        AiConfig.get().cliPath = Files.createFile(tmp.resolve("fake-cli")).toString();
         SessionStore.load();
         ConversationStore.resetCache();
 
         byte[] png = tinyPng();
         try {
-            testRawListQuotaEnforced(tmp, png);
+            testCompactRejectionPreservesQuota(tmp, png);
+            AskService.shutdown();
+            testQuotaRejectionsReleaseBusy(tmp, png);
             testRawImagePngExtensionRecorded(tmp, png);
             testShutdownReleasesDiscardedCompact();
         } finally {
@@ -61,13 +72,71 @@ public final class AskQuotaReproTest {
         }
 
         if (fails > 0) {
-            System.err.println("AskQuotaReproTest FAILED " + fails + "（預期：REV-01 修正前會失敗）");
+            System.err.println("AskQuotaReproTest FAILED " + fails);
             System.exit(1);
         }
         System.out.println("AskQuotaReproTest ok");
     }
 
-    static void testRawListQuotaEnforced(Path tmp, byte[] png) {
+    static void testCompactRejectionPreservesQuota(Path tmp, byte[] png) throws Exception {
+        AiConfig cfg = AiConfig.get();
+        cfg.backend = "local";
+        cfg.cooldownSeconds = 60;
+        cfg.dailyCap = 5;
+        cfg.imagesPerDay = 5;
+        cfg.maxImagesPerAsk = 3;
+
+        FakePeer peer = new FakePeer(UUID.randomUUID(), "CompactTester");
+        PlayerSession session = SessionStore.get(peer.id, peer.name);
+        session.grokSessionId = "sess-compact";
+        long previousAsk = System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(2);
+        session.lastAskEpochMs = previousAsk;
+        session.asksToday = 2;
+        session.imagesToday = 1;
+        AskService.RawImage raw = new AskService.RawImage(png, "image/png", tmp.resolve("compact-retry"));
+
+        CountDownLatch compactFinishing = new CountDownLatch(1);
+        CountDownLatch releaseCompact = new CountDownLatch(1);
+        Thread caller = Thread.currentThread();
+        // Pause the worker at its final INFO packet, while it still holds the compact lock.
+        peer.onSend = payload -> {
+            if (payload.kind == AiS2C.INFO && Thread.currentThread() != caller) {
+                compactFinishing.countDown();
+                try {
+                    if (!releaseCompact.await(10, TimeUnit.SECONDS)) {
+                        throw new AssertionError("等待測試放行壓縮逾時");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        eq("壓縮已受理", "正在 compact…", AskService.compactConversation(peer));
+        try {
+            if (!compactFinishing.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("等待壓縮通知逾時");
+            }
+            AskService.ask(peer, "幫我看這張圖", List.of(), List.of(raw), 301, false, "");
+            ok("壓縮期間拒收有圖提問", peer.sent.stream().anyMatch(
+                    p -> p.kind == AiS2C.ERROR && p.text.contains("目前正在壓縮對話")));
+            eq("壓縮拒收保留原時間戳", previousAsk, session.lastAskEpochMs);
+            eq("壓縮拒收保留原提問數", 2, session.asksToday);
+            eq("壓縮拒收保留原圖片數", 1, session.imagesToday);
+        } finally {
+            releaseCompact.countDown();
+        }
+        awaitWorkerBarrier();
+
+        peer.sent.clear();
+        long retryStarted = System.currentTimeMillis();
+        AskService.ask(peer, "幫我看這張圖", List.of(), List.of(raw), 302, false, "");
+        ok("壓縮結束後可立即重試", peer.sent.stream().noneMatch(p -> p.kind == AiS2C.ERROR));
+        ok("受理後更新冷卻時間戳", session.lastAskEpochMs >= retryStarted);
+        eq("重試只增加一次提問數", 3, session.asksToday);
+        eq("重試只增加一次圖片數", 2, session.imagesToday);
+    }
+
+    static void testQuotaRejectionsReleaseBusy(Path tmp, byte[] png) throws Exception {
         AiConfig cfg = AiConfig.get();
         cfg.imagesPerDay = 2;
         cfg.maxImagesPerAsk = 3;
@@ -90,6 +159,41 @@ public final class AskQuotaReproTest {
         ok("REV-01 rawList 應觸發 imagesPerDay 上限拒絕", gotQuotaErr);
         eq("REV-01 被拒絕後 imagesToday 不應遞增", 2, session.imagesToday);
         eq("REV-01 被拒絕後 asksToday 不應遞增", 1, session.asksToday);
+        assertCanCompactAfterRejection(peer, session, "圖片上限");
+
+        FakePeer capped = new FakePeer(UUID.randomUUID(), "DailyCapTester");
+        PlayerSession cappedSession = SessionStore.get(capped.id, capped.name);
+        cappedSession.asksToday = cfg.dailyCap;
+        AskService.ask(capped, "再次提問", List.of(), 103, false, "");
+        ok("每日提問上限拒收", capped.sent.stream().anyMatch(
+                p -> p.kind == AiS2C.ERROR && p.text.contains("今天的提問次數已用完")));
+        assertCanCompactAfterRejection(capped, cappedSession, "每日提問上限");
+
+        cfg.cooldownSeconds = 60;
+        FakePeer coolingDown = new FakePeer(UUID.randomUUID(), "CooldownTester");
+        PlayerSession cooldownSession = SessionStore.get(coolingDown.id, coolingDown.name);
+        cooldownSession.lastAskEpochMs = System.currentTimeMillis();
+        AskService.ask(coolingDown, "再次提問", List.of(), 104, false, "");
+        ok("冷卻期間拒收", coolingDown.sent.stream().anyMatch(
+                p -> p.kind == AiS2C.ERROR && p.text.contains("冷卻中")));
+        assertCanCompactAfterRejection(coolingDown, cooldownSession, "冷卻");
+    }
+
+    private static void assertCanCompactAfterRejection(FakePeer peer, PlayerSession session, String rejection)
+            throws Exception {
+        session.grokSessionId = "sess-quota-rejection";
+        eq(rejection + "拒收後可壓縮", "正在 compact…", AskService.compactConversation(peer));
+        awaitWorkerBarrier();
+    }
+
+    private static void awaitWorkerBarrier() throws Exception {
+        // The barrier runs after compact's finally has released the hold.
+        var workerField = AskService.class.getDeclaredField("WORKER");
+        workerField.setAccessible(true);
+        var worker = (ExecutorService) workerField.get(null);
+        ok("壓縮工作已送進 worker", worker != null);
+        if (worker == null) return;
+        worker.submit(() -> {}).get(10, TimeUnit.SECONDS);
     }
 
     static void testRawImagePngExtensionRecorded(Path tmp, byte[] png) {
