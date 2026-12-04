@@ -63,7 +63,7 @@ if [ "$PURE" = 1 ]; then
   fi
   GSON=""
   if [ -n "${TESTENV:-}" ]; then
-    GSON="$(find "$TESTENV" -name 'gson-2.10.1.jar' 2>/dev/null | head -1 || true)"
+    GSON="$(find "$TESTENV/" -name 'gson-2.10.1.jar' 2>/dev/null | head -1 || true)"
   fi
   if [ -z "${GSON:-}" ] || [ ! -f "$GSON" ]; then
     GSON="${GSON:-/tmp/gson-2.10.1.jar}"
@@ -73,7 +73,7 @@ if [ "$PURE" = 1 ]; then
   fi
   SLF4J=""
   if [ -n "$TESTENV" ]; then
-    SLF4J="$(find "$TESTENV" -name 'slf4j-api-2.0.9.jar' 2>/dev/null | head -1 || true)"
+    SLF4J="$(find "$TESTENV/" -name 'slf4j-api-2.0.9.jar' 2>/dev/null | head -1 || true)"
   fi
   if [ -z "$SLF4J" ]; then
     SLF4J=/tmp/slf4j-api-2.0.9.jar
