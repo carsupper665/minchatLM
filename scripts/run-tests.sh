@@ -219,8 +219,9 @@ add "$CMODS/cloth-config-15.0.140-neoforge.jar"
 if [ "$PURE" = 1 ]; then
   "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$PURE_OUT:${CP#*:}" -d "$PURE_OUT" \
     -sourcepath "$ROOT/src-server:$ROOT/src-shared:$ROOT/src-client" "$ROOT/tests/minechatlm/ResearchSkillTest.java" \
-    "$ROOT/tests/minechatlm/KbToolsTest.java" "$ROOT/tests/minechatlm/LootChancesTest.java" "$ROOT/tests/minechatlm/locate/StructureLogicTest.java"
-  for c in minechatlm.ResearchSkillTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest; do
+    "$ROOT/tests/minechatlm/KbToolsTest.java" "$ROOT/tests/minechatlm/LootChancesTest.java" "$ROOT/tests/minechatlm/locate/StructureLogicTest.java" \
+    "$ROOT/tests/minechatlm/SessionStoreTest.java"
+  for c in minechatlm.ResearchSkillTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" "$c"
   done
@@ -282,6 +283,7 @@ run minechatlm.ImageFitSelfTest
 run minechatlm.AiConfigAndWslTest
 run minechatlm.ConfigDirTest
 run minechatlm.SessionPromptTest
+run minechatlm.SessionStoreTest
 run minechatlm.ResearchSkillTest
 run minechatlm.locate.StructureLogicTest
 run minechatlm.locate.WorldToolsTest

@@ -54,12 +54,25 @@ public final class SessionStore {
         }
         synchronized (DISK_LOCK) {
             if (seq < writtenSeq) return;
+            Path temp = null;
             try {
                 Files.createDirectories(p.getParent());
-                Files.writeString(p, json, StandardCharsets.UTF_8);
+                temp = Files.createTempFile(p.getParent(), "sessions-", ".tmp");
+                Files.writeString(temp, json, StandardCharsets.UTF_8);
+                Files.move(temp, p, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                temp = null;
                 writtenSeq = seq;
             } catch (Exception e) {
                 MineChatLm.LOGGER.warn("[mine-chat-lm] sessions save failed: {}", e.toString());
+            } finally {
+                if (temp != null) {
+                    try {
+                        Files.deleteIfExists(temp);
+                    } catch (Exception e) {
+                        MineChatLm.LOGGER.warn("[mine-chat-lm] sessions temp cleanup failed for {}: {}", temp, e.toString());
+                    }
+                }
             }
         }
     }
