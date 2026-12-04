@@ -103,6 +103,8 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/InspectionFactsTest.java" \
     "$ROOT/src-server/minechatlm/Tokens.java" \
     "$ROOT/src-server/minechatlm/KbFacts.java" \
+    "$ROOT/src-server/minechatlm/KbObtain.java" \
+    "$ROOT/tests/minechatlm/KbObtainTest.java" \
     "$ROOT/src-server/minechatlm/TradeSnapshot.java" \
     "$ROOT/tests/minechatlm/TradeSnapshotTest.java" \
     "$ROOT/src-server/minechatlm/KbLookup.java" \
@@ -165,6 +167,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.ModVersionTest \
     minechatlm.KbLookupTest \
     minechatlm.KnowledgeIndexTest \
+    minechatlm.KbObtainTest \
     minechatlm.UsageTutorialsTest \
     minechatlm.TradeSnapshotTest \
     minechatlm.VanillaKnowledgeTest \
@@ -219,8 +222,9 @@ add "$CMODS/cloth-config-15.0.140-neoforge.jar"
 if [ "$PURE" = 1 ]; then
   "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$PURE_OUT:${CP#*:}" -d "$PURE_OUT" \
     -sourcepath "$ROOT/src-server:$ROOT/src-shared:$ROOT/src-client" "$ROOT/tests/minechatlm/ResearchSkillTest.java" \
+    "$ROOT/tests/minechatlm/KbObtainToolTest.java" \
     "$ROOT/tests/minechatlm/KbToolsTest.java" "$ROOT/tests/minechatlm/LootChancesTest.java" "$ROOT/tests/minechatlm/locate/StructureLogicTest.java"
-  for c in minechatlm.ResearchSkillTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest; do
+  for c in minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest; do
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" "$c"
   done
@@ -272,8 +276,10 @@ run minechatlm.TokensTest
 run minechatlm.ModVersionTest
 run minechatlm.KbLookupTest
 run minechatlm.KbToolsTest
+run minechatlm.KbObtainToolTest
 run minechatlm.LootChancesTest
 run minechatlm.KnowledgeIndexTest
+run minechatlm.KbObtainTest
 run minechatlm.UsageTutorialsTest
 run minechatlm.TradeSnapshotTest
 run minechatlm.StreamEventsTest

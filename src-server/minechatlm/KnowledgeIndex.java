@@ -44,7 +44,7 @@ public final class KnowledgeIndex {
         public boolean placesBlock;
         public final java.util.ArrayList<String> types = new java.util.ArrayList<>();
         public final java.util.ArrayList<String> tags = new java.util.ArrayList<>();
-        public final java.util.ArrayList<KbFacts.LootRef> loot = new java.util.ArrayList<>();
+        public final java.util.ArrayList<KbObtain.Drop> loot = new java.util.ArrayList<>();
         ItemInfo(String id) {
             this.id = id;
             int c = id.indexOf(':');

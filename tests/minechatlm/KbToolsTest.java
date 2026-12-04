@@ -9,7 +9,7 @@ public final class KbToolsTest {
         var idx = KnowledgeBase.index();
         var item = new KnowledgeIndex.ItemInfo(id);
         item.zh = "鑽石";
-        item.loot.add(new KbFacts.LootRef("block", "minecraft:diamond_ore", ""));
+        item.loot.add(new KbObtain.Drop("block", "minecraft:diamond_ore", "minecraft:blocks/diamond_ore", false, List.of()));
         idx.items().put(id, item);
         addRecipe(idx, "minecraft:crafting_shapeless", id, "minecraft:diamond_block");
         addRecipe(idx, "minecraft:crafting_shaped", "minecraft:diamond_block", id);

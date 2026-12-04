@@ -302,10 +302,13 @@ public final class KbTools {
         JsonObject out = ok();
         out.add("item", itemObj(idx, info, 0, true));
         out.add("collisions", collisionArr(idx, info));
-        out.add("obtain", obtainArr(idx, info, 8));
         out.add("recipes", recipeArr(idx, idx.recipesFor(id), 3));
         out.add("usages", recipeArr(idx, idx.usagesFor(id), 3));
         cap(out, RESULT_TOKEN_CAP + 400);
+        JsonArray routes = KbObtain.select(obtainArr(idx, info), 450);
+        out.add("obtain", routes);
+        if (routes.asList().stream().anyMatch(route -> route.getAsJsonObject().has("table")))
+            out.addProperty("obtain_hint", "精確機率請用 loot_chances(table=...)（僅伺服器模式，每次填一個表 ID）");
         return out;
     }
 
@@ -543,35 +546,26 @@ public final class KbTools {
         return a;
     }
 
-    private static JsonArray obtainArr(KnowledgeIndex idx, KnowledgeIndex.ItemInfo info, int limit) {
+    private static JsonArray obtainArr(KnowledgeIndex idx, KnowledgeIndex.ItemInfo info) {
         JsonArray a = new JsonArray();
-        if (info == null) return a;
-        int n = 0;
-        for (KbFacts.LootRef r : info.loot) {
-            if (n >= limit) break;
+        for (var r : info.loot) {
             JsonObject o = new JsonObject();
             o.addProperty("kind", r.kind);
             o.addProperty("source", r.source);
-            if (!r.note.isBlank()) o.addProperty("note", r.note);
-            if (idx != null && ("block".equals(r.kind) || "entity".equals(r.kind))) {
-                o.addProperty("name", idx.displayName(r.source.contains(":") && !r.source.contains("/") ? r.source : r.source));
-            }
+            o.addProperty("random", r.random);
+            if (!r.table.isEmpty()) o.addProperty("table", r.table);
+            if (!r.conditions.isEmpty()) o.add("conditions", GSON.toJsonTree(r.conditions));
             a.add(o);
-            n++;
         }
-        if (idx != null) {
-            for (KnowledgeIndex.RecipeInfo rec : idx.recipesFor(info.id)) {
-                if (n >= limit) break;
-                JsonObject o = new JsonObject();
-                o.addProperty("kind", "recipe");
-                o.addProperty("type", rec.type);
-                o.addProperty("text", idx.formatRecipe(rec));
-                o.addProperty("source", rec.source);
-                a.add(o);
-                n++;
-            }
+        for (KnowledgeIndex.RecipeInfo rec : idx.recipesFor(info.id)) {
+            JsonObject o = new JsonObject();
+            o.addProperty("kind", "recipe");
+            o.addProperty("type", rec.type);
+            o.addProperty("text", idx.formatRecipe(rec));
+            o.addProperty("source", rec.source);
+            a.add(o);
         }
-        TradeSnapshot.appendTo(a, info.id, limit);
+        TradeSnapshot.appendTo(a, info.id, a.size() + 8);
         return a;
     }
 
