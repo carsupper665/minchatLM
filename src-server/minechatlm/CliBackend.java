@@ -199,14 +199,7 @@ public final class CliBackend {
 
     public static Result ask(CliResolver.Resolved cli, String prompt, String resumeSessionId,
                              List<Pictures.Saved> images, StreamEvents.Progress progress, java.util.UUID player) {
-        if (cli == null || !cli.usable()) {
-            return missing();
-        }
-        String kind = CliResolver.kindOf(AiConfig.get(), cli);
-        if ("codex".equals(kind) || (player != null && CliResident.supported(cli, kind))) {
-            return CliResident.ask(player, cli, kind, prompt, images, progress, resumeSessionId);
-        }
-        return invoke(cli, kind, prompt, resumeSessionId, images, false, progress, player);
+        return CliProvider.bind(cli, player).ask(prompt, resumeSessionId, images, progress);
     }
 
     public static Result compact(CliResolver.Resolved cli, String resumeSessionId) {
@@ -218,33 +211,8 @@ public final class CliBackend {
     }
 
     public static Result compact(CliResolver.Resolved cli, String resumeSessionId, String extraSeed, java.util.UUID player) {
-        if (cli == null || !cli.usable()) {
-            return missing();
-        }
-        String kind = CliResolver.kindOf(AiConfig.get(), cli);
-        if ("codex".equals(kind)) return CliResident.compact(player, cli, kind, resumeSessionId);
-        if (player != null && CliResident.supported(cli, kind)) {
-            Result live = CliResident.compact(player, cli, kind, resumeSessionId);
-            if (live.ok() || live.exitCode == 0) return live;
-            MineChatLm.LOGGER.warn("[mine-chat-lm] resident compact failed: {}", live.problem());
-            // fall through to spawn / 2.5.8 fallback
-        }
-        if (resumeSessionId == null || resumeSessionId.isBlank()) {
-            return new Result(false, false, 1, "", "沒有 session 可 compact。", "", null, 0, false);
-        }
-        if (!"codex".equals(kind)) {
-            Result slash = invoke(cli, kind, "/compact", resumeSessionId, List.of(), true, null, player);
-            if (slash.ok() || slash.exitCode == 0) {
-                String sid = slash.sessionId != null && !slash.sessionId.isBlank()
-                        ? slash.sessionId : resumeSessionId;
-                return new Result(slash.missing, slash.timedOut, slash.exitCode, slash.stdout, slash.stderr,
-                        slash.text.isBlank() ? "（已 compact）" : slash.text,
-                        sid, slash.usageTotal, slash.json, kind, false)
-                        .withSessionUsage(slash.usageSession > 0 ? slash.usageSession : slash.usageTotal);
-            }
-            MineChatLm.LOGGER.warn("[mine-chat-lm] native /compact failed for {}: {}", kind, slash.problem());
-        }
-        return compactFallback(cli, kind, resumeSessionId, extraSeed, player);
+        if (cli == null || !cli.usable()) return missing();
+        return CliProvider.bind(cli, player).compact(resumeSessionId, SessionPrompt.systemPrompt(), extraSeed);
     }
 
     static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId) {
@@ -252,11 +220,11 @@ public final class CliBackend {
     }
 
     static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId, String extraSeed) {
-        return compactFallback(cli, kind, resumeSessionId, extraSeed, null);
+        return compactFallback(cli, kind, resumeSessionId, extraSeed, null, SessionPrompt.systemPrompt());
     }
 
-    private static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId,
-                                          String extraSeed, java.util.UUID player) {
+    static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId,
+                                  String extraSeed, java.util.UUID player, String systemPrompt) {
         String sumPrompt = "請用繁體中文寫一份精簡的會話摘要，涵蓋先前對話的關鍵結論、玩家偏好與未完成事項。"
                 + "只要摘要正文，不要開場白、不要再回答舊問題。";
         Result sum = invoke(cli, kind, sumPrompt, resumeSessionId, List.of(), false, null, player);
@@ -266,7 +234,7 @@ public final class CliBackend {
                     "無法產生摘要以開新 session：" + sum.problem(),
                     resumeSessionId, 0, sum.json, kind, true);
         }
-        String seed = SessionPrompt.systemPrompt()
+        String seed = systemPrompt
                 + "以下是先前對話的摘要，請延續這個上下文，不要再從頭自我介紹。\n\n"
                 + "【先前對話摘要】\n" + sum.text.trim();
         if (extraSeed != null && !extraSeed.isBlank()) {
@@ -286,9 +254,9 @@ public final class CliBackend {
                 .withSessionUsage(fresh.usageSession);
     }
 
-    private static Result invoke(CliResolver.Resolved cli, String kind, String prompt,
-                                 String resumeSessionId, List<Pictures.Saved> images, boolean compact,
-                                 StreamEvents.Progress progress, java.util.UUID player) {
+    static Result invoke(CliResolver.Resolved cli, String kind, String prompt,
+                         String resumeSessionId, List<Pictures.Saved> images, boolean compact,
+                         StreamEvents.Progress progress, java.util.UUID player) {
         AiConfig cfg = AiConfig.get();
         Path work = cfg.workDir();
         Path tmp = null;
@@ -687,7 +655,7 @@ public final class CliBackend {
         return new CliResolver.Resolved(cli, false, cli.toAbsolutePath().normalize().toString());
     }
 
-    private static Result missing() {
+    static Result missing() {
         return new Result(true, false, -1, "", "missing", "", null, 0, false);
     }
 

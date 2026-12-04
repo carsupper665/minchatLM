@@ -124,6 +124,11 @@ public final class AcpClient implements AutoCloseable {
         if (params != null) msg.add("params", params);
         CompletableFuture<JsonObject> fut = new CompletableFuture<>();
         pending.put(key, fut);
+        // close() may have failed the pending requests just before this one was registered.
+        if (!alive()) {
+            pending.remove(key, fut);
+            throw new IllegalStateException("CLI 行程已結束。");
+        }
         enqueue(msg);
         return new Pending(key, method, fut);
     }
