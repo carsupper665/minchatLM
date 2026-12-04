@@ -30,6 +30,22 @@ public final class SessionStore {
     public static synchronized void load() {
         MAP.clear();
         Path p = path();
+        synchronized (DISK_LOCK) {
+            try (var temps = Files.newDirectoryStream(p.getParent(), "sessions-*.tmp")) {
+                for (Path temp : temps) {
+                    if (Files.isDirectory(temp, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+                    try {
+                        Files.deleteIfExists(temp);
+                    } catch (Exception e) {
+                        MineChatLm.LOGGER.warn("[mine-chat-lm] sessions temp cleanup failed for {}: {}", temp, e.toString());
+                    }
+                }
+            } catch (java.nio.file.NoSuchFileException ignored) {
+                // The session directory may not exist on first load.
+            } catch (Exception e) {
+                MineChatLm.LOGGER.warn("[mine-chat-lm] sessions temp scan failed: {}", e.toString());
+            }
+        }
         if (!Files.isRegularFile(p)) {
             return;
         }

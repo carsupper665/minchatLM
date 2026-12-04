@@ -63,6 +63,7 @@ public final class SessionStoreTest {
         Path root = Files.createTempDirectory("mine-chat-lm-sessions-test");
         try {
             SessionStoreTest test = new SessionStoreTest(root);
+            test.loadRemovesStaleTempFiles();
             test.roundTrip();
             test.failedSaveLeavesPreviousFile(Fault.PARTIAL_WRITE);
             test.failedSaveLeavesPreviousFile(Fault.BEFORE_MOVE);
@@ -79,13 +80,20 @@ public final class SessionStoreTest {
         }
     }
 
+    private void loadRemovesStaleTempFiles() throws Exception {
+        Files.writeString(file.resolveSibling("sessions-first.tmp"), "{");
+        Files.writeString(file.resolveSibling("sessions-second.tmp"), "{}");
+        checkReload(3, 7);
+        checkNoTempFiles();
+    }
+
     private void roundTrip() throws Exception {
         checkReload(3, 7);
         session(ALICE).turns = 4;
         session(BOB).turns = 8;
         save.invoke(null);
-        checkReload(4, 8);
         checkNoTempFiles();
+        checkReload(4, 8);
     }
 
     private void failedSaveLeavesPreviousFile(Fault failure) throws Exception {
@@ -96,13 +104,13 @@ public final class SessionStoreTest {
         save.invoke(null);
         check(fault == Fault.NONE, "did not inject " + failure);
         check(Arrays.equals(previous, Files.readAllBytes(file)), failure + " changed sessions.json");
-        checkReload(previousTurns, 8);
         checkNoTempFiles();
+        checkReload(previousTurns, 8);
 
         session(ALICE).turns++;
         save.invoke(null);
-        checkReload(previousTurns + 1, 8);
         checkNoTempFiles();
+        checkReload(previousTurns + 1, 8);
     }
 
     private void interleavedSaves(Fault newerFailure) throws Exception {
@@ -122,8 +130,8 @@ public final class SessionStoreTest {
             check(fault == Fault.NONE, "did not inject " + newerFailure);
         }
         olderSave.get(5, TimeUnit.SECONDS);
-        checkReload(newerFailure == Fault.NONE ? 21 : 20, 8);
         checkNoTempFiles();
+        checkReload(newerFailure == Fault.NONE ? 21 : 20, 8);
     }
 
     private void awaitDiskLock(Thread thread) throws InterruptedException {
