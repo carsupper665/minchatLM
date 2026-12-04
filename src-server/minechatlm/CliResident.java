@@ -18,6 +18,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 import static minechatlm.util.JsonUtil.str;
 
 /**
@@ -62,9 +63,9 @@ public final class CliResident {
         volatile StringBuilder thinking;
         volatile StreamEvents.Progress progress;
 
-        Slot(UUID player, String kind, CliResolver.Resolved cli) {
+        Slot(UUID player, String kind, CliResolver.Resolved cli, String signature) {
             this.player = player; this.kind = kind; this.cli = cli;
-            this.signature = String.join("\u0001", argv(kind, cli));
+            this.signature = signature;
         }
 
         boolean alive() {
@@ -201,15 +202,20 @@ public final class CliResident {
     public static CliBackend.Result ask(UUID player, CliResolver.Resolved cli, String kind,
                                         String prompt, List<Pictures.Saved> images,
                                         StreamEvents.Progress progress, String resumeId) {
+        return ask(player, cli, kind, prompt, images, progress, resumeId, () -> false);
+    }
+
+    static CliBackend.Result ask(UUID player, CliResolver.Resolved cli, String kind,
+                                 String prompt, List<Pictures.Saved> images, StreamEvents.Progress progress,
+                                 String resumeId, BooleanSupplier closed) {
         if (player == null) return fail("沒有玩家身分，無法使用常駐 CLI。");
-        startReaper();
-        String sig = String.join("\u0001", argv(kind, cli));
-        Slot slot = SLOTS.compute(player, (u, old) ->
-                old != null && !old.ended && old.kind.equals(kind) && old.signature.equals(sig) ? old : replace(old, u, kind, cli));
+        Slot slot = acquire(player, cli, kind, closed);
+        if (slot == null) return fail("這段對話已結束（/new、清空或離線）。");
         slot.turn.lock();
         try {
             slot.busy = true;
             slot.lastUsed = System.currentTimeMillis();
+            if (slot.ended) return fail("這段對話已結束（/new、清空或離線）。");
             if (!slot.alive()) open(slot, progress);
             if (slot.ended) return fail("這段對話已結束（/new、清空或離線）。");
             if (!ensureSession(slot, resumeId, progress)) return fail(RESUME_MISS);
@@ -231,9 +237,21 @@ public final class CliResident {
         }
     }
 
-    private static Slot replace(Slot old, UUID u, String kind, CliResolver.Resolved cli) {
+    private static Slot acquire(UUID player, CliResolver.Resolved cli, String kind, BooleanSupplier closed) {
+        startReaper();
+        String sig = String.join("\u0001", argv(kind, cli));
+        // A handle can close during backend selection, before its slot is published.
+        Slot slot = SLOTS.compute(player, (u, old) -> {
+            if (closed.getAsBoolean()) return old;
+            return old != null && !old.ended && old.kind.equals(kind) && old.signature.equals(sig)
+                    ? old : replace(old, u, kind, cli, sig);
+        });
+        return closed.getAsBoolean() ? null : slot;
+    }
+
+    private static Slot replace(Slot old, UUID u, String kind, CliResolver.Resolved cli, String signature) {
         if (old != null) old.kill();
-        return new Slot(u, kind, cli);
+        return new Slot(u, kind, cli, signature);
     }
 
     /** A failure that does not mean the process is broken (model error, refusal, cancelled turn). */
@@ -300,19 +318,23 @@ public final class CliResident {
      * session/load the player's saved session ({@code resumeId}) first, then compact (review F).
      */
     public static CliBackend.Result compact(UUID player, CliResolver.Resolved cli, String kind, String resumeId) {
+        return compact(player, cli, kind, resumeId, () -> false);
+    }
+
+    static CliBackend.Result compact(UUID player, CliResolver.Resolved cli, String kind, String resumeId,
+                                     BooleanSupplier closed) {
         if (player == null) return fail("沒有玩家身分，無法 compact。");
         Slot existing = SLOTS.get(player);
         boolean live = existing != null && !existing.ended && existing.alive()
                 && !existing.sessionId.isBlank();
         if (!live && (resumeId == null || resumeId.isBlank())) return fail("還沒有常駐 CLI session 可以 compact。");
-        startReaper();
-        String sig = String.join("\u0001", argv(kind, cli));
-        Slot slot = SLOTS.compute(player, (u, old) ->
-                old != null && !old.ended && old.kind.equals(kind) && old.signature.equals(sig) ? old : replace(old, u, kind, cli));
+        Slot slot = acquire(player, cli, kind, closed);
+        if (slot == null) return fail("這段對話已結束（/new、清空或離線）。");
         slot.turn.lock();
         try {
             slot.busy = true;
             slot.lastUsed = System.currentTimeMillis();
+            if (slot.ended) return fail("CLI 行程已結束。");
             if (!slot.alive()) open(slot, null);
             if (slot.sessionId.isBlank() || (resumeId != null && !resumeId.isBlank() && !resumeId.equals(slot.sessionId))) {
                 if (resumeId == null || resumeId.isBlank() || !ensureSession(slot, resumeId, null)) {

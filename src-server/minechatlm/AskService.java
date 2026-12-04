@@ -592,7 +592,8 @@ public final class AskService {
                 images, session, first, memo, rw, toolFacts);
 
         String resume = first ? null : session.grokSessionId;
-        CliBackend.Result result = CliBackend.ask(cli, built.prompt, resume, built.attachImages, progress, playerId);
+        CliProvider conversation = CliProvider.bind(cli, playerId);
+        CliBackend.Result result = conversation.ask(built.prompt, resume, built.attachImages, progress);
         boolean resumeFail = false;
         if (!result.ok() && resume != null && CliBackend.isResumeMiss(result)) {
             resumeFail = true;
@@ -604,7 +605,7 @@ public final class AskService {
             first = true;
             built = SessionPrompt.build(question, ctx, new KnowledgeIndex.RetrieveResult(), recipeContext,
                     playerId, images, session, true, seedMemo, rw, toolFacts);
-            result = CliBackend.ask(cli, built.prompt, null, built.attachImages, progress, playerId);
+            result = conversation.ask(built.prompt, null, built.attachImages, progress);
         }
         if (out != null) {
             out[0] = result.text == null ? "" : result.text;
@@ -655,7 +656,7 @@ public final class AskService {
             extra = "焦點物品（請用 get_item 自行查詢，不必等我們重貼全文）："
                     + String.join("、", session.focusIds);
         }
-        CliBackend.Result c = CliBackend.compact(cli, old, extra, session.uuid());
+        CliBackend.Result c = CliProvider.bind(cli, session.uuid()).compact(old, SessionPrompt.systemPrompt(), extra);
         session.compactCount++;
         session.lastCompactEpochMs = System.currentTimeMillis();
         if (!c.ok()) {

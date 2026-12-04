@@ -218,9 +218,10 @@ add "$CMODS/cloth-config-15.0.140-neoforge.jar"
 
 if [ "$PURE" = 1 ]; then
   "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$PURE_OUT:${CP#*:}" -d "$PURE_OUT" \
-    -sourcepath "$ROOT/src-server:$ROOT/src-shared:$ROOT/src-client" "$ROOT/tests/minechatlm/ResearchSkillTest.java" \
+    -sourcepath "$ROOT/src-server:$ROOT/src-shared:$ROOT/src-client" "$ROOT/tests/minechatlm/CliProviderTest.java" \
+    "$ROOT/tests/minechatlm/ResearchSkillTest.java" \
     "$ROOT/tests/minechatlm/KbToolsTest.java" "$ROOT/tests/minechatlm/LootChancesTest.java" "$ROOT/tests/minechatlm/locate/StructureLogicTest.java"
-  for c in minechatlm.ResearchSkillTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest; do
+  for c in minechatlm.CliProviderTest minechatlm.ResearchSkillTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest; do
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" "$c"
   done
@@ -258,6 +259,7 @@ fi
 # REV-13 補齊既有漏跑測試
 run minechatlm.ImageFitTest
 run minechatlm.CliResidentTest
+run minechatlm.CliProviderTest
 run minechatlm.client.ItemNamesTest
 run minechatlm.client.BareItemIdsTest
 run minechatlm.client.LegacyKeyOptionTest
