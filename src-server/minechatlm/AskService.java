@@ -3,9 +3,8 @@ package minechatlm;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
+import java.util.HashMap;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -19,22 +18,8 @@ import net.minecraft.server.level.ServerPlayer;
 public final class AskService {
     private static final SessionManager SESSIONS = new SessionManager();
     private static volatile ExecutorService WORKER;
-    private static final AtomicInteger QUEUE = new AtomicInteger(0);
-    /**
-     * Bumped in {@link #shutdown()} before queued tasks are discarded. A task captures
-     * the value when it takes a busy hold and only releases that hold if the generation
-     * is still current, so a discarded task does not stick and a late {@code finally}
-     * from the old worker cannot clear a hold taken after restart.
-     */
-    private static final AtomicInteger WORKER_EPOCH = new AtomicInteger(0);
-    /**
-     * Players with an in-flight ask or compact. Per-player, so one player's ask
-     * does not block another's compact. Depth tracks queued asks for the same player;
-     * {@link #COMPACTING} is the exclusive compact hold.
-     */
-    private static final Set<UUID> BUSY_PLAYERS = ConcurrentHashMap.newKeySet();
-    private static final Set<UUID> COMPACTING = ConcurrentHashMap.newKeySet();
-    private static final ConcurrentHashMap<UUID, AtomicInteger> BUSY_DEPTH = new ConcurrentHashMap<>();
+    private static volatile AtomicInteger QUEUE = new AtomicInteger();
+    private static final HashMap<UUID, PlayerPipeline> PIPELINES = new HashMap<>();
 
     private AskService() {}
 
@@ -61,25 +46,27 @@ public final class AskService {
 
     public static synchronized void shutdown() {
         SESSIONS.shutdown();
-        // Drop holds for tasks shutdownNow() will discard (their finally never runs),
-        // and invalidate holds already taken so a finishing old task cannot release
-        // a hold created for the next server or local brain in this JVM.
-        synchronized (BUSY_PLAYERS) {
-            WORKER_EPOCH.incrementAndGet();
-            BUSY_PLAYERS.clear();
-            COMPACTING.clear();
-            BUSY_DEPTH.clear();
-            QUEUE.set(0);
-        }
+        PIPELINES.values().forEach(pipeline -> pipeline.close(false));
+        PIPELINES.clear();
+        QUEUE = new AtomicInteger();
         ExecutorService w = WORKER;
         WORKER = null;
         if (w != null) w.shutdownNow();
         try { CliResident.shutdown(); } catch (Exception ignored) {}
     }
 
-    static void closeSession(UUID player) {
+    static synchronized void closeSession(UUID player) {
         SESSIONS.close(player);
-        try { CliResident.end(player); } catch (Exception ignored) {}
+        retirePipeline(player, true);
+    }
+
+    private static void retirePipeline(UUID player, boolean notify) {
+        PlayerPipeline pipeline = PIPELINES.remove(player);
+        if (pipeline != null) pipeline.close(notify);
+    }
+
+    private static PlayerPipeline pipeline(UUID player) {
+        return PIPELINES.computeIfAbsent(player, PlayerPipeline::new);
     }
 
     public static void ask(MinecraftServer server, ServerPlayer player, String question) {
@@ -182,7 +169,7 @@ public final class AskService {
      * Main-thread part: validation, quota, GameContext capture only. {@code raws} are compressed
      * on the worker before the CLI runs.
      */
-    public static void ask(AiPeer player, String question,
+    public static synchronized void ask(AiPeer player, String question,
                            List<Pictures.Saved> images, List<RawImage> raws, int requestId, boolean vanillaChat,
                            String recipeContext) {
         final List<RawImage> rawList = raws == null ? List.of() : List.copyOf(raws);
@@ -212,24 +199,23 @@ public final class AskService {
             sendAskError(player, requestId, "AI session 名額已滿，請稍後再試。", vanillaChat);
             return;
         }
-        final int epoch = beginAsk(id);
+        PlayerPipeline pipeline = pipeline(id);
         boolean queued = false;
         try {
-            if (epoch < 0) {
+            if (pipeline.isCompacting()) {
                 fail(player, requestId, "目前正在壓縮對話，請等它結束再提問。", vanillaChat);
                 return;
             }
             queued = submitAsk(player, question, imgs, rawList, requestId, vanillaChat,
-                    recipeContext, cfg, epoch);
+                    recipeContext, cfg, pipeline);
         } finally {
-            if (!queued && epoch >= 0) endBusy(id, epoch);
             if (seat != null) SESSIONS.finish(seat, queued);
         }
     }
 
     private static boolean submitAsk(AiPeer player, String question, List<Pictures.Saved> imgs,
                                      List<RawImage> rawList, int requestId, boolean vanillaChat,
-                                     String recipeContext, AiConfig cfg, int epoch) {
+                                     String recipeContext, AiConfig cfg, PlayerPipeline pipeline) {
         UUID id = player.uuid();
         int imageCount = imgs.size() + rawList.size();
         synchronized (SessionStore.class) {
@@ -271,51 +257,57 @@ public final class AskService {
         if (vanillaChat) player.chatInfo(thinking);
         else pushProgress(player, requestId, "stage", thinking);
         pushStatus(player);
-        QUEUE.incrementAndGet();
+        AtomicInteger queue = QUEUE;
+        queue.incrementAndGet();
+        Runnable cancel = () -> sendAskError(player, requestId, "這段對話已結束。", vanillaChat);
+        pipeline.beginAsk(cancel);
         List<Pictures.Saved> imgsFinal = imgs;
         int req = requestId;
         final boolean echoChat = vanillaChat;
         try {
             worker().execute(() -> {
             try {
+                if (pipeline.isClosed()) return;
                 String[] out = new String[] {"", ""}; // answer, thinking
                 ActiveAsk.begin(active);
                 String answer;
                 try {
                     List<Pictures.Saved> all = new ArrayList<>(imgsFinal);
                     if (!rawList.isEmpty()) {
-                        pushProgress(player, req, "stage", "正在處理圖片…");
+                        pipeline.whileOpen(() -> pushProgress(player, req, "stage", "正在處理圖片…"));
                         for (RawImage r : rawList) {
                             long t0 = System.nanoTime();
                             Pictures.Saved one = Pictures.compressAndSave(r.join(), r.mime, r.destNoExt);
                             MineChatLm.LOGGER.info("[mine-chat-lm] saved image {} ({} bytes, {}x{}, {}) in {} ms on {}",
                                     one.path, one.bytes, one.width, one.height, one.mime,
                                     (System.nanoTime() - t0) / 1_000_000, Thread.currentThread().getName());
-                            if (one.note != null) pushProgress(player, req, "stage", one.note);
+                            if (one.note != null) pipeline.whileOpen(() -> pushProgress(player, req, "stage", one.note));
                             all.add(one);
                         }
                     }
-                    answer = run(q, ctx, player, all, req, out, recipeCtx, active == null ? "" : active.id());
+                    answer = run(q, ctx, player, all, req, out, recipeCtx, active == null ? "" : active.id(), pipeline);
                 } finally {
                     ActiveAsk.end(active);
                 }
-                MineChatLm.LOGGER.info("[mine-chat-lm] answer for {} ({} chars): {}", id, answer.length(), shorten(answer, 240));
-                ConversationStore.add(id, "assistant", answer, List.of(), out[1]);
-                if (echoChat) player.chatAnswer(answer);
-                push(player, AiS2C.reply(req, answer));
-                pushStatus(player);
+                pipeline.finishAsk(cancel, () -> {
+                    MineChatLm.LOGGER.info("[mine-chat-lm] answer for {} ({} chars): {}", id, answer.length(), shorten(answer, 240));
+                    ConversationStore.add(id, "assistant", answer, List.of(), out[1]);
+                    if (echoChat) player.chatAnswer(answer);
+                    push(player, AiS2C.reply(req, answer));
+                    pushStatus(player);
+                });
             } catch (Exception e) {
                 MineChatLm.LOGGER.warn("[mine-chat-lm] ask failed", e);
-                if (echoChat) player.chatError("詢問失敗：" + e.getMessage());
-                push(player, AiS2C.error(req, "詢問失敗：" + e.getMessage()));
+                pipeline.finishAsk(cancel, () -> sendAskError(player, req, "詢問失敗：" + e.getMessage(), echoChat));
             } finally {
-                releaseQueue(epoch);
-                endBusy(id, epoch);
+                pipeline.endAsk(cancel);
+                queue.decrementAndGet();
                 SessionStore.save();
             }
             });
         } catch (RuntimeException submitFailed) {
-            releaseQueue(epoch);
+            pipeline.endAsk(cancel);
+            queue.decrementAndGet();
             MineChatLm.LOGGER.warn("[mine-chat-lm] ask queue rejected", submitFailed);
             fail(player, requestId, "無法排入提問佇列：" + submitFailed.getMessage(), vanillaChat);
             return false;
@@ -331,47 +323,6 @@ public final class AskService {
         return name + "." + ImageFit.ext(mime);
     }
 
-    /** Queue an ask for this player. Returns the worker epoch, or {@code -1} when that player is compacting. */
-    private static int beginAsk(UUID id) {
-        synchronized (BUSY_PLAYERS) {
-            if (COMPACTING.contains(id)) return -1;
-            BUSY_DEPTH.computeIfAbsent(id, k -> new AtomicInteger()).incrementAndGet();
-            BUSY_PLAYERS.add(id);
-            return WORKER_EPOCH.get();
-        }
-    }
-
-    /** Exclusive compact for this player. Returns the worker epoch, or {@code -1} when they are already busy. */
-    private static int beginCompact(UUID id) {
-        synchronized (BUSY_PLAYERS) {
-            if (BUSY_PLAYERS.contains(id)) return -1;
-            COMPACTING.add(id);
-            BUSY_PLAYERS.add(id);
-            BUSY_DEPTH.computeIfAbsent(id, k -> new AtomicInteger()).incrementAndGet();
-            return WORKER_EPOCH.get();
-        }
-    }
-
-    private static void endBusy(UUID id, int epoch) {
-        synchronized (BUSY_PLAYERS) {
-            if (epoch != WORKER_EPOCH.get()) return;
-            AtomicInteger n = BUSY_DEPTH.get(id);
-            int left = n == null ? 0 : n.decrementAndGet();
-            if (left <= 0) {
-                BUSY_DEPTH.remove(id);
-                BUSY_PLAYERS.remove(id);
-                COMPACTING.remove(id);
-            }
-        }
-    }
-
-    private static void releaseQueue(int epoch) {
-        synchronized (BUSY_PLAYERS) {
-            if (epoch != WORKER_EPOCH.get()) return;
-            QUEUE.decrementAndGet();
-        }
-    }
-
     public static String statusOf(AiPeer player) {
         PlayerSession s = SessionStore.get(player.uuid(), player.name());
         CliResolver.Resolved cli = CliResolver.cached(AiConfig.get());
@@ -385,11 +336,11 @@ public final class AskService {
                 + "\n今日圖片：" + s.imagesToday + (AiConfig.get().imagesPerDay > 0 ? " / " + AiConfig.get().imagesPerDay : "");
     }
 
-    public static String reset(AiPeer player) {
+    public static synchronized String reset(AiPeer player) {
+        retirePipeline(player.uuid(), true);
         PlayerSession s = SessionStore.get(player.uuid(), player.name());
         String old = s.hasGrokSession() ? s.grokSessionId : "無";
         s.resetCliSession();
-        try { CliResident.end(player.uuid()); } catch (Exception ignored) {}
         saveLater();
         ConversationStore.addAsyncOnMain(player.uuid(), "system", "已重置 CLI session（舊的 " + old + " 不再續用）。", List.of());
         String msg = "已為你開一個新的 CLI session（舊的 " + old + " 不再續用）。下一次 /ai 會當成新對話。";
@@ -402,14 +353,14 @@ public final class AskService {
      * next prompt, and their CLI resume id. Does not touch other players or the KB.
      * A 60s in-memory snapshot can be restored with {@link #undoClear}.
      */
-    public static String clearConversation(AiPeer player) {
+    public static synchronized String clearConversation(AiPeer player) {
         if (player == null) return "找不到玩家。";
+        retirePipeline(player.uuid(), true);
         ConversationStore.snapshot(player.uuid());
         ConversationStore.clear(player.uuid());
         PlayerSession s = SessionStore.get(player.uuid(), player.name());
         String old = s.hasGrokSession() ? s.grokSessionId : "無";
         s.resetCliSession();
-        try { CliResident.end(player.uuid()); } catch (Exception ignored) {}
         saveLater();
         String msg = "已清空你目前的對話與 CLI session（舊的 " + old + " 已丟棄，不影響其他玩家或知識庫）。60 秒內可按「復原」" + (player.local() ? "。" : "或輸入 /ai undo。");
         push(player, AiS2C.history("[]"));
@@ -418,10 +369,14 @@ public final class AskService {
         return msg;
     }
 
-    public static String undoClear(AiPeer player) {
+    public static synchronized String undoClear(AiPeer player) {
         if (player == null) return "找不到玩家。";
-        if (!ConversationStore.restoreSnapshot(player.uuid())) {
-            return "沒有可復原的對話（可能已超過 60 秒，或尚未清空）。";
+        PlayerPipeline pipeline = pipeline(player.uuid());
+        synchronized (pipeline) {
+            if (!ConversationStore.restoreSnapshot(player.uuid())) {
+                return "沒有可復原的對話（可能已超過 60 秒，或尚未清空）。";
+            }
+            retirePipeline(player.uuid(), true);
         }
         String msg = "已復原你剛才清空的對話。CLI session 仍會從新的一輪開始。";
         push(player, AiS2C.history(ConversationStore.historyJson(player.uuid())));
@@ -435,7 +390,7 @@ public final class AskService {
      * otherwise the 2.5.8 summarize-and-new-session fallback. Visible chat is kept.
      * Only this player's session is touched.
      */
-    public static String compactConversation(AiPeer player) {
+    public static synchronized String compactConversation(AiPeer player) {
         if (player == null) return "找不到玩家。";
         if (!player.allowed()) return player.denyMessage();
         PlayerSession session = SessionStore.get(player.uuid(), player.name());
@@ -444,24 +399,23 @@ public final class AskService {
             push(player, AiS2C.info(0, msg));
             return msg;
         }
-        final int epoch = beginCompact(player.uuid());
-        if (epoch < 0) {
-            String msg = COMPACTING.contains(player.uuid())
-                    ? "正在 compact，請等它結束。"
-                    : "目前還有提問在處理，請等它結束再 compact。";
-            push(player, AiS2C.info(0, msg));
-            return msg;
+        PlayerPipeline pipeline = pipeline(player.uuid());
+        String denied = pipeline.beginCompact();
+        if (!denied.isEmpty()) {
+            push(player, AiS2C.info(0, denied));
+            return denied;
         }
         push(player, AiS2C.info(0, "正在壓縮 CLI 對話，請稍候…"));
         try {
             worker().execute(() -> {
             try {
+                if (pipeline.isClosed()) return;
                 CliResolver.Resolved cli = CliResolver.resolveEx(AiConfig.get());
                 if (cli == null || !cli.usable()) {
                     push(player, AiS2C.info(0, "找不到可用的 CLI，無法 compact。"));
                     return;
                 }
-                compactNow(cli, session, "", null);
+                if (!compactNow(pipeline, cli, session, "")) return;
                 SessionStore.save();
                 String note = session.lastCompactNote == null ? "" : session.lastCompactNote;
                 String msg;
@@ -478,11 +432,11 @@ public final class AskService {
                 MineChatLm.LOGGER.warn("[mine-chat-lm] manual compact failed", e);
                 push(player, AiS2C.info(0, "compact 失敗：" + e.getClass().getSimpleName()));
             } finally {
-                endBusy(player.uuid(), epoch);
+                pipeline.endCompact();
             }
             });
         } catch (RuntimeException submitFailed) {
-            endBusy(player.uuid(), epoch);
+            pipeline.endCompact();
             String msg = "無法排入 compact：" + submitFailed.getMessage();
             push(player, AiS2C.info(0, msg));
             return msg;
@@ -538,23 +492,23 @@ public final class AskService {
     }
 
     private static String run(String question, GameContext ctx, AiPeer peer, List<Pictures.Saved> images,
-                                int requestId, String[] out, String recipeContext, String askId) {
+                                int requestId, String[] out, String recipeContext, String askId, PlayerPipeline pipeline) {
         UUID playerId = peer.uuid();
         waitForKb(20000);
+        if (pipeline.isClosed()) return "";
         AiConfig cfg = AiConfig.get();
         PlayerSession session = SessionStore.get(playerId);
         if (session == null) {
             return KnowledgeBase.localAnswer(question, ctx);
         }
-        session.ensureLists();
         if ("local".equalsIgnoreCase(cfg.backend)) {
-            session.lastUsedLocalFallback = true;
+            pipeline.whileOpen(() -> session.lastUsedLocalFallback = true);
             return KnowledgeBase.localAnswer(question, ctx);
         }
         CliResolver.Resolved cli = CliResolver.resolveEx(cfg);
         String kind = CliResolver.kindOf(cfg, cli);
         if (cli == null || !cli.usable()) {
-            session.lastUsedLocalFallback = true;
+            pipeline.whileOpen(() -> session.lastUsedLocalFallback = true);
             return KnowledgeBase.localAnswer(question, ctx)
                     + "\n\n（找不到 " + CliResolver.labelOf(kind)
                     + "。請在開服電腦安裝對應 CLI 並登入，或在 config/mine-chat-lm/config.json 設定 backend 與 cliPath。可選 wsl: 前綴。）";
@@ -563,9 +517,10 @@ public final class AskService {
         try { McpSupport.writeProjectConfig(cfg.workDir()); } catch (Exception ignored) {}
 
         StringBuilder thinkingBuf = new StringBuilder();
-        ProgressBatcher progress = new ProgressBatcher(peer, requestId, thinkingBuf);
+        ProgressBatcher progress = new ProgressBatcher(thinkingBuf,
+                (op, text) -> pipeline.whileOpen(() -> pushProgress(peer, requestId, op, text)));
         try {
-            return runWith(question, ctx, peer, images, requestId, out, recipeContext, cfg, session, cli, kind, progress, thinkingBuf, askId);
+            return runWith(question, ctx, images, out, recipeContext, cfg, session, cli, progress, thinkingBuf, askId, pipeline);
         } finally {
             progress.close();
         }
@@ -584,8 +539,7 @@ public final class AskService {
             });
 
     static final class ProgressBatcher implements StreamEvents.Progress {
-        private final AiPeer peer;
-        private final int requestId;
+        private final java.util.function.BiConsumer<String, String> send;
         private final StringBuilder thinkingBuf;
         private final StringBuilder pending = new StringBuilder();
         private String pendingOp = "";
@@ -593,8 +547,9 @@ public final class AskService {
         private boolean closed;
         int packets;
 
-        ProgressBatcher(AiPeer peer, int requestId, StringBuilder thinkingBuf) {
-            this.peer = peer; this.requestId = requestId; this.thinkingBuf = thinkingBuf;
+        ProgressBatcher(StringBuilder thinkingBuf, java.util.function.BiConsumer<String, String> send) {
+            this.thinkingBuf = thinkingBuf;
+            this.send = send;
         }
 
         private synchronized void flushLocked() {
@@ -602,7 +557,7 @@ public final class AskService {
             String text = pending.toString();
             pending.setLength(0);
             packets++;
-            pushProgress(peer, requestId, pendingOp, text);
+            send.accept(pendingOp, text);
         }
 
         public synchronized void flush() { scheduled = false; flushLocked(); }
@@ -621,7 +576,7 @@ public final class AskService {
 
         @Override public synchronized void stage(String stage) {
             if (closed) return;
-            flushLocked(); packets++; pushProgress(peer, requestId, "stage", stage);
+            flushLocked(); packets++; send.accept("stage", stage);
         }
         @Override public void think(String d) {
             synchronized (this) { if (d != null) thinkingBuf.append(d); }
@@ -632,58 +587,65 @@ public final class AskService {
             if (closed) return;
             if (thinkingBuf.length() > 0) thinkingBuf.append('\n');
             thinkingBuf.append(line);
-            flushLocked(); packets++; pushProgress(peer, requestId, "tool", line);
+            flushLocked(); packets++; send.accept("tool", line);
         }
         @Override public synchronized void answerReset() {
             if (closed) return;
             if ("answer+".equals(pendingOp)) pending.setLength(0); else flushLocked();
-            packets++; pushProgress(peer, requestId, "answer-reset", "");
+            packets++; send.accept("answer-reset", "");
         }
         /** Flush the tail before the final REPLY packet is pushed. */
         synchronized void close() { flushLocked(); closed = true; }
     }
 
-    private static String runWith(String question, GameContext ctx, AiPeer peer, List<Pictures.Saved> images,
-                                  int requestId, String[] out, String recipeContext, AiConfig cfg,
-                                  PlayerSession session, CliResolver.Resolved cli, String kind,
-                                  StreamEvents.Progress progress, StringBuilder thinkingBuf, String askId) {
-        UUID playerId = peer.uuid();
-
+    private static String runWith(String question, GameContext ctx, List<Pictures.Saved> images,
+                                  String[] out, String recipeContext, AiConfig cfg, PlayerSession session,
+                                  CliResolver.Resolved cli, StreamEvents.Progress progress,
+                                  StringBuilder thinkingBuf, String askId, PlayerPipeline pipeline) {
+        UUID playerId = session.uuid();
         boolean compactBefore = false;
         if (session.hasGrokSession() && session.tokensUsed >= cfg.compactThresholdTokens()) {
             progress.stage("正在壓縮對話以騰出上下文…");
-            compactBefore = compactNow(cli, session, question, ctx);
+            compactBefore = compactNow(pipeline, cli, session, question);
         }
 
-        QueryRewriter.Result rw = QueryRewriter.rewrite(question, SessionPrompt.extraIds(question, ctx, session, playerId));
-        boolean first = !session.hasGrokSession();
-        String memo = first && session.lastMemo != null && !session.lastMemo.isBlank() ? session.lastMemo : "";
-        // Real CLIs get MCP; the mock CLI calls tools itself. Do not dump KB into the prompt.
-        String toolFacts = "";
-        SessionPrompt.Built built = SessionPrompt.build(
-                question, ctx, new KnowledgeIndex.RetrieveResult(), recipeContext, playerId,
-                images, session, first, memo, rw, toolFacts);
-
-        String resume = first ? null : session.grokSessionId;
-        CliProvider conversation = CliProvider.bind(cli, playerId);
-        CliBackend.Result result = conversation.ask(built.prompt, resume, built.attachImages, progress, askId);
-        boolean resumeFail = false;
-        if (!result.ok() && resume != null && CliBackend.isResumeMiss(result)) {
-            resumeFail = true;
-            MineChatLm.LOGGER.warn("[mine-chat-lm] resume miss on {}: {}", resume, result.problem());
-            String seedMemo = SessionPrompt.localSummary(playerId, question);
-            session.beginFreshCliSession();
-            session.lastMemo = seedMemo;
-            session.ensureLists();
-            first = true;
+        CliProvider conversation;
+        QueryRewriter.Result rw;
+        SessionPrompt.Built built;
+        String resume;
+        synchronized (pipeline) {
+            conversation = pipeline.conversation(cli);
+            if (conversation == null) return "";
+            resume = session.hasGrokSession() ? session.grokSessionId : null;
+            rw = QueryRewriter.rewrite(question, SessionPrompt.extraIds(question, ctx, session, playerId));
             built = SessionPrompt.build(question, ctx, new KnowledgeIndex.RetrieveResult(), recipeContext,
-                    playerId, images, session, true, seedMemo, rw, toolFacts);
+                    playerId, images, session, resume == null, resume == null ? session.lastMemo : "", rw, "");
+        }
+
+        CliBackend.Result result = conversation.ask(built.prompt, resume, built.attachImages, progress, askId);
+        boolean resumeFail = !result.ok() && resume != null && CliBackend.isResumeMiss(result);
+        if (resumeFail) {
+            synchronized (pipeline) {
+                if (pipeline.isClosed()) return "";
+                MineChatLm.LOGGER.warn("[mine-chat-lm] resume miss on {}: {}", resume, result.problem());
+                String seedMemo = SessionPrompt.localSummary(playerId, question);
+                session.beginFreshCliSession();
+                session.lastMemo = seedMemo;
+                built = SessionPrompt.build(question, ctx, new KnowledgeIndex.RetrieveResult(), recipeContext,
+                        playerId, images, session, true, seedMemo, rw, "");
+            }
             result = conversation.ask(built.prompt, null, built.attachImages, progress, askId);
         }
-        if (out != null) {
-            out[0] = result.text == null ? "" : result.text;
+        synchronized (pipeline) {
+            if (pipeline.isClosed()) return "";
             out[1] = thinkingBuf.toString();
+            return recordTurn(session, built, result, rw, question, resume, compactBefore, resumeFail);
         }
+    }
+
+    private static String recordTurn(PlayerSession session, SessionPrompt.Built built, CliBackend.Result result,
+                                     QueryRewriter.Result rw, String question, String resume,
+                                     boolean compactBefore, boolean resumeFail) {
         int estimated = Tokens.estimate(built.prompt) + Tokens.estimate(result.text);
         if (result.ok()) {
             if (result.sessionId != null && !result.sessionId.isBlank()) {
@@ -722,14 +684,23 @@ public final class AskService {
         return "這次沒有得到模型回答（" + note + "）。我不會用猜的，也不會把原始錯誤或工具輸出貼上來。請稍後再試，或檢查 CLI 是否已登入。";
     }
 
-    private static boolean compactNow(CliResolver.Resolved cli, PlayerSession session, String question, GameContext ctx) {
-        String old = session.grokSessionId;
-        String extra = "";
-        if (session.focusIds != null && !session.focusIds.isEmpty()) {
-            extra = "焦點物品（請用 get_item 自行查詢，不必等我們重貼全文）："
-                    + String.join("、", session.focusIds);
+    private static boolean compactNow(PlayerPipeline pipeline, CliResolver.Resolved cli, PlayerSession session, String question) {
+        CliProvider conversation;
+        String old, extra;
+        synchronized (pipeline) {
+            conversation = pipeline.conversation(cli);
+            if (conversation == null) return false;
+            old = session.grokSessionId;
+            extra = session.focusIds == null || session.focusIds.isEmpty() ? ""
+                    : "焦點物品（請用 get_item 自行查詢，不必等我們重貼全文）：" + String.join("、", session.focusIds);
         }
-        CliBackend.Result c = CliProvider.bind(cli, session.uuid()).compact(old, SessionPrompt.systemPrompt(), extra);
+        CliBackend.Result c = conversation.compact(old, null, extra);
+        pipeline.whileOpen(() -> recordCompact(session, question, old, c));
+        return !pipeline.isClosed();
+    }
+
+    private static void recordCompact(PlayerSession session, String question, String old, CliBackend.Result c) {
+        session.ensureLists();
         session.compactCount++;
         session.lastCompactEpochMs = System.currentTimeMillis();
         if (!c.ok()) {
@@ -739,7 +710,7 @@ public final class AskService {
             session.lastMemo = memo;
             session.lastCompactNote = "本地摘要後開新 session（CLI compact 失敗：" + c.problem() + "）";
             MineChatLm.LOGGER.warn("[mine-chat-lm] compact failed, will seed next ask: {}", c.problem());
-            return true;
+            return;
         }
         boolean fresh = c.usedCompactFallback
                 || (c.sessionId != null && !c.sessionId.isBlank() && !c.sessionId.equals(old));
@@ -757,7 +728,6 @@ public final class AskService {
                 + (session.grokSessionId == null ? "" : session.grokSessionId)
                 + " tokensUsed=" + session.tokensUsed;
         MineChatLm.LOGGER.info("[mine-chat-lm] compact {}", session.lastCompactNote);
-        return true;
     }
 
     // ServerPlayer entry points kept for /ai commands and the network handler.

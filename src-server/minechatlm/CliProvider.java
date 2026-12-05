@@ -34,7 +34,7 @@ public final class CliProvider implements AutoCloseable {
 
     public CliBackend.Result ask(String prompt, String resumeSessionId,
                                  List<Pictures.Saved> images, StreamEvents.Progress progress, String askId) {
-        ensureOpen();
+        if (closed) return closedConversation();
         if (cli == null || !cli.usable()) return CliBackend.missing();
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
         ActiveAsk.Info active = ActiveAsk.findById(askId);
@@ -42,12 +42,13 @@ public final class CliProvider implements AutoCloseable {
         if (usesResident(kind)) {
             return CliResident.ask(conversationId, cli, kind, prompt, images, progress, resumeSessionId, id, () -> closed);
         }
-        ensureOpen();
+        if (closed) return closedConversation();
         return CliBackend.invoke(cli, kind, prompt, resumeSessionId, images, false, progress, conversationId, id);
     }
 
+    /** Pass null for the default system prompt when a new session needs to be seeded. */
     public CliBackend.Result compact(String resumeSessionId, String systemPrompt, String extraSeed) {
-        ensureOpen();
+        if (closed) return closedConversation();
         if (cli == null || !cli.usable()) return CliBackend.missing();
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
         if (usesResident(kind)) {
@@ -58,7 +59,7 @@ public final class CliProvider implements AutoCloseable {
         if (resumeSessionId == null || resumeSessionId.isBlank()) {
             return new CliBackend.Result(false, false, 1, "", "沒有 session 可 compact。", "", null, 0, false);
         }
-        ensureOpen();
+        if (closed) return closedConversation();
         var slash = CliBackend.invoke(cli, kind, "/compact", resumeSessionId, List.of(), true, null, conversationId, "");
         if (slash.ok() || slash.exitCode == 0) {
             String sid = slash.sessionId != null && !slash.sessionId.isBlank()
@@ -69,7 +70,7 @@ public final class CliProvider implements AutoCloseable {
                     .withSessionUsage(slash.usageSession > 0 ? slash.usageSession : slash.usageTotal);
         }
         MineChatLm.LOGGER.warn("[mine-chat-lm] native /compact failed for {}: {}", kind, slash.problem());
-        if (closed) return slash;
+        if (closed) return closedConversation();
         return CliBackend.compactFallback(cli, kind, resumeSessionId, extraSeed, conversationId, systemPrompt);
     }
 
@@ -77,8 +78,8 @@ public final class CliProvider implements AutoCloseable {
         return "codex".equals(kind) || (conversationId != null && CliResident.supported(cli, kind));
     }
 
-    private void ensureOpen() {
-        if (closed) throw new IllegalStateException("CLI conversation is closed");
+    private static CliBackend.Result closedConversation() {
+        return new CliBackend.Result(false, false, 1, "", "這段對話已結束（/new、清空或離線）。", "", null, 0, false);
     }
 
     /** Close the conversation and stop its resident CLI without waiting for the current turn. */

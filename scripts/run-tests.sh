@@ -231,9 +231,11 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/KbObtainToolTest.java" \
     "$ROOT/tests/minechatlm/AskLocationTest.java" \
     "$ROOT/tests/minechatlm/AskSessionAdmissionTest.java" \
+    "$ROOT/tests/minechatlm/NativeCompactTest.java" \
+    "$ROOT/tests/minechatlm/PlayerPipelineTest.java" \
     "$ROOT/tests/minechatlm/KbToolsTest.java" "$ROOT/tests/minechatlm/LootChancesTest.java" "$ROOT/tests/minechatlm/locate/StructureLogicTest.java" \
     "$ROOT/tests/minechatlm/SessionStoreTest.java"
-  for c in minechatlm.AskSessionAdmissionTest minechatlm.AskLocationTest minechatlm.CliProviderTest minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
+  for c in minechatlm.NativeCompactTest minechatlm.PlayerPipelineTest minechatlm.AskSessionAdmissionTest minechatlm.AskLocationTest minechatlm.CliProviderTest minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" "$c"
   done
@@ -271,6 +273,8 @@ fi
 # REV-13 補齊既有漏跑測試
 run minechatlm.ImageFitTest
 run minechatlm.CliResidentTest
+run minechatlm.NativeCompactTest
+run minechatlm.PlayerPipelineTest
 run minechatlm.CliProviderTest
 run minechatlm.client.ItemNamesTest
 run minechatlm.client.BareItemIdsTest
