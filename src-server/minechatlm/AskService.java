@@ -25,6 +25,7 @@ public final class AskService {
     public static void start() { /* Pipelines start on demand. */ }
 
     public static synchronized void shutdown() {
+        ImageInbox.clearAll();
         SESSIONS.shutdown();
         PIPELINES.values().forEach(pipeline -> pipeline.close(false));
         PIPELINES.clear();
