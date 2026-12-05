@@ -57,6 +57,7 @@ public final class CliResident {
         volatile long lastActivity = System.currentTimeMillis();
         volatile boolean busy;
         volatile boolean ended;
+        boolean reaped; // guarded by turn
         volatile boolean imageOk;
         /** Session created by us and not prompted yet (AskService will send the full system prompt). */
         volatile boolean fresh;
@@ -84,7 +85,10 @@ public final class CliResident {
         void kill() {
             ended = true;
             AcpClient a = acp;
-            if (a != null) a.close(); // non-blocking
+            if (a != null) {
+                a.logExitIfDead(player);
+                a.close(); // non-blocking
+            }
             CodexAppServer c = codex;
             if (c != null) c.close();
         }
@@ -225,9 +229,8 @@ public final class CliResident {
                                  String prompt, List<Pictures.Saved> images, StreamEvents.Progress progress,
                                  String resumeId, String askId, BooleanSupplier closed) {
         if (conversationId == null) return fail("沒有玩家身分，無法使用常駐 CLI。");
-        Slot slot = acquire(conversationId, player, cli, kind, closed);
+        Slot slot = acquireTurn(conversationId, player, cli, kind, closed);
         if (slot == null) return fail("這段對話已結束（/new、清空或離線）。");
-        slot.turn.lock();
         try {
             slot.busy = true;
             slot.lastUsed = System.currentTimeMillis();
@@ -256,16 +259,21 @@ public final class CliResident {
         }
     }
 
-    private static Slot acquire(UUID conversationId, UUID player, CliResolver.Resolved cli, String kind, BooleanSupplier closed) {
+    private static Slot acquireTurn(UUID conversationId, UUID player, CliResolver.Resolved cli, String kind, BooleanSupplier closed) {
         startReaper();
         String sig = String.join("\u0001", argv(kind, cli));
-        // A handle can close during backend selection, before its slot is published.
-        Slot slot = SLOTS.compute(conversationId, (key, old) -> {
-            if (closed.getAsBoolean()) return old;
-            return old != null && !old.ended && old.kind.equals(kind) && old.signature.equals(sig)
-                    ? old : replace(old, player, kind, cli, sig);
-        });
-        return closed.getAsBoolean() ? null : slot;
+        while (true) {
+            Slot slot = SLOTS.compute(conversationId, (key, old) -> {
+                if (closed.getAsBoolean()) return old;
+                return old != null && !old.ended && old.kind.equals(kind) && old.signature.equals(sig)
+                        ? old : replace(old, player, kind, cli, sig);
+            });
+            if (slot == null || closed.getAsBoolean()) return null;
+            slot.turn.lock();
+            if (!slot.reaped) return slot;
+            // The reaper won between slot selection and the turn lock. Open with the saved session.
+            slot.turn.unlock();
+        }
     }
 
     private static Slot replace(Slot old, UUID u, String kind, CliResolver.Resolved cli, String signature) {
@@ -353,9 +361,8 @@ public final class CliResident {
         boolean live = existing != null && !existing.ended && existing.alive()
                 && !existing.sessionId.isBlank();
         if (!live && (resumeId == null || resumeId.isBlank())) return fail("還沒有常駐 CLI session 可以 compact。");
-        Slot slot = acquire(conversationId, player, cli, kind, closed);
+        Slot slot = acquireTurn(conversationId, player, cli, kind, closed);
         if (slot == null) return fail("這段對話已結束（/new、清空或離線）。");
-        slot.turn.lock();
         try {
             slot.busy = true;
             slot.lastUsed = System.currentTimeMillis();
@@ -418,7 +425,10 @@ public final class CliResident {
 
     private static void open(Slot slot, StreamEvents.Progress progress) throws Exception {
         AcpClient old = slot.acp;
-        if (old != null) old.close();
+        if (old != null) {
+            old.logExitIfDead(slot.player);
+            old.close();
+        }
         if (slot.codex != null) slot.codex.close();
         slot.acp = null;
         slot.codex = null;
@@ -810,6 +820,8 @@ public final class CliResident {
                 if (p != null) p.tool(title);
             }
             case "retry_state" -> {
+                AcpClient acp = slot.acp;
+                if (acp == null || !acp.hasPendingPrompt()) return;
                 int attempt = update.has("attempt") && update.get("attempt").isJsonPrimitive() ? update.get("attempt").getAsInt() : 0;
                 int max = update.has("max_retries") && update.get("max_retries").isJsonPrimitive() ? update.get("max_retries").getAsInt() : 0;
                 String reason = update.has("reason") && update.get("reason").isJsonPrimitive() ? update.get("reason").getAsString() : "";
@@ -874,13 +886,21 @@ public final class CliResident {
     static void reapOnce(long now) {
         for (Map.Entry<UUID, Slot> e : SLOTS.entrySet()) {
             Slot s = e.getValue();
-            if (s.busy || s.turn.isLocked()) continue;
-            boolean dead = !s.alive();
-            boolean idle = now - s.lastUsed > IDLE_MS;
-            if (!dead && !idle) continue;
-            if (!SLOTS.remove(e.getKey(), s)) continue;
-            s.kill();
-            MineChatLm.LOGGER.info("[mine-chat-lm] resident CLI {} player={}", dead ? "died" : "idle-reaped", s.player);
+            if (s.busy || !s.turn.tryLock()) continue;
+            try {
+                AcpClient acp = s.acp;
+                if (acp == null && s.codex == null) continue;
+                boolean dead = !s.alive();
+                boolean idle = now - s.lastUsed > IDLE_MS;
+                if ((!dead && !idle) || !SLOTS.remove(e.getKey(), s)) continue;
+                s.reaped = true;
+                boolean reported = dead && acp != null && acp.logExitIfDead(s.player);
+                s.kill();
+                if (!reported) MineChatLm.LOGGER.info("[mine-chat-lm] resident CLI {} player={}",
+                        dead ? "died" : "idle-reaped", s.player);
+            } finally {
+                s.turn.unlock();
+            }
         }
     }
 }
