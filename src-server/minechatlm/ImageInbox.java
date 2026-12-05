@@ -84,6 +84,10 @@ public final class ImageInbox {
         MAP.keySet().removeIf(k -> k.startsWith(prefix));
     }
 
+    public static synchronized void clearAll() {
+        MAP.clear();
+    }
+
     public static synchronized void evictOld() {
         long cut = System.currentTimeMillis() - 120_000;
         MAP.entrySet().removeIf(e -> e.getValue().started < cut);

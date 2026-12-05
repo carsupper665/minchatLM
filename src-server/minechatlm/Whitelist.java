@@ -153,17 +153,32 @@ public class Whitelist {
         return "已加入：" + display(e);
     }
 
-    public static synchronized String remove(String query) {
+    public static String remove(String query) {
+        Entry removed = removeEntry(query);
+        if (removed == null) return "名單裡找不到：" + query;
+        // AskService checks the whitelist while holding its own lock: release ours first.
+        // Close only players who really lost access (OPs and a disabled list still allow them).
+        MinecraftServer server = ServerEvents.server();
+        if (server != null) {
+            for (ServerPlayer p : server.getPlayerList().getPlayers())
+                if (!allows(p)) AskService.closeSession(p.getUUID());
+        } else if (removed.uuid != null) {
+            try { AskService.closeSession(UUID.fromString(removed.uuid)); } catch (IllegalArgumentException ignored) {}
+        }
+        return "已移除：" + display(removed);
+    }
+
+    private static synchronized Entry removeEntry(String query) {
         Iterator<Entry> it = FILE.players.iterator();
         while (it.hasNext()) {
             Entry e = it.next();
             if (matches(e, query)) {
                 it.remove();
                 save();
-                return "已移除：" + display(e);
+                return e;
             }
         }
-        return "名單裡找不到：" + query;
+        return null;
     }
 
     public static synchronized List<Entry> entries() {

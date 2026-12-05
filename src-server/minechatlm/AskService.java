@@ -45,6 +45,7 @@ public final class AskService {
     }
 
     public static synchronized void shutdown() {
+        ImageInbox.clearAll();
         SESSIONS.shutdown();
         PIPELINES.values().forEach(pipeline -> pipeline.close(false));
         PIPELINES.clear();
