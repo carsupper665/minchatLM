@@ -90,6 +90,8 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-shared/minechatlm/net/ImageFit.java" \
     "$ROOT/src-shared/minechatlm/util/JsonUtil.java" \
     "$ROOT/src-shared/minechatlm/ConfigDir.java" \
+    "$ROOT/src-server/minechatlm/SessionManager.java" \
+    "$ROOT/tests/minechatlm/SessionManagerTest.java" \
     "$ROOT/tests/minechatlm/ConfigDirTest.java" \
     "$ROOT/src-server/minechatlm/CodexAppServer.java" \
     "$ROOT/tests/minechatlm/CodexAppServerTest.java" \
@@ -147,6 +149,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/client/WindowsDibTest.java"
   export MINE_CHAT_LM_ROOT="$ROOT"
   for c in \
+    minechatlm.SessionManagerTest \
     minechatlm.locate.CarverStartsTest \
     minechatlm.locate.FeaturePlacementTest \
     minechatlm.text.ZhConvTest \
@@ -227,9 +230,10 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/ResearchSkillTest.java" \
     "$ROOT/tests/minechatlm/KbObtainToolTest.java" \
     "$ROOT/tests/minechatlm/AskLocationTest.java" \
+    "$ROOT/tests/minechatlm/AskSessionAdmissionTest.java" \
     "$ROOT/tests/minechatlm/KbToolsTest.java" "$ROOT/tests/minechatlm/LootChancesTest.java" "$ROOT/tests/minechatlm/locate/StructureLogicTest.java" \
     "$ROOT/tests/minechatlm/SessionStoreTest.java"
-  for c in minechatlm.AskLocationTest minechatlm.CliProviderTest minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
+  for c in minechatlm.AskSessionAdmissionTest minechatlm.AskLocationTest minechatlm.CliProviderTest minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" "$c"
   done
@@ -296,6 +300,8 @@ run minechatlm.AiConfigAndWslTest
 run minechatlm.ConfigDirTest
 run minechatlm.SessionPromptTest
 run minechatlm.SessionStoreTest
+run minechatlm.SessionManagerTest
+run minechatlm.AskSessionAdmissionTest
 run minechatlm.ResearchSkillTest
 run minechatlm.locate.StructureLogicTest
 run minechatlm.locate.WorldToolsTest
