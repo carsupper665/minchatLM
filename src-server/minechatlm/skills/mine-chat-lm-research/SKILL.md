@@ -35,6 +35,23 @@ description: 查這個伺服器的遊戲機制、附魔、掉落、配方類型�
 2. 用 `loot_chances` 查掉落機率與數量。玩家有指定工具或附魔時，傳入 `tool` id 和 `enchantments` 等級。
 3. 依回傳的統計估計值回答。工具回錯誤時說明原因，不要自行推算。
 
+## 怎麼拿到某物品
+
+1. 用 `search_items` 或 `lookup_lang` 確認完整物品 id。
+2. 用 `get_item` 看 `recipes` 和 `obtain` 總覽。依 `kind`（如 `block`、`entity`、`chest`、`gameplay`（含釣魚）、`archaeology`、`glm`、`trade`、`worldgen`、`recipe`）和條件判讀，`random: true` 代表有隨機性。
+3. 有 `obtain_hint` 就照「掉落機率」用 `table` 查。有 `obtain_more` 就用 `list_files(glob="data/**", contains="<物品 id>")` 找總覽省略的資料檔，再用 `read_file` 確認條件。結果 `truncated` 時，`contains` 改成連引號的 `"\"<物品 id>\""`，或縮小 glob（如 `data/*/loot_table/**`）。
+4. 總覽和資料檔都找不到取得途徑時，用 `find_references(query="<物品 id>")` 查 id 字串，再用 `find_mod_class` 和 `read_class_source` 查機器產出、事件掉落或交易。
+5. 回答時分清確定能拿到、有機率拿到，以及資料標為推測或依程式碼推測的途徑。
+
+## 某方塊在哪生成
+
+1. 用 `get_item` 的 `obtain` 找 `worldgen` 途徑。`source` 是 placed feature id，條件會摘要高度和生態域。
+2. 摘要列出生態域 id 就直接用。只寫「N 個生態域」時，照下一步找 biome_modifier 檔的 `biomes` 欄位；是標籤就用 `resolve_tag(registry="worldgen/biome", tag="<標籤 id>")` 展開。「主世界 N 個」代表全在主世界。
+3. 沒有 `worldgen` 途徑或摘要不夠時，用 `list_files(glob="data/*/worldgen/**", contains="<方塊 id>")` 找 configured feature，再用同一 glob 搜 configured feature id 找 placed feature。
+   用 `list_files(glob="data/*/neoforge/biome_modifier/**", contains="<placed feature id>")` 查模組加的生態域；原版礦物是生態域檔直接引用，改用 `data/*/worldgen/biome/**`。用 `read_file` 讀生態域和高度規則。
+4. 仍找不到時，用 `find_references(query="<方塊 id>")` 追查程式碼生成。
+5. 要找座標時，用 `locate_feature(feature="<placed feature id>")` 或 `locate_biome(biome="<生態域 id>")`，說明回傳的是可能位置。
+
 ## 列出某類配方
 
 用 `list_recipes` 傳入配方類型 id（例如 `create:pressing`），有 `next_offset` 就用 `offset` 續讀。省略 `type` 可查所有類型及各自的配方數。
