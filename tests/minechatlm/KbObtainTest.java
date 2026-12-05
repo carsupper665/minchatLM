@@ -102,6 +102,21 @@ public final class KbObtainTest {
         var drops = unreachable.drainDrops();
         check(drops.containsKey("test:always") && !drops.containsKey("test:never"),
                 "branches after an unconditional alternative are not listed");
+
+        var nested = new KbObtain();
+        add(nested, "data/test/loot_table/blocks/nested_alternatives", """
+                {"pools":[{"entries":[{"type":"alternatives","children":[
+                  {"type":"alternatives","children":[
+                    {"type":"item","name":"test:silk","conditions":[{"condition":"match_tool",
+                      "predicate":{"predicates":{"minecraft:enchantments":[{"enchantments":"minecraft:silk_touch"}]}}}]},
+                    {"type":"item","name":"test:cut","conditions":[
+                      {"condition":"match_tool","predicate":{"items":"minecraft:shears"}}]}
+                  ]},
+                  {"type":"item","name":"test:backup"}
+                ]}]}]}
+                """);
+        check(nested.drainDrops().containsKey("test:backup"),
+                "a nested alternatives with only conditional children can fail, so the next branch is listed");
     }
 
     private static void indexEnabledGlobalModifiers() {
@@ -139,9 +154,11 @@ public final class KbObtainTest {
         var drops = obtain.drainDrops();
         check(!drops.containsKey("test:discard"), "replace removes the old modifier");
         var injected = drops.get("test:gem").stream().filter(d -> d.kind.equals("glm")).toList();
-        check(injected.size() == 1, "one enabled modifier route");
+        check(injected.size() == 2 && injected.stream().map(d -> d.table).toList()
+                        .equals(List.of("minecraft:entities/zombie", "minecraft:entities/husk")),
+                "one route per target table, each a single loot table id");
         var drop = injected.getFirst();
-        check(drop.source.equals("test:inject") && drop.table.equals("minecraft:entities/zombie,minecraft:entities/husk") && drop.random
+        check(drop.source.equals("test:inject") && drop.random
                 && drop.conditions.containsAll(List.of("需玩家擊殺", "隨機觸發")), "add_table target and inherited conditions");
         check(drop.conditions.stream().anyMatch(note -> note.contains("套用於 minecraft:entities/zombie")
                 && note.contains("或") && note.contains("套用於 minecraft:entities/husk")), "nested alternatives describe the actual targets");

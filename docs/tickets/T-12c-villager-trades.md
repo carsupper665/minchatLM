@@ -1,5 +1,7 @@
 # T-12c 村民與流浪商人交易
 
+> **已完成**（見 `docs/autonomy-log.md`）。下面的 r44→r45 是當時的版本號，現在不適用。
+
 - 優先級：P2　級別：正常　依賴：T-16（用原版物品驗收）　worker：codex `gpt-6.2-sol` medium
 
 ## 做什麼

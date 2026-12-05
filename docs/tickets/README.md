@@ -3,6 +3,10 @@
 > 依據：[docs/architecture-review.md](../architecture-review.md)（共 14 項審查發現：P0 × 3、P1 × 7、P2 × 4）
 > 整理原則：依 **P0 → P1 → P2** 排定順序；每張 Ticket 皆附上行為保護測試（Characterization Tests）或問題重現測試（Repro Tests），堅持「簡單務實、不過度設計」。
 
+> **注意**：下表是 T-01～T-08 那一批，路徑還是改名前的 `lunchtime/ai`；現在是 `src-server/minechatlm/`、`tests/minechatlm/`。T-09 之後各票看檔名即可，進度記在 `docs/autonomy-log.md`。
+>
+> 目前待做：[T-12a](./T-12a-loot-chance-and-conditions.md)、[T-12b](./T-12b-worldgen-routes.md)、[fix-01](./fix-01-ask-admission.md)、[fix-02 系列](./fix-02-player-concurrency.md)、[fix-03](./fix-03-image-worker.md)、[fix-04](./fix-04-atomic-session-save.md)。
+
 ## Ticket 總覽表
 
 | 編號 | 標題 | 對應 REV | 優先級 | 分類 | 主要影響檔案 | 對應測試檔 | 建議執行順序 |

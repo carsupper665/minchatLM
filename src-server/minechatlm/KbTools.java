@@ -305,10 +305,15 @@ public final class KbTools {
         out.add("recipes", recipeArr(idx, idx.recipesFor(id), 3));
         out.add("usages", recipeArr(idx, idx.usagesFor(id), 3));
         cap(out, RESULT_TOKEN_CAP + 400);
-        JsonArray routes = KbObtain.select(obtainArr(idx, info), 450);
+        // obtain is an overview, not a complete list: the research skill digs further when needed.
+        JsonArray all = obtainArr(idx, info);
+        JsonArray routes = KbObtain.select(all, 450);
         out.add("obtain", routes);
         if (routes.asList().stream().anyMatch(route -> route.getAsJsonObject().has("table")))
             out.addProperty("obtain_hint", "精確機率請用 loot_chances(table=...)（僅伺服器模式，每次填一個表 ID）");
+        long hidden = all.asList().stream().distinct().count() - routes.size();
+        if (hidden > 0)
+            out.addProperty("obtain_more", "還有 " + hidden + " 筆取得途徑沒列出；要找全部，用 list_files(glob, contains=\"" + info.id + "\") 搜尋資料檔");
         return out;
     }
 

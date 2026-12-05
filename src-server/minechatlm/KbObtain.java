@@ -55,15 +55,17 @@ final class KbObtain {
             if (modifier == null) continue;
             Set<String> targets = new LinkedHashSet<>();
             collectTargets(modifier, targets);
-            String table = String.join(",", targets);
+            if (targets.isEmpty()) targets.add("");
             List<String> conditions = conditions(modifier);
-            if (text(modifier, "type").equals("neoforge:add_table")) {
-                String added = id(text(modifier, "table"));
-                if (tables.containsKey(added)) walk(tables.get(added), "glm", source, table, conditions,
-                        random(modifier), Set.of(added), result);
-            } else {
-                conditions.add("推測");
-                for (String key : List.of("item", "output", "result")) {
+            boolean guessed = !text(modifier, "type").equals("neoforge:add_table");
+            if (guessed) conditions.add("推測");
+            // One route per target table, so each `table` value can be passed to loot_chances as is.
+            for (String table : targets) {
+                if (!guessed) {
+                    String added = id(text(modifier, "table"));
+                    if (tables.containsKey(added)) walk(tables.get(added), "glm", source, table, conditions,
+                            random(modifier), Set.of(added), result);
+                } else for (String key : List.of("item", "output", "result")) {
                     JsonElement value = modifier.get(key);
                     String item = value instanceof JsonObject obj ? text(obj, obj.has("id") ? "id" : "item") : text(modifier, key);
                     add(result, item, "glm", source, table, random(modifier), conditions);
@@ -109,7 +111,10 @@ final class KbObtain {
                 walk(obj, kind, source, table, conditions, random, seen, out);
                 if (type.equals("alternatives")) {
                     var prior = array(obj, "conditions");
-                    if (prior.isEmpty()) break; // an unconditional branch always wins; later ones never run
+                    // A branch with no conditions of its own always wins, unless it is itself a
+                    // composite that can fail (nested alternatives/sequence); later branches then never run.
+                    String childType = local(text(obj, "type"));
+                    if (prior.isEmpty() && !childType.equals("alternatives") && !childType.equals("sequence")) break;
                     conditions.add(prior.size() == 1 && prior.get(0) instanceof JsonObject c
                             ? negate(label(c)) : "前面分支未通過");
                     for (var condition : prior) if (condition instanceof JsonObject c) random |= random(c);

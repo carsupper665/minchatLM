@@ -67,6 +67,15 @@ public final class KbObtainToolTest {
         check(seeds.getAsJsonArray("obtain").asList().stream().map(el -> el.getAsJsonObject())
                 .anyMatch(row -> row.has("table") && row.get("table").getAsString().equals("minecraft:blocks/wheat")
                         && conditions(row).contains("作物未成熟")), "immature wheat gives seeds");
+
+        int emptyWithLoot = 0;
+        for (var info : idx.items().values()) {
+            JsonObject item = KbTools.getItem(info.id);
+            if (item.has("obtain") && !info.loot.isEmpty() && item.getAsJsonArray("obtain").isEmpty()) emptyWithLoot++;
+        }
+        check(emptyWithLoot == 0, emptyWithLoot + " items with drops have an empty obtain list");
+        check(diamond.has("obtain_more") && diamond.get("obtain_more").getAsString().contains("contains=\"minecraft:diamond\""),
+                "an overview that hides routes says how to search for the rest");
         System.out.println("KbObtainToolTest ok");
     }
 
