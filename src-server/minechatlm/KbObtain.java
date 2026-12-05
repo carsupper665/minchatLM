@@ -15,12 +15,19 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 final class KbObtain {
-    static final Pattern PATH = Pattern.compile("data/([^/]+)/(loot_tables?|loot_modifiers)/(.+)\\.json");
+    static final Pattern PATH = Pattern.compile("data/([^/]+)/(loot_tables?|loot_modifiers|neoforge/biome_modifier"
+            + "|(?:tags/)?worldgen/(?:biome|placed_feature)|worldgen/configured_feature)/(.+)\\.json");
     private static final JsonArray EMPTY = new JsonArray();
     private static final Set<String> NON_RESTRICTIVE = Set.of(
             "時運加成", "掠奪加成", "附魔加成", "爆炸衰減", "需在爆炸後存留");
+    private static final List<String> DECORATION_STEPS = List.of("raw_generation", "lakes", "local_modifications",
+            "underground_structures", "surface_structures", "strongholds", "underground_ores",
+            "underground_decoration", "fluid_springs", "vegetal_decoration", "top_layer_modification");
     private final Map<String, JsonObject> tables = new LinkedHashMap<>(), modifiers = new HashMap<>();
     private final Set<String> enabled = new LinkedHashSet<>();
+    private final Map<String, Map<String, JsonObject>> worldgen = new HashMap<>();
+    private final Map<String, List<JsonElement>> worldgenTags = new HashMap<>();
+    private final Set<String> replacedWorldgenTags = new LinkedHashSet<>();
 
     static final class Drop {
         final String kind, source, table;
@@ -40,7 +47,17 @@ final class KbObtain {
         var match = PATH.matcher(path);
         if (!match.matches()) return;
         String id = match.group(1) + ":" + match.group(3);
-        if (!match.group(2).equals("loot_modifiers")) tables.putIfAbsent(id, json);
+        String registry = match.group(2);
+        if (registry.startsWith("tags/")) {
+            String tag = registry.substring(5) + "/" + id;
+            // The index reads mods before built-ins and keeps the first resource on conflicts.
+            if (replacedWorldgenTags.contains(tag)) return;
+            var values = worldgenTags.computeIfAbsent(tag, k -> new ArrayList<>());
+            values.addAll(array(json, "values").asList());
+            if (text(json, "replace").equals("true")) replacedWorldgenTags.add(tag);
+        } else if (registry.contains("/")) {
+            worldgen.computeIfAbsent(registry, k -> new LinkedHashMap<>()).putIfAbsent(id, json);
+        } else if (!registry.equals("loot_modifiers")) tables.putIfAbsent(id, json);
         else if (id.equals("neoforge:global_loot_modifiers")) {
             if (text(json, "replace").equals("true")) enabled.clear();
             for (var entry : array(json, "entries")) if (entry.isJsonPrimitive()) enabled.add(id(entry.getAsString()));
@@ -75,7 +92,157 @@ final class KbObtain {
         tables.clear();
         modifiers.clear();
         enabled.clear();
+        addWorldgenDrops(result);
+        worldgen.clear();
+        worldgenTags.clear();
+        replacedWorldgenTags.clear();
         return result;
+    }
+
+    private void addWorldgenDrops(Map<String, List<Drop>> out) {
+        Map<String, Map<String, Set<String>>> byBiome = new LinkedHashMap<>();
+        worldgen.getOrDefault("worldgen/biome", Map.of()).forEach((biome, json) -> {
+            var steps = byBiome.computeIfAbsent(biome, k -> new LinkedHashMap<>());
+            var features = array(json, "features");
+            for (int i = 0; i < Math.min(features.size(), DECORATION_STEPS.size()); i++) {
+                steps.put(DECORATION_STEPS.get(i), resolveIds("worldgen/placed_feature", features.get(i)));
+            }
+        });
+        var modifiers = worldgen.getOrDefault("neoforge/biome_modifier", Map.of()).values();
+        for (String type : List.of("neoforge:add_features", "neoforge:remove_features")) {
+            boolean add = type.equals("neoforge:add_features");
+            for (var modifier : modifiers) {
+                if (!text(modifier, "type").equals(type)) continue;
+                var features = resolveIds("worldgen/placed_feature", modifier.get("features"));
+                var steps = elements(modifier.get(add ? "step" : "steps"));
+                boolean allSteps = !add && !modifier.has("steps");
+                for (String biome : resolveIds("worldgen/biome", modifier.get("biomes"))) {
+                    var byStep = byBiome.computeIfAbsent(biome, k -> new LinkedHashMap<>());
+                    for (String step : DECORATION_STEPS) {
+                        if (!allSteps && !steps.contains(new JsonPrimitive(step))) continue;
+                        var placed = byStep.computeIfAbsent(step, k -> new LinkedHashSet<>());
+                        if (add) placed.addAll(features);
+                        else placed.removeAll(features);
+                    }
+                }
+            }
+        }
+        Map<String, Set<String>> byFeature = new LinkedHashMap<>();
+        byBiome.forEach((biome, steps) -> steps.values().forEach(features -> features.forEach(feature ->
+                byFeature.computeIfAbsent(feature, k -> new LinkedHashSet<>()).add(biome))));
+        var overworld = resolveIds("worldgen/biome", new JsonPrimitive("#minecraft:is_overworld"));
+        var placed = worldgen.getOrDefault("worldgen/placed_feature", Map.of());
+        byFeature.forEach((source, biomes) -> {
+            JsonObject feature = placed.get(source);
+            if (feature == null) return;
+            boolean inOverworld = overworld.containsAll(biomes);
+            List<String> conditions = new ArrayList<>();
+            for (var entry : array(feature, "placement")) {
+                if (entry instanceof JsonObject placement && id(text(placement, "type")).equals("minecraft:height_range"))
+                    conditions.add(heightLabel(object(placement.get("height")), inOverworld));
+            }
+            conditions.add(biomes.size() <= 5 ? "生態域：" + String.join("、", biomes)
+                    : (inOverworld ? "主世界 " : "") + biomes.size() + " 個生態域");
+            Set<String> blocks = new LinkedHashSet<>();
+            collectBlocks(feature.get("feature"), true, blocks);
+            for (String block : blocks) add(out, block, "worldgen", source, "", true, conditions);
+        });
+    }
+
+    private Set<String> resolveIds(String registry, JsonElement value) {
+        Set<String> ids = new LinkedHashSet<>();
+        collectIds(registry, elements(value), new LinkedHashSet<>(), ids);
+        return ids;
+    }
+
+    private void collectIds(String registry, List<JsonElement> entries, Set<String> seen, Set<String> ids) {
+        for (var entry : entries) {
+            String ref = entry instanceof JsonPrimitive p && p.isString() ? p.getAsString() : text(object(entry), "id");
+            if (ref.startsWith("#")) {
+                String tag = registry + "/" + id(ref.substring(1));
+                if (seen.add(tag)) collectIds(registry, worldgenTags.getOrDefault(tag, List.of()), seen, ids);
+            } else if (!ref.isBlank()) ids.add(id(ref));
+        }
+    }
+
+    private void collectBlocks(JsonElement value, boolean followSelector, Set<String> blocks) {
+        JsonObject feature = resource("worldgen/configured_feature", value);
+        JsonObject config = object(feature.get("config"));
+        switch (id(text(feature, "type"))) {
+            case "minecraft:ore", "minecraft:scattered_ore" -> {
+                for (var target : array(config, "targets"))
+                    blocks.add(id(text(object(object(target).get("state")), "Name")));
+            }
+            case "minecraft:simple_block" -> {
+                JsonObject provider = object(config.get("to_place"));
+                if (id(text(provider, "type")).equals("minecraft:simple_state_provider"))
+                    blocks.add(id(text(object(provider.get("state")), "Name")));
+            }
+            case "minecraft:random_patch" -> {
+                if (followSelector) collectPlacedBlocks(config.get("feature"), blocks);
+            }
+            case "minecraft:random_selector" -> {
+                if (!followSelector) return;
+                for (var entry : array(config, "features")) {
+                    JsonObject choice = object(entry);
+                    if (!(choice.get("chance") instanceof JsonPrimitive chance) || !chance.isNumber()) continue;
+                    double probability = chance.getAsDouble();
+                    if (probability > 0) collectPlacedBlocks(choice.get("feature"), blocks);
+                    if (probability >= 1) return;
+                }
+                collectPlacedBlocks(config.get("default"), blocks);
+            }
+        }
+    }
+
+    private void collectPlacedBlocks(JsonElement value, Set<String> blocks) {
+        collectBlocks(resource("worldgen/placed_feature", value).get("feature"), false, blocks);
+    }
+
+    private JsonObject resource(String registry, JsonElement value) {
+        if (value instanceof JsonPrimitive p && p.isString())
+            return worldgen.getOrDefault(registry, Map.of()).getOrDefault(id(p.getAsString()), new JsonObject());
+        return object(value);
+    }
+
+    private static String heightLabel(JsonObject height, boolean overworld) {
+        String type = id(text(height, "type"));
+        if (type.isEmpty() || type.equals("minecraft:constant")) {
+            Integer y = anchorY(type.isEmpty() ? height : height.get("value"), overworld);
+            if (y != null) return "Y " + y;
+        }
+        if (type.equals("minecraft:uniform") || type.equals("minecraft:trapezoid")) {
+            Integer min = anchorY(height.get("min_inclusive"), overworld);
+            Integer max = anchorY(height.get("max_inclusive"), overworld);
+            if (min != null && max != null) {
+                // Diamond's relative range extends below the standard Overworld build height.
+                if (overworld) {
+                    min = Math.max(-64, min);
+                    max = Math.min(319, max);
+                }
+                if (min <= max) return "Y " + min + "～" + max;
+            }
+        }
+        return "高度規則：" + (type.isEmpty() ? "minecraft:height_range" : type);
+    }
+
+    private static Integer anchorY(JsonElement value, boolean overworld) {
+        JsonObject anchor = object(value);
+        try {
+            if (anchor.has("absolute")) return Integer.parseInt(text(anchor, "absolute"));
+            if (overworld && anchor.has("above_bottom")) return -64 + Integer.parseInt(text(anchor, "above_bottom"));
+            if (overworld && anchor.has("below_top")) return 319 - Integer.parseInt(text(anchor, "below_top"));
+        } catch (NumberFormatException ignored) {}
+        return null;
+    }
+
+    private static List<JsonElement> elements(JsonElement value) {
+        if (value == null) return List.of();
+        return value instanceof JsonArray a ? a.asList() : List.of(value);
+    }
+
+    private static JsonObject object(JsonElement value) {
+        return value instanceof JsonObject obj ? obj : new JsonObject();
     }
 
     private static void collectTargets(JsonObject obj, Set<String> targets) {
