@@ -152,12 +152,9 @@ public final class CliProviderTest {
         }
         conversation.close();
         require(CliResident.liveCount() == slots, "close after CLI exit left no resident slot");
-        try {
-            conversation.ask("第二問", null, List.of(), null);
-            throw new AssertionError("closed handle accepted a new ask");
-        } catch (IllegalStateException expected) {
-            // A closed handle may not launch another CLI process.
-        }
+        // A closed handle may not launch another CLI process; it reports a failure instead of throwing.
+        require(!conversation.ask("第二問", null, List.of(), null).ok(), "closed handle rejects a new ask");
+        require(CliResident.liveCount() == slots, "closed handle launched no resident slot");
     }
 
     private static CliResolver.Resolved resolve(Path executable) {

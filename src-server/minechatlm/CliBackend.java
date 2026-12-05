@@ -212,7 +212,7 @@ public final class CliBackend {
 
     public static Result compact(CliResolver.Resolved cli, String resumeSessionId, String extraSeed, java.util.UUID player) {
         if (cli == null || !cli.usable()) return missing();
-        return CliProvider.bind(cli, player).compact(resumeSessionId, SessionPrompt.systemPrompt(), extraSeed);
+        return CliProvider.bind(cli, player).compact(resumeSessionId, null, extraSeed);
     }
 
     static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId) {
@@ -220,7 +220,7 @@ public final class CliBackend {
     }
 
     static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId, String extraSeed) {
-        return compactFallback(cli, kind, resumeSessionId, extraSeed, null, SessionPrompt.systemPrompt());
+        return compactFallback(cli, kind, resumeSessionId, extraSeed, null, null);
     }
 
     static Result compactFallback(CliResolver.Resolved cli, String kind, String resumeSessionId,
@@ -234,7 +234,7 @@ public final class CliBackend {
                     "無法產生摘要以開新 session：" + sum.problem(),
                     resumeSessionId, 0, sum.json, kind, true);
         }
-        String seed = systemPrompt
+        String seed = (systemPrompt == null ? SessionPrompt.systemPrompt() : systemPrompt)
                 + "以下是先前對話的摘要，請延續這個上下文，不要再從頭自我介紹。\n\n"
                 + "【先前對話摘要】\n" + sum.text.trim();
         if (extraSeed != null && !extraSeed.isBlank()) {
