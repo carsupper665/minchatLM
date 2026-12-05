@@ -40,7 +40,15 @@ public final class ItemQuery {
     private ItemQuery() {}
 
     public static boolean isHowTo(String question) {
-        return ItemNames.isHowTo(question);
+        return ItemNames.isHowTo(question) || candidateId(question) != null;
+    }
+
+    /** Exact aliases with a default target, available before the name index is ready. */
+    static String candidateId(String question) {
+        return switch (ItemNames.fold(stripHowTo(question))) {
+            case "鐵", "鐵錠", "iron", "iron ingot" -> "minecraft:iron_ingot";
+            default -> null;
+        };
     }
 
     public static String stripHowTo(String question) {
@@ -59,6 +67,8 @@ public final class ItemQuery {
         if ((question == null || question.isBlank()) && (extra == null || extra.isBlank())) {
             return ItemStack.EMPTY;
         }
+        ItemStack candidate = fromId(candidateId(question));
+        if (!candidate.isEmpty()) return candidate;
         Snapshot snap = currentSnapshot();
         if (snap != null) {
             Item item = snap.index.resolve(question, extra, ItemQuery::fromIdOrNull);
