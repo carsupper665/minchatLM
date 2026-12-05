@@ -2,7 +2,7 @@
 
 - 級別：正常　建議 worker：codex `gpt-6.2-sol`（medium）　版本號：票內不改，主控合併驗收時統一升。
 
-前置票：fix-02a、fix-02b。
+前置票：fix-02a、fix-02b（都已合併）。fix-02a 的名額在 `SessionManager.java`，`AskService.closeSession` 是登出和 `/ai close` 共用的關閉路徑；pipeline 的 close 要接在這裡。fix-02d 也已合併：ask id 由 `AskService` 明確傳給 `CliProvider.ask`，pipeline 要照樣往下傳。
 
 ## 改動範圍
 

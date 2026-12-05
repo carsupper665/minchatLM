@@ -2,11 +2,17 @@
 
 - 級別：正常　建議 worker：codex `gpt-6.2-sol`（medium）　版本號：票內不改，主控合併驗收時統一升。
 
-前置票：fix-02c、fix-02d。
+前置票：fix-02c、fix-02d（都已合併）。
 
 ## 改動範圍
 
 切換 AskService 的派工，使每個獲准 session 能獨立前進；同玩家的提問保持順序。以 session 名額作為玩家並行上限，移除跨玩家的等待數和提示。
+
+## fix-02c 審查留下的注意事項（2026-12-05）
+- fix-02c 的 `PlayerPipeline` 目前只記 cancel token，命令順序其實靠全域單一 worker。這張要讓每個 pipeline 有自己的序列佇列。
+- `CliProvider.bind(resolved, player)` 用玩家 UUID 當 conversationId，`close()` 會 `CliResident.end(uuid)`。各 pipeline 自己跑之後，`/new` 後舊 pipeline 還在跑的那輪和新 pipeline 會共用同一個常駐 slot，舊 handle close 可能殺掉新的那輪。要嘛常駐 slot 以 handle 區分，要嘛等舊輪結束才開新的；有測試。
+- `isCompacting()` 和 `beginAsk()` 分兩次呼叫，現在靠 `AskService` 類別鎖才原子。拿掉或縮小類別鎖時，合成一個操作。
+- 外部直接 `synchronized(pipeline)`，而 `finishAsk` 在鎖內等 `ConversationStore` 寫檔。拿掉類別鎖時一併評估，可把鎖封進 `PlayerPipeline`。
 
 ## 驗收
 
