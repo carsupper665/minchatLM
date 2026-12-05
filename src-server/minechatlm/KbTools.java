@@ -298,22 +298,80 @@ public final class KbTools {
         KnowledgeIndex idx = KnowledgeBase.index();
         if (idx == null || id == null || id.isBlank()) return err("missing item id");
         KnowledgeIndex.ItemInfo info = idx.item(id);
-        if (info == null) return err("unknown item: " + id);
+        if (info == null) {
+            JsonObject error = err("unknown item: " + id);
+            return Tokens.estimate(GSON.toJson(error)) <= RESULT_TOKEN_CAP ? error : err("unknown item: " + trim(id, 160));
+        }
         JsonObject out = ok();
         out.add("item", itemObj(idx, info, 0, true));
         out.add("collisions", collisionArr(idx, info));
         out.add("recipes", recipeArr(idx, idx.recipesFor(id), 3));
         out.add("usages", recipeArr(idx, idx.usagesFor(id), 3));
-        cap(out, RESULT_TOKEN_CAP + 400);
         // obtain is an overview, not a complete list: the research skill digs further when needed.
         JsonArray all = obtainArr(idx, info);
-        JsonArray routes = KbObtain.select(all, 450);
+        int routeBudget = 450;
+        JsonArray routes = KbObtain.select(all, routeBudget);
+        if (Tokens.estimate(GSON.toJson(routes)) > routeBudget) {
+            JsonArray representatives = KbObtain.select(all, 0);
+            routes = new JsonArray();
+            for (var entry : representatives) {
+                var row = entry.getAsJsonObject();
+                JsonObject compact = new JsonObject();
+                for (String key : List.of("kind", "random", "sample"))
+                    if (row.has(key)) compact.add(key, row.get(key));
+                if (row.has("conditions")) {
+                    for (var condition : row.getAsJsonArray("conditions")) {
+                        if (!condition.getAsString().equals("推測")) continue;
+                        JsonArray notes = new JsonArray();
+                        notes.add(condition);
+                        compact.add("conditions", notes);
+                        break;
+                    }
+                }
+                routes.add(compact);
+            }
+            for (String key : List.of("source", "table")) {
+                for (int i = 0; i < routes.size(); i++) {
+                    var row = representatives.get(i).getAsJsonObject();
+                    if (!row.has(key)) continue;
+                    var compact = routes.get(i).getAsJsonObject();
+                    compact.add(key, row.get(key));
+                    if (Tokens.estimate(GSON.toJson(routes)) > routeBudget) compact.remove(key);
+                }
+            }
+            out.addProperty("truncated", true);
+        }
         out.add("obtain", routes);
         if (routes.asList().stream().anyMatch(route -> route.getAsJsonObject().has("table")))
             out.addProperty("obtain_hint", "精確機率請用 loot_chances(table=...)（僅伺服器模式，每次填一個表 ID）");
         long hidden = all.asList().stream().distinct().count() - routes.size();
         if (hidden > 0)
             out.addProperty("obtain_more", "還有 " + hidden + " 筆取得途徑沒列出；要找全部，用 list_files(glob, contains=\"" + info.id + "\") 搜尋資料檔");
+        if (Tokens.estimate(GSON.toJson(out)) <= RESULT_TOKEN_CAP) return out;
+
+        out.addProperty("truncated", true);
+        // The structured recipe fields carry the same information as the formatted summary.
+        for (String key : List.of("usages", "recipes")) {
+            JsonArray rows = out.getAsJsonArray(key);
+            for (int i = rows.size() - 1; i >= 0; i--) {
+                rows.get(i).getAsJsonObject().remove("formatted");
+                if (Tokens.estimate(GSON.toJson(out)) <= RESULT_TOKEN_CAP) return out;
+            }
+        }
+        for (String key : List.of("usages", "recipes", "collisions")) {
+            JsonArray rows = out.getAsJsonArray(key);
+            while (!rows.isEmpty()) {
+                rows.remove(rows.size() - 1);
+                if (Tokens.estimate(GSON.toJson(out)) <= RESULT_TOKEN_CAP) return out;
+            }
+        }
+        JsonObject compactItem = new JsonObject();
+        compactItem.addProperty("id", info.id);
+        out.add("item", compactItem);
+        if (Tokens.estimate(GSON.toJson(out)) > RESULT_TOKEN_CAP) {
+            compactItem.addProperty("id", trim(info.id, 160));
+            if (hidden > 0) out.addProperty("obtain_more", "還有 " + hidden + " 筆取得途徑沒列出");
+        }
         return out;
     }
 

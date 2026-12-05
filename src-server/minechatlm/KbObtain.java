@@ -72,15 +72,24 @@ final class KbObtain {
             if (modifier == null) continue;
             Set<String> targets = new LinkedHashSet<>();
             collectTargets(modifier, targets);
-            if (targets.isEmpty()) targets.add("");
             List<String> conditions = conditions(modifier);
-            boolean guessed = !text(modifier, "type").equals("neoforge:add_table");
-            if (guessed) conditions.add("推測");
+            Set<String> addedTables = new LinkedHashSet<>();
+            for (var entry : modifier.entrySet()) {
+                if (entry.getKey().equals("type") || !(entry.getValue() instanceof JsonPrimitive p) || !p.isString()) continue;
+                String added = id(p.getAsString());
+                if (!tables.containsKey(added)) continue;
+                // sophisticatedbackpacks:inject_loot names the receiving chest in `loot_table_to_inject_into`.
+                String key = entry.getKey().toLowerCase(java.util.Locale.ROOT);
+                if (key.contains("into") || key.contains("target")) targets.add(added);
+                else addedTables.add(added);
+            }
+            addedTables.removeAll(targets);
+            if (targets.isEmpty()) targets.add("");
+            if (addedTables.isEmpty()) conditions.add("推測");
             // One route per target table, so each `table` value can be passed to loot_chances as is.
             for (String table : targets) {
-                if (!guessed) {
-                    String added = id(text(modifier, "table"));
-                    if (tables.containsKey(added)) walk(tables.get(added), "glm", source, table, conditions,
+                if (!addedTables.isEmpty()) {
+                    for (String added : addedTables) walk(tables.get(added), "glm", source, table, conditions,
                             random(modifier), Set.of(added), result);
                 } else for (String key : List.of("item", "output", "result")) {
                     JsonElement value = modifier.get(key);
