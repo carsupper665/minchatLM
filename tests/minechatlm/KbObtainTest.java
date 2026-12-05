@@ -15,6 +15,7 @@ public final class KbObtainTest {
         classifyRandomDropsAndDescribeConditions();
         describeWhyEarlierAlternativesFailed();
         indexEnabledGlobalModifiers();
+        resolveGlobalModifierTableFields();
         preserveDifferentKindsInSortedOutput();
         System.out.println("KbObtainTest ok");
     }
@@ -163,6 +164,50 @@ public final class KbObtainTest {
         check(drop.conditions.stream().anyMatch(note -> note.contains("套用於 minecraft:entities/zombie")
                 && note.contains("或") && note.contains("套用於 minecraft:entities/husk")), "nested alternatives describe the actual targets");
         check(drops.get("test:guess").getFirst().conditions.contains("推測"), "custom output is marked as inferred");
+    }
+
+    private static void resolveGlobalModifierTableFields() {
+        var obtain = new KbObtain();
+        add(obtain, "data/neoforge/loot_modifiers/global_loot_modifiers", """
+                {"entries":["test:camel_case","test:snake_case"]}
+                """);
+        add(obtain, "data/test/loot_modifiers/camel_case", """
+                {"type":"test:custom","lootTable":"test:bonus","table":"test:missing","item":"test:fallback",
+                 "conditions":[{"condition":"neoforge:loot_table_id","loot_table_id":"minecraft:chests/simple_dungeon"}]}
+                """);
+        add(obtain, "data/test/loot_modifiers/snake_case", """
+                {"type":"test:custom","loot_table":"test:bonus","lootTable":"test:bonus",
+                 "conditions":[{"condition":"neoforge:loot_table_id","loot_table_id":"minecraft:chests/end_city_treasure"}]}
+                """);
+        add(obtain, "data/test/loot_table/bonus", """
+                {"pools":[{"entries":[{"type":"item","name":"test:reward"}]}]}
+                """);
+        var drops = obtain.drainDrops();
+        var targets = drops.get("test:reward").stream().filter(d -> d.kind.equals("glm")).map(d -> d.table).toList();
+        check(targets.equals(List.of("minecraft:chests/simple_dungeon", "minecraft:chests/end_city_treasure")),
+                "known table references with either spelling yield one route per target");
+        check(!drops.containsKey("test:fallback"), "resolved table references bypass the guessed item fallback");
+
+        // sophisticatedbackpacks:inject_loot: one field is the added table, the other the receiving chest.
+        obtain = new KbObtain();
+        add(obtain, "data/neoforge/loot_modifiers/global_loot_modifiers", """
+                {"entries":["sb:mansion"]}
+                """);
+        add(obtain, "data/sb/loot_modifiers/mansion", """
+                {"type":"sb:inject_loot","loot_table":"sb:inject/mansion",
+                 "loot_table_to_inject_into":"minecraft:chests/woodland_mansion"}
+                """);
+        add(obtain, "data/sb/loot_table/inject/mansion", """
+                {"pools":[{"entries":[{"type":"item","name":"sb:backpack"}]}]}
+                """);
+        add(obtain, "data/minecraft/loot_table/chests/woodland_mansion", """
+                {"pools":[{"entries":[{"type":"item","name":"minecraft:totem_of_undying"}]}]}
+                """);
+        drops = obtain.drainDrops();
+        check(drops.get("sb:backpack").stream().anyMatch(d -> d.kind.equals("glm")
+                && d.table.equals("minecraft:chests/woodland_mansion")), "a target-table field names the receiving chest");
+        check(drops.get("minecraft:totem_of_undying").stream().noneMatch(d -> d.kind.equals("glm")),
+                "the receiving chest is not treated as added loot");
     }
 
     private static void preserveDifferentKindsInSortedOutput() {
