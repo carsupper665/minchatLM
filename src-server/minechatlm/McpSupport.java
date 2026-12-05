@@ -210,6 +210,10 @@ public final class McpSupport {
 
     /** @param viaWsl grok runs inside WSL: Linux python and /mnt/... paths (endpoint falls back to the snapshot). */
     public static com.google.gson.JsonArray acpServers(Path work, boolean viaWsl) {
+        return acpServers(work, viaWsl, "");
+    }
+
+    static com.google.gson.JsonArray acpServers(Path work, boolean viaWsl, String mcpKey) {
         com.google.gson.JsonArray arr = new com.google.gson.JsonArray();
         try {
             Path script = extractScript(work);
@@ -230,6 +234,7 @@ public final class McpSupport {
                     {"MINE_CHAT_LM_KB_ENDPOINT", KbGateway.url()},
                     {"MINE_CHAT_LM_KB_TOKEN", KbGateway.token() == null ? "" : KbGateway.token()},
                     {"MINE_CHAT_LM_KB_DIR", WslSupport.toCliPath(snap, viaWsl)},
+                    {"MINE_CHAT_LM_ASK_ID", mcpKey.isEmpty() ? "" : "slot:" + mcpKey},
             };
             for (String[] e : kv) {
                 com.google.gson.JsonObject o = new com.google.gson.JsonObject();

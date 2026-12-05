@@ -123,10 +123,10 @@ public final class StructureService {
             o.addProperty("state", state.name());
             return o;
         }
-        ActiveAsk.Info ask = ActiveAsk.current();
         JsonObject identity = new JsonObject();
         String header = askHeader == null ? "" : askHeader.trim();
-        identity.addProperty("ask_header", header.isEmpty() ? "missing" : ask != null && header.equals(ask.id()) ? "match" : "mismatch");
+        ActiveAsk.Info ask = ActiveAsk.find(header);
+        identity.addProperty("ask_header", header.isEmpty() ? "missing" : ask != null ? "match" : "mismatch");
         identity.addProperty("active_ask", ask != null);
         long budgetMs = Math.max(1000, Math.min(20000, cfg.structureSearchBudgetMs));
         Future<JsonObject> f;

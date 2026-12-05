@@ -46,6 +46,8 @@ public final class CliResident {
         final CliResolver.Resolved cli;
         final String signature;
         final ReentrantLock turn = new ReentrantLock();
+        volatile String boundMcpKey;
+        volatile String askId;
         volatile AcpClient acp;
         volatile CodexAppServer codex;
         volatile String sessionId = "";
@@ -68,6 +70,12 @@ public final class CliResident {
             this.signature = signature;
         }
 
+        // Each ACP session or Codex process receives its own key.
+        String bindMcpKey() {
+            boundMcpKey = UUID.randomUUID().toString();
+            return boundMcpKey;
+        }
+
         boolean alive() {
             AcpClient a = acp;
             CodexAppServer c = codex;
@@ -85,6 +93,14 @@ public final class CliResident {
     private static final Map<UUID, Slot> SLOTS = new ConcurrentHashMap<>();
     private static final AtomicBoolean REAPER = new AtomicBoolean(false);
     private CliResident() {}
+
+    static String askIdForKey(String key) {
+        for (Slot slot : SLOTS.values()) {
+            String id = slot.askId;
+            if (id != null && key.equals(slot.boundMcpKey) && !slot.ended) return id;
+        }
+        return null;
+    }
 
     private static final ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<Boolean>> PROBES = new ConcurrentHashMap<>();
 
@@ -202,12 +218,12 @@ public final class CliResident {
     public static CliBackend.Result ask(UUID player, CliResolver.Resolved cli, String kind,
                                         String prompt, List<Pictures.Saved> images,
                                         StreamEvents.Progress progress, String resumeId) {
-        return ask(player, cli, kind, prompt, images, progress, resumeId, () -> false);
+        return ask(player, cli, kind, prompt, images, progress, resumeId, "", () -> false);
     }
 
     static CliBackend.Result ask(UUID player, CliResolver.Resolved cli, String kind,
                                  String prompt, List<Pictures.Saved> images, StreamEvents.Progress progress,
-                                 String resumeId, BooleanSupplier closed) {
+                                 String resumeId, String askId, BooleanSupplier closed) {
         if (player == null) return fail("沒有玩家身分，無法使用常駐 CLI。");
         Slot slot = acquire(player, cli, kind, closed);
         if (slot == null) return fail("這段對話已結束（/new、清空或離線）。");
@@ -219,6 +235,8 @@ public final class CliResident {
             if (!slot.alive()) open(slot, progress);
             if (slot.ended) return fail("這段對話已結束（/new、清空或離線）。");
             if (!ensureSession(slot, resumeId, progress)) return fail(RESUME_MISS);
+            // Session setup and history replay run before the position becomes visible.
+            slot.askId = askId.isEmpty() ? null : askId;
             return prompt(slot, prompt, images, progress);
         } catch (SoftFail sf) {
             return fail(sf.getMessage()); // the process is fine; keep it (and its context)
@@ -231,6 +249,7 @@ public final class CliResident {
                     ? "這段對話已結束（/new、清空或離線），CLI 已停止。"
                     : CliBackend.sanitizeError(e.getMessage()));
         } finally {
+            slot.askId = null;
             slot.busy = false;
             slot.lastUsed = System.currentTimeMillis();
             slot.turn.unlock();
@@ -260,12 +279,18 @@ public final class CliResident {
     }
 
     /** Same WSL handling as the spawn path: {@code wsl.exe [-d distro] -e bash -lc 'cd <work> && exec …'}. */
-    static List<String> launchCommand(String kind, CliResolver.Resolved cli, Path work) {
-        List<String> a = argv(kind, cli);
+    private static List<String> launchCommand(Slot slot, Path work) {
+        CliResolver.Resolved cli = slot.cli;
+        String mcpKey = "codex".equals(slot.kind) ? slot.bindMcpKey() : "";
+        List<String> a = argv(slot.kind, cli, mcpKey);
         return cli != null && cli.viaWsl ? WslSupport.wrapForWsl(AiConfig.get(), a, work) : a;
     }
 
     static List<String> argv(String kind, CliResolver.Resolved cli) {
+        return argv(kind, cli, "");
+    }
+
+    private static List<String> argv(String kind, CliResolver.Resolved cli, String mcpKey) {
         List<String> argv = new ArrayList<>();
         String executable = cli == null ? "" : cli.invoke;
         if ("codex".equals(kind)) {
@@ -275,7 +300,7 @@ public final class CliResident {
             if (m != null && !m.isBlank()) codexConfig(argv, "model", new com.google.gson.JsonPrimitive(m.trim()).toString());
             String e = AiConfig.get().reasoningEffort;
             if (e != null && !e.isBlank()) codexConfig(argv, "model_reasoning_effort", new com.google.gson.JsonPrimitive(e.trim()).toString());
-            addCodexMcpOptions(argv, cli != null && cli.viaWsl);
+            addCodexMcpOptions(argv, cli != null && cli.viaWsl, mcpKey);
             return argv;
         }
         argv.add(executable);
@@ -292,8 +317,8 @@ public final class CliResident {
         return argv;
     }
 
-    private static void addCodexMcpOptions(List<String> argv, boolean viaWsl) {
-        JsonArray servers = McpSupport.acpServers(AiConfig.get().workDir(), viaWsl);
+    private static void addCodexMcpOptions(List<String> argv, boolean viaWsl, String mcpKey) {
+        JsonArray servers = McpSupport.acpServers(AiConfig.get().workDir(), viaWsl, mcpKey);
         if (servers.isEmpty()) return;
         JsonObject server = servers.get(0).getAsJsonObject();
         String prefix = "mcp_servers." + McpSupport.SERVER_NAME + ".";
@@ -402,7 +427,8 @@ public final class CliResident {
         Path work = AiConfig.get().workDir();
         Files.createDirectories(work);
         try { McpSupport.writeProjectConfig(work); } catch (Exception ignored) {}
-        ProcessBuilder pb = new ProcessBuilder(launchCommand(slot.kind, slot.cli, work));
+        ProcessBuilder pb = new ProcessBuilder(launchCommand(slot, work));
+        pb.environment().remove("MINE_CHAT_LM_ASK_ID"); // A resident spans multiple asks.
         if (!slot.cli.viaWsl) pb.directory(work.toFile()); // wsl.exe: wrapForWsl does `cd <linux work>`
         pb.redirectError(ProcessBuilder.Redirect.PIPE);
         WslSupport.enrichPath(pb, slot.cli.path, AiConfig.get());
@@ -443,10 +469,10 @@ public final class CliResident {
         MineChatLm.LOGGER.info("[mine-chat-lm] resident CLI up kind={} player={} image={}", slot.kind, slot.player, slot.imageOk);
     }
 
-    static JsonObject sessionParams(Path work, boolean viaWsl) {
+    private static JsonObject sessionParams(Path work, boolean viaWsl, String mcpKey) {
         JsonObject sess = new JsonObject();
         sess.addProperty("cwd", WslSupport.toCliPath(work, viaWsl));
-        sess.add("mcpServers", McpSupport.acpServers(work, viaWsl));
+        sess.add("mcpServers", McpSupport.acpServers(work, viaWsl, mcpKey));
         JsonObject meta = new JsonObject();
         meta.addProperty("yoloMode", true);
         sess.add("_meta", meta);
@@ -464,7 +490,7 @@ public final class CliResident {
         Path work = AiConfig.get().workDir();
         if (resumeId == null || resumeId.isBlank()) {
             if (slot.fresh && !slot.sessionId.isBlank()) return true;
-            JsonObject created = acp.request("session/new", sessionParams(work, slot.cli.viaWsl), 30_000);
+            JsonObject created = acp.request("session/new", sessionParams(work, slot.cli.viaWsl, slot.bindMcpKey()), 30_000);
             slot.sessionId = created.has("sessionId") ? created.get("sessionId").getAsString() : "";
             slot.fresh = true;
             MineChatLm.LOGGER.info("[mine-chat-lm] resident session/new {} player={}", slot.sessionId, slot.player);
@@ -474,7 +500,7 @@ public final class CliResident {
         // Restart / reaped / died: reload the player's saved session. Replayed history arrives as
         // session/update while no prompt is running; handleNotice drops it (2.6.3).
         if (progress != null) progress.stage("正在載入先前的對話…");
-        JsonObject sess = sessionParams(work, slot.cli.viaWsl);
+        JsonObject sess = sessionParams(work, slot.cli.viaWsl, slot.bindMcpKey());
         sess.addProperty("sessionId", resumeId);
         try {
             acp.request("session/load", sess, 60_000);
@@ -485,7 +511,7 @@ public final class CliResident {
         } catch (AcpClient.RpcException | java.util.concurrent.TimeoutException e) {
             // A long history can make load slow; never kill the process for it (2.6.3 review E).
             MineChatLm.LOGGER.info("[mine-chat-lm] session/load {} failed ({}), opening a new one", resumeId, e.getMessage());
-            JsonObject created = acp.request("session/new", sessionParams(work, slot.cli.viaWsl), 30_000);
+            JsonObject created = acp.request("session/new", sessionParams(work, slot.cli.viaWsl, slot.bindMcpKey()), 30_000);
             slot.sessionId = created.has("sessionId") ? created.get("sessionId").getAsString() : "";
             slot.fresh = true;
             return false;

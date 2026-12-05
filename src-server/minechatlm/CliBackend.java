@@ -227,7 +227,7 @@ public final class CliBackend {
                                   String extraSeed, java.util.UUID player, String systemPrompt) {
         String sumPrompt = "請用繁體中文寫一份精簡的會話摘要，涵蓋先前對話的關鍵結論、玩家偏好與未完成事項。"
                 + "只要摘要正文，不要開場白、不要再回答舊問題。";
-        Result sum = invoke(cli, kind, sumPrompt, resumeSessionId, List.of(), false, null, player);
+        Result sum = invoke(cli, kind, sumPrompt, resumeSessionId, List.of(), false, null, player, "");
         if (!sum.ok()) {
             return new Result(sum.missing, sum.timedOut, sum.exitCode == 0 ? 1 : sum.exitCode,
                     sum.stdout, sum.stderr,
@@ -240,7 +240,7 @@ public final class CliBackend {
         if (extraSeed != null && !extraSeed.isBlank()) {
             seed += "\n【仍相關的知識庫片段】\n" + extraSeed.trim();
         }
-        Result fresh = invoke(cli, kind, seed, null, List.of(), false, null, player);
+        Result fresh = invoke(cli, kind, seed, null, List.of(), false, null, player, "");
         if (!fresh.ok()) {
             return new Result(fresh.missing, fresh.timedOut, fresh.exitCode == 0 ? 1 : fresh.exitCode,
                     fresh.stdout, fresh.stderr,
@@ -256,7 +256,7 @@ public final class CliBackend {
 
     static Result invoke(CliResolver.Resolved cli, String kind, String prompt,
                          String resumeSessionId, List<Pictures.Saved> images, boolean compact,
-                         StreamEvents.Progress progress, java.util.UUID player) {
+                         StreamEvents.Progress progress, java.util.UUID player, String askId) {
         AiConfig cfg = AiConfig.get();
         Path work = cfg.workDir();
         Path tmp = null;
@@ -295,7 +295,7 @@ public final class CliBackend {
                     images == null ? 0 : images.size(),
                     cli.viaWsl);
             return exec(cli, argv, work, resumeSessionId, kind,
-                    compact ? null : progress);
+                    compact ? null : progress, askId);
         } catch (Exception e) {
             return new Result(true, false, -1, "", "無法啟動：" + e.getMessage(), "", null, 0, false, kind, false);
         } finally {
@@ -491,7 +491,7 @@ public final class CliBackend {
 
     private static Result exec(CliResolver.Resolved cli, List<String> argv, Path work,
                                String resumeSessionId, String kind,
-                               StreamEvents.Progress progress) {
+                               StreamEvents.Progress progress, String askId) {
         Process process = null;
         try {
             Files.createDirectories(work);
@@ -508,14 +508,14 @@ public final class CliBackend {
             }
             WslSupport.enrichPath(builder, cli.path, AiConfig.get());
             if ("grok".equals(kind)) addGrokEnvironment(builder, cli.viaWsl);
-            // 2.6.1: lets mine-chat-lm-kb-mcp tag tool calls with the in-flight ask (if the CLI passes env down).
-            String askId = ActiveAsk.currentId();
             if (!askId.isEmpty()) {
                 builder.environment().put("MINE_CHAT_LM_ASK_ID", askId);
                 if (cli.viaWsl) {
                     String wslenv = builder.environment().getOrDefault("WSLENV", "");
                     if (!wslenv.contains("MINE_CHAT_LM_ASK_ID")) builder.environment().put("WSLENV", (wslenv.isBlank() ? "" : wslenv + ":") + "MINE_CHAT_LM_ASK_ID/u");
                 }
+            } else {
+                builder.environment().remove("MINE_CHAT_LM_ASK_ID");
             }
             builder.redirectInput(ProcessBuilder.Redirect.PIPE);
             process = builder.start();
@@ -714,7 +714,7 @@ public final class CliBackend {
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
         TIMEOUT_OVERRIDE.set(15);
         try {
-            Result ver = exec(cli, java.util.List.of(cli.invoke, "--version"), AiConfig.get().workDir(), null, kind, null);
+            Result ver = exec(cli, java.util.List.of(cli.invoke, "--version"), AiConfig.get().workDir(), null, kind, null, "");
             String version = firstLine(ver.stdout.isBlank() ? ver.stderr : ver.stdout);
             if (version.isBlank()) version = firstLine(ver.text);
             boolean ran = !ver.missing && !ver.timedOut;
@@ -726,9 +726,9 @@ public final class CliBackend {
             }
             Result st = null;
             if ("claude".equals(kind)) {
-                st = exec(cli, java.util.List.of(cli.invoke, "auth", "status"), AiConfig.get().workDir(), null, kind, null);
+                st = exec(cli, java.util.List.of(cli.invoke, "auth", "status"), AiConfig.get().workDir(), null, kind, null, "");
             } else if ("codex".equals(kind)) {
-                st = exec(cli, java.util.List.of(cli.invoke, "login", "status"), AiConfig.get().workDir(), null, kind, null);
+                st = exec(cli, java.util.List.of(cli.invoke, "login", "status"), AiConfig.get().workDir(), null, kind, null, "");
             } else if ("grok".equals(kind)) {
                 // 1.0.92 has no documented non-interactive "auth status"; report version only.
                 login = "未直接查詢（Grok 沒有已核對的非互動 status 指令）";

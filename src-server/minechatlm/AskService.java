@@ -160,6 +160,7 @@ public final class AskService {
             return;
         }
         final GameContext ctx;
+        final ActiveAsk.Info active;
         boolean prepared = false;
         try {
             synchronized (SessionStore.class) {
@@ -187,6 +188,7 @@ public final class AskService {
             }
             saveLater();
             ctx = player.capture();
+            active = ActiveAsk.capture(id, player.name(), ctx);
             prepared = true;
         } finally {
             if (!prepared) endBusy(id, epoch);
@@ -212,7 +214,7 @@ public final class AskService {
             worker().execute(() -> {
             try {
                 String[] out = new String[] {"", ""}; // answer, thinking
-                ActiveAsk.Info active = ActiveAsk.begin(id, player.name(), ctx);
+                ActiveAsk.begin(active);
                 String answer;
                 try {
                     List<Pictures.Saved> all = new ArrayList<>(imgsFinal);
@@ -228,7 +230,7 @@ public final class AskService {
                             all.add(one);
                         }
                     }
-                    answer = run(q, ctx, player, all, req, out, recipeCtx);
+                    answer = run(q, ctx, player, all, req, out, recipeCtx, active == null ? "" : active.id());
                 } finally {
                     ActiveAsk.end(active);
                 }
@@ -466,7 +468,7 @@ public final class AskService {
     }
 
     private static String run(String question, GameContext ctx, AiPeer peer, List<Pictures.Saved> images,
-                                int requestId, String[] out, String recipeContext) {
+                                int requestId, String[] out, String recipeContext, String askId) {
         UUID playerId = peer.uuid();
         waitForKb(20000);
         AiConfig cfg = AiConfig.get();
@@ -493,7 +495,7 @@ public final class AskService {
         StringBuilder thinkingBuf = new StringBuilder();
         ProgressBatcher progress = new ProgressBatcher(peer, requestId, thinkingBuf);
         try {
-            return runWith(question, ctx, peer, images, requestId, out, recipeContext, cfg, session, cli, kind, progress, thinkingBuf);
+            return runWith(question, ctx, peer, images, requestId, out, recipeContext, cfg, session, cli, kind, progress, thinkingBuf, askId);
         } finally {
             progress.close();
         }
@@ -574,7 +576,7 @@ public final class AskService {
     private static String runWith(String question, GameContext ctx, AiPeer peer, List<Pictures.Saved> images,
                                   int requestId, String[] out, String recipeContext, AiConfig cfg,
                                   PlayerSession session, CliResolver.Resolved cli, String kind,
-                                  StreamEvents.Progress progress, StringBuilder thinkingBuf) {
+                                  StreamEvents.Progress progress, StringBuilder thinkingBuf, String askId) {
         UUID playerId = peer.uuid();
 
         boolean compactBefore = false;
@@ -594,7 +596,7 @@ public final class AskService {
 
         String resume = first ? null : session.grokSessionId;
         CliProvider conversation = CliProvider.bind(cli, playerId);
-        CliBackend.Result result = conversation.ask(built.prompt, resume, built.attachImages, progress);
+        CliBackend.Result result = conversation.ask(built.prompt, resume, built.attachImages, progress, askId);
         boolean resumeFail = false;
         if (!result.ok() && resume != null && CliBackend.isResumeMiss(result)) {
             resumeFail = true;
@@ -606,7 +608,7 @@ public final class AskService {
             first = true;
             built = SessionPrompt.build(question, ctx, new KnowledgeIndex.RetrieveResult(), recipeContext,
                     playerId, images, session, true, seedMemo, rw, toolFacts);
-            result = conversation.ask(built.prompt, null, built.attachImages, progress);
+            result = conversation.ask(built.prompt, null, built.attachImages, progress, askId);
         }
         if (out != null) {
             out[0] = result.text == null ? "" : result.text;

@@ -226,9 +226,10 @@ if [ "$PURE" = 1 ]; then
     -sourcepath "$ROOT/src-server:$ROOT/src-shared:$ROOT/src-client" "$ROOT/tests/minechatlm/CliProviderTest.java" \
     "$ROOT/tests/minechatlm/ResearchSkillTest.java" \
     "$ROOT/tests/minechatlm/KbObtainToolTest.java" \
+    "$ROOT/tests/minechatlm/AskLocationTest.java" \
     "$ROOT/tests/minechatlm/KbToolsTest.java" "$ROOT/tests/minechatlm/LootChancesTest.java" "$ROOT/tests/minechatlm/locate/StructureLogicTest.java" \
     "$ROOT/tests/minechatlm/SessionStoreTest.java"
-  for c in minechatlm.CliProviderTest minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
+  for c in minechatlm.AskLocationTest minechatlm.CliProviderTest minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" "$c"
   done
@@ -302,6 +303,7 @@ run minechatlm.client.recipe.UnifiedRecipeBookTest
 run minechatlm.client.AdvisorScreenThinkTest
 # 問題重現測試：T-01 / T-02 / T-06 修正後納入必跑。
 run minechatlm.AskQuotaReproTest
+run minechatlm.AskLocationTest
 run minechatlm.KbGatewayTest
 run minechatlm.TokenizePunctuationReproTest
 run minechatlm.CliExecTimeoutTest

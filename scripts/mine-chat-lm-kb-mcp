@@ -153,7 +153,7 @@ TOOLS = [
     {"name": "locate_biome", "description": "Find the nearest matching biome (id, Chinese/English name, or #tag), like /locate biome.",
      "inputSchema": {"type": "object", "properties": {"biome": {"type": "string"}, "y": {"type": "string"}, "radius": {"type": "integer"}, "x": {"type": "integer"}, "z": {"type": "integer"}, "dimension": {"type": "string"}}, "required": ["biome"]}},
     {"name": "world_info", "description": "Get biome, surface height, and climate values (temperature, humidity, continentalness, erosion, weirdness, depth) at (x, z, y?).",
-     "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}, "z": {"type": "integer"}, "y": {"type": "string"}, "dimension": {"type": "string"}}, "required": ["x", "z"]}},
+     "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}, "z": {"type": "integer"}, "y": {"type": "string"}, "dimension": {"type": "string"}}}},
     {"name": "slime_chunks", "description": "Check if a chunk is a slime chunk and list nearest slime chunks in the Overworld (seed is never exposed).",
      "inputSchema": {"type": "object", "properties": {"x": {"type": "integer"}, "z": {"type": "integer"}, "count": {"type": "integer"}}}},
     {"name": "world_spawn", "description": "Get the stored Overworld spawn on the server or an estimated spawn from the local seed.",

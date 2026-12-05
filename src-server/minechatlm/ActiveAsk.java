@@ -1,38 +1,38 @@
 package minechatlm;
 
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * 2.6.1: who the knowledge tools are answering for (DESIGN §4.4).
- * AskService runs every CLI turn on ONE worker thread, so at most one ask is in flight per JVM and its
- * context is unambiguous even if the CLI does not pass environment variables down to MCP servers.
- * The id is also exported to the CLI as MINE_CHAT_LM_ASK_ID; mine-chat-lm-kb-mcp forwards it as
- * X-Mine-Chat-LM-Ask so the gateway can tell a matching header from a missing or stale one.
- */
+/** Immutable position snapshots of the asks currently running. */
 public final class ActiveAsk {
     public record Info(String id, UUID player, String name, String dimension, int x, int y, int z, long startedMs) {}
 
-    private static volatile Info current;
+    private static final ConcurrentHashMap<String, Info> ACTIVE = new ConcurrentHashMap<>();
 
     private ActiveAsk() {}
 
-    public static Info begin(UUID player, String name, GameContext ctx) {
-        Info i = new Info(UUID.randomUUID().toString(), player, name,
-                ctx == null ? "" : ctx.dimension,
-                ctx == null ? 0 : ctx.pos.getX(), ctx == null ? 0 : ctx.pos.getY(), ctx == null ? 0 : ctx.pos.getZ(),
+    static Info capture(UUID player, String name, GameContext ctx) {
+        if (ctx == null || ctx.dimension.isBlank()) return null;
+        return new Info(UUID.randomUUID().toString(), player, name,
+                ctx.dimension, ctx.pos.getX(), ctx.pos.getY(), ctx.pos.getZ(),
                 System.currentTimeMillis());
-        current = i;
-        return i;
     }
 
-    public static void end(Info i) {
-        if (i != null && current == i) current = null;
+    static void begin(Info ask) {
+        if (ask != null) ACTIVE.put(ask.id(), ask);
     }
 
-    public static Info current() { return current; }
+    static void end(Info ask) {
+        if (ask != null) ACTIVE.remove(ask.id(), ask);
+    }
 
-    public static String currentId() {
-        Info i = current;
-        return i == null ? "" : i.id();
+    public static Info find(String header) {
+        if (header == null || header.isBlank()) return null;
+        String id = header.startsWith("slot:") ? CliResident.askIdForKey(header.substring(5)) : header;
+        return findById(id);
+    }
+
+    static Info findById(String id) {
+        return id == null ? null : ACTIVE.get(id);
     }
 }
