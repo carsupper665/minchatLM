@@ -105,6 +105,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-server/minechatlm/KbFacts.java" \
     "$ROOT/src-server/minechatlm/KbObtain.java" \
     "$ROOT/tests/minechatlm/KbObtainTest.java" \
+    "$ROOT/tests/minechatlm/KbWorldgenTest.java" \
     "$ROOT/src-server/minechatlm/TradeSnapshot.java" \
     "$ROOT/tests/minechatlm/TradeSnapshotTest.java" \
     "$ROOT/src-server/minechatlm/KbLookup.java" \
@@ -168,6 +169,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.KbLookupTest \
     minechatlm.KnowledgeIndexTest \
     minechatlm.KbObtainTest \
+    minechatlm.KbWorldgenTest \
     minechatlm.UsageTutorialsTest \
     minechatlm.TradeSnapshotTest \
     minechatlm.VanillaKnowledgeTest \
@@ -283,6 +285,7 @@ run minechatlm.KbObtainToolTest
 run minechatlm.LootChancesTest
 run minechatlm.KnowledgeIndexTest
 run minechatlm.KbObtainTest
+run minechatlm.KbWorldgenTest
 run minechatlm.UsageTutorialsTest
 run minechatlm.TradeSnapshotTest
 run minechatlm.StreamEventsTest
