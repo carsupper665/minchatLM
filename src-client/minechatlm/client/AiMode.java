@@ -14,8 +14,8 @@ import net.neoforged.neoforge.network.PacketDistributor;
  *  1. No negotiated mine_chat_lm:c2s play channel (server without the mod; NeoForge drops
  *     optional channels the other side lacks instead of disconnecting) → LOCAL at once.
  *  2. Channel present → send REFRESH and wait up to {@link #PROBE_MS} for STATUS.
- *     STATUS with serverAi=false (server disabled AI, or this player is not allowed) or an
- *     ERROR → LOCAL; any other STATUS (including pre-2.6 servers without the field) → SERVER;
+ *     STATUS with an explicit access denial → UNAVAILABLE; other serverAi=false or an
+ *     ERROR → LOCAL; any positive STATUS (including pre-2.6 servers) → SERVER;
  *     no answer before the deadline → LOCAL.
  * Singleplayer / LAN host: always the integrated server (same machine, cheats-off safe).
  */
@@ -28,6 +28,7 @@ public final class AiMode {
     private static volatile String reason = "";
     private static volatile long probeDeadline;
     private static volatile long probeStartedMs;
+    private static volatile boolean accessDenied;
 
     private AiMode() {}
 
@@ -40,7 +41,7 @@ public final class AiMode {
             case LOCAL -> "本地";
             case SERVER -> "伺服器";
             case PROBING -> "偵測中…";
-            case UNAVAILABLE -> "無 AI";
+            case UNAVAILABLE -> accessDenied ? "沒有權限" : "無 AI";
             default -> "未連線";
         };
     }
@@ -115,24 +116,58 @@ public final class AiMode {
         }
     }
 
-    /** STATUS from the network while probing. */
+    /** STATUS from the server, including unsolicited permission updates. */
     static void onProbeStatus(String json) {
-        if (state != State.PROBING) return;
-        boolean provided = true;
-        String why = "";
-        try {
-            JsonObject o = JsonParser.parseString(json).getAsJsonObject();
-            if (o.has("serverAi") && !o.get("serverAi").getAsBoolean()) {
-                provided = false;
-                why = o.has("serverAiReason") ? o.get("serverAiReason").getAsString() : "";
+        State current = state;
+        String preference = ClientDisplay.aiMode();
+        if (current == State.OFF || "local".equals(preference)) return;
+        ServerStatus status = ServerStatus.parse(json);
+        State next = status.nextState(current, preference);
+        switch (next) {
+            case UNAVAILABLE -> {
+                if (!status.denied() || (current == next && accessDenied)) return;
+                LocalBrain.stop();
+                ClientState.resetForNewSource();
+                if (!status.reason().isBlank()) ClientState.add("system", status.reason());
+                set(State.UNAVAILABLE, status.reason(), true);
             }
-        } catch (Exception ignored) {}
-        long ms = System.currentTimeMillis() - probeStartedMs;
-        if (provided) {
-            set(State.SERVER, "伺服器提供 AI（" + ms + " ms 內回應）");
-            sendRefresh(); // history arrived before the STATUS we were waiting for
-        } else {
-            goLocal("伺服器未提供 AI：" + why);
+            case SERVER -> {
+                if (current == next) return;
+                LocalBrain.stop();
+                ClientState.resetForNewSource();
+                long ms = System.currentTimeMillis() - probeStartedMs;
+                set(State.SERVER, current == State.PROBING ? "伺服器提供 AI（" + ms + " ms 內回應）" : "伺服器提供 AI");
+                sendRefresh(); // Load server history after switching sources.
+            }
+            case LOCAL -> {
+                if (current != next) goLocal("伺服器未提供 AI：" + status.reason());
+            }
+            default -> {}
+        }
+    }
+
+    record ServerStatus(boolean provided, String code, String reason) {
+        static ServerStatus parse(String json) {
+            boolean provided = true;
+            String code = "", reason = "";
+            try {
+                JsonObject o = JsonParser.parseString(json).getAsJsonObject();
+                provided = !o.has("serverAi") || o.get("serverAi").getAsBoolean();
+                if (o.has("serverAiReasonCode")) code = o.get("serverAiReasonCode").getAsString();
+                if (o.has("serverAiReason")) reason = o.get("serverAiReason").getAsString();
+            } catch (Exception ignored) {}
+            return new ServerStatus(provided, code, reason);
+        }
+
+        boolean denied() { return !provided && "not_allowed".equals(code); }
+
+        State nextState(State current, String preference) {
+            if (current == State.OFF || "local".equals(preference)) return current;
+            if (denied()) return State.UNAVAILABLE;
+            if (current == State.PROBING) return provided ? State.SERVER : State.LOCAL;
+            if (provided && "allowed".equals(code)) return State.SERVER;
+            if (!provided && "disabled".equals(code) && "auto".equals(preference)) return State.LOCAL;
+            return current;
         }
     }
 
@@ -164,6 +199,11 @@ public final class AiMode {
     }
 
     private static void set(State s, String why) {
+        set(s, why, false);
+    }
+
+    private static void set(State s, String why, boolean denied) {
+        accessDenied = denied;
         state = s;
         reason = why == null ? "" : why;
         MineChatLmClient.LOGGER.info("[mine-chat-lm-client] AI mode -> {} ({})", s, reason);
