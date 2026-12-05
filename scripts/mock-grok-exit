@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+
+session = ""
+loaded = False
+cancelled = False
+storm_id = None
+
+def send(**fields):
+    print(json.dumps(dict(jsonrpc="2.0", **fields)), flush=True)
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg.get("method")
+    mid = msg.get("id")
+    params = msg.get("params", {})
+    if method == "initialize":
+        send(id=mid, result={})
+    elif method == "session/new":
+        session = "mock-" + str(os.getpid())
+        Path(session).write_text("new session")
+        send(id=mid, result={"sessionId": session})
+    elif method == "session/load":
+        session = params["sessionId"]
+        loaded = Path(session).read_text() == "self-exit"
+        send(id=mid, result={})
+    elif method == "session/prompt":
+        prompt = params["prompt"][0]["text"]
+        if prompt == "retry-storm":
+            storm_id = mid
+            send(method="session/update", params={"sessionId": session, "update": {
+                "sessionUpdate": "retry_state", "attempt": 4, "max_retries": 5}})
+            continue
+        Path(session).write_text(prompt)
+        answer = str(os.getpid())
+        if prompt == "follow-up":
+            answer += " loaded" if loaded else " continued"
+        send(method="session/update", params={"sessionId": session, "update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"text": answer}}})
+        send(id=mid, result={"stopReason": "end_turn"})
+        if prompt == "late-retry":
+            send(method="session/update", params={"sessionId": session, "update": {
+                "sessionUpdate": "retry_state", "attempt": 4}})
+            send(id=999, method="mock/ack", params={})
+        elif prompt == "self-exit":
+            print("early diagnostic", file=sys.stderr)
+            for i in range(3000):
+                print("filler diagnostic " * 6, file=sys.stderr)
+            print("Authorization: Bearer q7J4s2", file=sys.stderr)
+            print("worker ended unexpectedly", file=sys.stderr, flush=True)
+            sys.exit(37)
+    elif method == "session/cancel":
+        if storm_id is not None:
+            send(id=storm_id, result={"stopReason": "cancelled"})
+            storm_id = None
+            continue
+        cancelled = True
+        open("cancel-received", "w").close()
+    elif mid == 999:
+        open("reader-ack", "w").close()
+        if cancelled:
+            sys.exit(38)

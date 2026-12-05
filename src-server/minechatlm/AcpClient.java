@@ -8,7 +8,10 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -18,6 +21,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import java.util.regex.Pattern;
 
 /**
  * Newline-delimited JSON-RPC 2.0 over a CLI's stdio (Grok {@code agent stdio}, other ACP agents).
@@ -35,6 +39,12 @@ import java.util.function.Consumer;
  * </ul>
  */
 public final class AcpClient implements AutoCloseable {
+    private static final int STDERR_TAIL_LINES = 5;
+    private static final Pattern SENSITIVE_STDERR = Pattern.compile(
+            "(?i)authorization|bearer|password|passwd|secret|credential|cookie|token|"
+                    + "api[ _-]?key|mcp[ _-]?key|prompt|xai-|sk-|gh[pousr]_|github_pat_|://|"
+                    + "[a-z0-9_+/=-]{32,}|\\p{Cntrl}");
+
     public static final class RpcException extends Exception {
         public final int code;
         /** grok puts the real cause in {@code error.data} (e.g. "API error (status 400 …)"). */
@@ -59,6 +69,11 @@ public final class AcpClient implements AutoCloseable {
     private final Map<String, CompletableFuture<JsonObject>> pending = new ConcurrentHashMap<>();
     private final BlockingQueue<byte[]> outbox = new LinkedBlockingQueue<>();
     private final AtomicBoolean closed = new AtomicBoolean(false);
+    private final AtomicBoolean exitLogged = new AtomicBoolean(false);
+    private final ArrayDeque<String> stderrTail = new ArrayDeque<>(STDERR_TAIL_LINES);
+    private final CompletableFuture<Void> stderrDrained = new CompletableFuture<>();
+    private final CompletableFuture<Long> uptimeSeconds;
+    private volatile String promptKey = "";
     /** Agent→client requests we answered (for tests / logs). */
     public final AtomicInteger agentRequests = new AtomicInteger();
 
@@ -66,6 +81,8 @@ public final class AcpClient implements AutoCloseable {
         this.process = process;
         this.onNotification = onNotification == null ? n -> {} : onNotification;
         this.stdin = process.getOutputStream();
+        long started = System.nanoTime();
+        uptimeSeconds = process.onExit().thenApply(p -> TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started));
         daemon(this::readLoop, "mine-chat-lm-acp-out");
         daemon(this::drainErr, "mine-chat-lm-acp-err");
         daemon(this::writeLoop, "mine-chat-lm-acp-in");
@@ -129,8 +146,14 @@ public final class AcpClient implements AutoCloseable {
             pending.remove(key, fut);
             throw new IllegalStateException("CLI 行程已結束。");
         }
+        if ("session/prompt".equals(method)) promptKey = key;
         enqueue(msg);
         return new Pending(key, method, fut);
+    }
+
+    /** The stdout reader removes the request before dispatching any later notifications. */
+    boolean hasPendingPrompt() {
+        return pending.containsKey(promptKey);
     }
 
     private static JsonObject unwrap(JsonObject env) throws RpcException {
@@ -284,23 +307,48 @@ public final class AcpClient implements AutoCloseable {
         try (BufferedReader r = new BufferedReader(new InputStreamReader(process.getErrorStream(), StandardCharsets.UTF_8))) {
             String line;
             while ((line = r.readLine()) != null) {
-                if (!line.isBlank()) MineChatLm.LOGGER.debug("[mine-chat-lm] cli stderr: {}",
-                        line.length() > 240 ? line.substring(0, 240) : line);
+                if (line.isBlank()) continue;
+                String safeLine = SENSITIVE_STDERR.matcher(line).find() ? "[redacted]"
+                        : line.substring(0, Math.min(240, line.length()));
+                synchronized (stderrTail) {
+                    if (stderrTail.size() == STDERR_TAIL_LINES) stderrTail.removeFirst();
+                    stderrTail.addLast(safeLine);
+                }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        } finally {
+            stderrDrained.complete(null);
+        }
+    }
+
+    boolean logExitIfDead(UUID player) {
+        if (process.isAlive()) return false;
+        if (exitLogged.compareAndSet(false, true)) {
+            int code = process.exitValue();
+            // A descendant can inherit stderr and delay EOF past the exit of the CLI.
+            uptimeSeconds.thenAcceptBothAsync(stderrDrained.completeOnTimeout(null, 1, TimeUnit.SECONDS), (seconds, unused) -> {
+                List<String> tail;
+                synchronized (stderrTail) { tail = List.copyOf(stderrTail); }
+                MineChatLm.LOGGER.info("[mine-chat-lm] resident CLI died player={} exitCode={} uptimeSeconds={} stderrTail={}",
+                        player, code, seconds, tail);
+            });
+        }
+        return true;
     }
 
     /** Never blocks: kill first (unblocks a stuck pipe write), then tidy up in the background. */
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) return;
-        try { process.destroyForcibly(); } catch (Exception ignored) {}
+        boolean kill = process.isAlive();
+        if (kill) try { process.destroyForcibly(); } catch (Exception ignored) {}
         failAll("CLI 行程已關閉。");
         outbox.clear();
         daemon(() -> {
             try { stdin.close(); } catch (Exception ignored) {}
             try { process.getInputStream().close(); } catch (Exception ignored) {}
-            try { process.getErrorStream().close(); } catch (Exception ignored) {}
+            // Let stderr drain through EOF if the CLI already exited on its own.
+            if (kill) try { process.getErrorStream().close(); } catch (Exception ignored) {}
         }, "mine-chat-lm-acp-close");
     }
 }
