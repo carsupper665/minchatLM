@@ -68,9 +68,9 @@ final class StatusView {
         int imgs = i(o, "imagesToday");
         y = line(g, bodyX, bodyW, y, "今日圖片：" + imgs + (imgCap > 0 ? " / " + imgCap + "（剩 " + i(o, "imagesRemaining") + "）" : "（無上限）")
                 + "　單張上限 " + (i(o, "maxImageBytes") / 1024) + " KB", UiFonts.Style.REGULAR, UiTheme.TEXT);
-        y = line(g, bodyX, bodyW, y, "佇列：" + i(o, "queue")
-                + (o.has("fallback") && o.get("fallback").getAsBoolean() ? "　最近一次走本地知識庫" : ""),
-                UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
+        if (o.has("fallback") && o.get("fallback").getAsBoolean()) {
+            y = line(g, bodyX, bodyW, y, "最近一次走本地知識庫", UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);
+        }
         String note = s(o, "lastCompactNote");
         if (!note.isBlank()) {
             y = line(g, bodyX, bodyW, y, "最近 compact：" + note, UiFonts.Style.REGULAR, UiTheme.TEXT_DIM);

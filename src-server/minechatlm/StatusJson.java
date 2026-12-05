@@ -65,7 +65,6 @@ public final class StatusJson {
         o.addProperty("imagesRemaining", cfg.imagesPerDay > 0 ? Math.max(0, cfg.imagesPerDay - s.imagesToday) : -1);
         o.addProperty("maxImageBytes", cfg.maxImageBytes);
         o.addProperty("maxImagesPerAsk", cfg.maxImagesPerAsk);
-        o.addProperty("queue", AskService.queueSize());
         o.addProperty("fallback", s.lastUsedLocalFallback);
         CliResolver.Resolved cli = CliResolver.cached(cfg); // 2.6.3: never spawns on the main thread
         o.addProperty("cliPending", cli == null && CliResolver.pending(cfg));
