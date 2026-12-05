@@ -4,6 +4,7 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -12,6 +13,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
+import minechatlm.net.AiC2S;
 import minechatlm.net.AiS2C;
 
 /**
@@ -32,6 +34,7 @@ public final class AskQuotaReproTest {
         final String name;
         final List<AiS2C> sent = new CopyOnWriteArrayList<>();
         Consumer<AiS2C> onSend = payload -> {};
+        boolean local = true;
 
         FakePeer(UUID id, String name) {
             this.id = id;
@@ -47,7 +50,7 @@ public final class AskQuotaReproTest {
         @Override public boolean allowed() { return true; }
         @Override public String denyMessage() { return ""; }
         @Override public boolean canEdit() { return false; }
-        @Override public boolean local() { return true; }
+        @Override public boolean local() { return local; }
         @Override public boolean integrated() { return true; }
         @Override public void runMain(Runnable task) { task.run(); }
         @Override public GameContext capture() { return new GameContext(); }
@@ -56,15 +59,19 @@ public final class AskQuotaReproTest {
     public static void main(String[] args) throws Exception {
         Path tmp = Files.createTempDirectory("mine-chat-lm-ask-quota");
         AiConfig.loadAt(tmp);
+        AiConfig.get().backend = "local";
         AiConfig.get().cliPath = Files.createFile(tmp.resolve("fake-cli")).toString();
         SessionStore.load();
         ConversationStore.resetCache();
 
         byte[] png = tinyPng();
         try {
+            testChunkedImages(png, true);
+            testChunkedImages(png, false);
+            testShutdownDiscardsChunkedImages(png);
             testCompactRejectionPreservesQuota(tmp, png);
             AskService.shutdown();
-            testQuotaRejectionsReleaseBusy(tmp, png);
+            testQuotaRejectionsReleaseBusy(png);
             testRawImagePngExtensionRecorded(tmp, png);
             testShutdownReleasesDiscardedCompact();
         } finally {
@@ -76,6 +83,113 @@ public final class AskQuotaReproTest {
             System.exit(1);
         }
         System.out.println("AskQuotaReproTest ok");
+    }
+
+    static void testChunkedImages(byte[] png, boolean local) throws Exception {
+        FakePeer peer = new FakePeer(UUID.randomUUID(), local ? "LocalImages" : "ServerImages");
+        peer.local = local;
+        int req = 401;
+        byte[] second = tinyPng(0xff123456);
+        AiDispatch.handle(peer, AiC2S.chunk(req, 1, 0, 1, "image/png", second));
+        AiDispatch.handle(peer, AiC2S.chunk(req, 0, 1, 2, "image/jpeg", Arrays.copyOfRange(png, 2, png.length)));
+        AiDispatch.handle(peer, AiC2S.ask(req, "缺第一張的首段", 2));
+        assertMissing(peer, req, 1);
+        peer.sent.clear();
+        AiDispatch.handle(peer, AiC2S.chunk(req, 0, 1, 2, "image/jpeg", Arrays.copyOfRange(png, 2, png.length)));
+        AiDispatch.handle(peer, AiC2S.chunk(req, 0, 0, 2, "image/jpeg", Arrays.copyOf(png, 2)));
+        AiDispatch.handle(peer, AiC2S.ask(req, "缺剛才應清除的第二張", 2));
+        assertMissing(peer, req, 2);
+
+        peer.sent.clear();
+        AiDispatch.handle(peer, AiC2S.chunk(req, 1, 0, 1, "image/png", second));
+        AiDispatch.handle(peer, AiC2S.chunk(req, 0, 1, 2, "image/jpeg", Arrays.copyOfRange(png, 2, png.length)));
+        AiDispatch.handle(peer, AiC2S.chunk(req, 0, 0, 2, "image/jpeg", Arrays.copyOf(png, 2)));
+        AiDispatch.handle(peer, AiC2S.chunk(req, 0, 0, 2, "image/jpeg", new byte[] {0, 0}));
+        Thread caller = Thread.currentThread();
+        CountDownLatch processing = new CountDownLatch(1);
+        peer.onSend = payload -> {
+            if (payload.kind == AiS2C.PROGRESS && payload.requestId == req
+                    && payload.text.contains("正在處理圖片") && Thread.currentThread() != caller) {
+                processing.countDown();
+            }
+        };
+        var joins = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        AskService.RawImage.joinObserver = parts -> joins.add(parts + (Thread.currentThread() == caller ? "@caller" : "@worker"));
+        CountDownLatch unblock = blockWorker();
+        try {
+            AiDispatch.handle(peer, AiC2S.ask(req, "看兩張圖", 2));
+            List<String> names = ConversationStore.get(peer.id).get(0).images;
+            eq("依圖槽順序記錄 MIME 與檔名", 2, names.size());
+            Path dir = AiConfig.get().workDir().resolve("uploads").resolve(peer.id.toString());
+            Path firstFile = dir.resolve(names.get(0));
+            Path secondFile = dir.resolve(names.get(1));
+            ok("跨段 PNG 檔頭優先於宣告的 JPEG", names.get(0).matches("r401-i0-[0-9]+\\.png"));
+            ok("第二張圖的檔名沿用圖槽編號", names.get(1).matches("r401-i1-[0-9]+\\.png"));
+            ok("worker 排隊期間尚未存檔", !Files.exists(firstFile) && !Files.exists(secondFile));
+            AiDispatch.handle(peer, AiC2S.chunk(req, 0, 0, 1, "image/png", second));
+            AiDispatch.handle(peer, AiC2S.ask(req, "第二張已移交", 2));
+            assertMissing(peer, req, 2);
+            unblock.countDown();
+            ok("在背景執行緒處理圖片", processing.await(5, TimeUnit.SECONDS));
+            assertSavedBytes(firstFile, png);
+            assertSavedBytes(secondFile, second);
+            eq("分段原樣交給 worker 才合併", List.of("2@worker", "1@worker"), List.copyOf(joins));
+        } finally {
+            AskService.RawImage.joinObserver = null;
+            unblock.countDown();
+            AskService.shutdown();
+        }
+    }
+
+    static void testShutdownDiscardsChunkedImages(byte[] png) throws Exception {
+        FakePeer peer = new FakePeer(UUID.randomUUID(), "DiscardedImages");
+        int req = 402;
+        CountDownLatch unblock = blockWorker();
+        try {
+            AiDispatch.handle(peer, AiC2S.chunk(req, 0, 0, 1, "image/png", png));
+            AiDispatch.handle(peer, AiC2S.ask(req, "關服前排入佇列", 1));
+            eq("關服前有一筆圖片提問排隊", 1, AskService.queueSize());
+            AskService.shutdown();
+            eq("關服後佇列清空", 0, AskService.queueSize());
+            ok("關服丟棄的圖片未存檔",
+                    !Files.exists(AiConfig.get().workDir().resolve("uploads").resolve(peer.id.toString())));
+            AiDispatch.handle(peer, AiC2S.ask(req, "關服後重送", 1));
+            assertMissing(peer, req, 1);
+        } finally {
+            unblock.countDown();
+            AskService.shutdown();
+        }
+    }
+
+    private static void assertMissing(FakePeer peer, int req, int imageNumber) {
+        ok("缺圖錯誤回傳原請求 ID 與圖槽", peer.sent.stream().anyMatch(
+                p -> p.kind == AiS2C.ERROR && p.requestId == req
+                        && p.text.contains("圖片尚未傳完（第 " + imageNumber + " 張）")));
+    }
+
+    private static CountDownLatch blockWorker() throws Exception {
+        AskService.start();
+        CountDownLatch unblock = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
+        worker().execute(() -> {
+            started.countDown();
+            try {
+                unblock.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        if (!started.await(5, TimeUnit.SECONDS)) throw new AssertionError("等待 worker 逾時");
+        return unblock;
+    }
+
+    private static void assertSavedBytes(Path file, byte[] expected) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline && (!Files.exists(file) || Files.size(file) < expected.length)) {
+            Thread.sleep(10);
+        }
+        ok("以分段原序儲存 " + file.getFileName(), Files.exists(file)
+                && Arrays.equals(expected, Files.readAllBytes(file)));
     }
 
     static void testCompactRejectionPreservesQuota(Path tmp, byte[] png) throws Exception {
@@ -136,7 +250,7 @@ public final class AskQuotaReproTest {
         eq("重試只增加一次圖片數", 2, session.imagesToday);
     }
 
-    static void testQuotaRejectionsReleaseBusy(Path tmp, byte[] png) throws Exception {
+    static void testQuotaRejectionsReleaseBusy(byte[] png) throws Exception {
         AiConfig cfg = AiConfig.get();
         cfg.imagesPerDay = 2;
         cfg.maxImagesPerAsk = 3;
@@ -151,14 +265,18 @@ public final class AskQuotaReproTest {
         session.imagesToday = 2;
         session.asksToday = 1;
 
-        AskService.RawImage raw = new AskService.RawImage(png, "image/png", tmp.resolve("img1"));
-        AskService.ask(peer, "幫我看這張圖", List.of(), List.of(raw), 101, false, "");
+        AiDispatch.handle(peer, AiC2S.chunk(101, 0, 0, 1, "image/png", png));
+        AiDispatch.handle(peer, AiC2S.ask(101, "幫我看這張圖", 1));
 
         boolean gotQuotaErr = peer.sent.stream().anyMatch(
-                p -> p.kind == AiS2C.ERROR && p.text.contains("今天的圖片次數已用完（2 / 2）"));
+                p -> p.kind == AiS2C.ERROR && p.requestId == 101 && p.text.contains("今天的圖片次數已用完（2 / 2）"));
         ok("REV-01 rawList 應觸發 imagesPerDay 上限拒絕", gotQuotaErr);
         eq("REV-01 被拒絕後 imagesToday 不應遞增", 2, session.imagesToday);
         eq("REV-01 被拒絕後 asksToday 不應遞增", 1, session.asksToday);
+        peer.sent.clear();
+        AiDispatch.handle(peer, AiC2S.ask(101, "重試", 1));
+        ok("配額拒收後原請求的分段已清除", peer.sent.stream().anyMatch(
+                p -> p.kind == AiS2C.ERROR && p.requestId == 101 && p.text.contains("圖片尚未傳完")));
         assertCanCompactAfterRejection(peer, session, "圖片上限");
 
         FakePeer capped = new FakePeer(UUID.randomUUID(), "DailyCapTester");
@@ -188,12 +306,16 @@ public final class AskQuotaReproTest {
 
     private static void awaitWorkerBarrier() throws Exception {
         // The barrier runs after compact's finally has released the hold.
-        var workerField = AskService.class.getDeclaredField("WORKER");
-        workerField.setAccessible(true);
-        var worker = (ExecutorService) workerField.get(null);
+        var worker = worker();
         ok("壓縮工作已送進 worker", worker != null);
         if (worker == null) return;
         worker.submit(() -> {}).get(10, TimeUnit.SECONDS);
+    }
+
+    private static ExecutorService worker() throws ReflectiveOperationException {
+        var workerField = AskService.class.getDeclaredField("WORKER");
+        workerField.setAccessible(true);
+        return (ExecutorService) workerField.get(null);
     }
 
     static void testRawImagePngExtensionRecorded(Path tmp, byte[] png) {
@@ -246,7 +368,12 @@ public final class AskQuotaReproTest {
     }
 
     static byte[] tinyPng() throws Exception {
+        return tinyPng(0);
+    }
+
+    private static byte[] tinyPng(int pixel) throws Exception {
         BufferedImage img = new BufferedImage(8, 8, BufferedImage.TYPE_INT_ARGB);
+        img.setRGB(0, 0, pixel);
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         ImageIO.write(img, "png", bos);
         return bos.toByteArray();

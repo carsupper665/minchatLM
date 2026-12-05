@@ -99,13 +99,57 @@ public final class AskService {
         ask(ServerPeer.of(player), question, images, requestId, vanillaChat, recipeContext);
     }
 
-    /** Image bytes as received; compressed on the AI worker, never on a game main thread (2.6.3). */
+    /** Image bytes as received, joined and compressed on the AI worker. */
     public static final class RawImage {
-        public final byte[] data;
+        private final byte[][] parts;
         public final String mime;
         public final Path destNoExt;
+
         public RawImage(byte[] data, String mime, Path destNoExt) {
-            this.data = data; this.mime = mime; this.destNoExt = destNoExt;
+            this(new byte[][] {data}, mime, destNoExt);
+        }
+
+        RawImage(ImageInbox.ReceivedImage image, Path destNoExt) {
+            this(image.parts(), image.mime(), destNoExt);
+        }
+
+        private RawImage(byte[][] parts, String mime, Path destNoExt) {
+            this.parts = parts;
+            this.mime = mime;
+            this.destNoExt = destNoExt;
+        }
+
+        /** Test hook: sees the part count of every join, on the thread doing it. */
+        static volatile java.util.function.IntConsumer joinObserver;
+
+        private byte[] join() {
+            var observer = joinObserver;
+            if (observer != null) observer.accept(parts.length);
+            if (parts.length == 1) return parts[0];
+            int size = 0;
+            for (byte[] part : parts) size += part.length;
+            byte[] data = new byte[size];
+            int offset = 0;
+            for (byte[] part : parts) {
+                System.arraycopy(part, 0, data, offset, part.length);
+                offset += part.length;
+            }
+            return data;
+        }
+
+        private String sniffMime() {
+            // History needs the filename before the worker runs. Only copy a split header.
+            byte[] first = parts[0];
+            if (parts.length == 1 || first.length >= 12) return ImageFit.sniff(first);
+            byte[] header = new byte[12];
+            int offset = 0;
+            for (byte[] part : parts) {
+                int length = Math.min(part.length, header.length - offset);
+                System.arraycopy(part, 0, header, offset, length);
+                offset += length;
+                if (offset == header.length) return ImageFit.sniff(header);
+            }
+            return null;
         }
     }
 
@@ -222,7 +266,7 @@ public final class AskService {
                         pushProgress(player, req, "stage", "正在處理圖片…");
                         for (RawImage r : rawList) {
                             long t0 = System.nanoTime();
-                            Pictures.Saved one = Pictures.compressAndSave(r.data, r.mime, r.destNoExt);
+                            Pictures.Saved one = Pictures.compressAndSave(r.join(), r.mime, r.destNoExt);
                             MineChatLm.LOGGER.info("[mine-chat-lm] saved image {} ({} bytes, {}x{}, {}) in {} ms on {}",
                                     one.path, one.bytes, one.width, one.height, one.mime,
                                     (System.nanoTime() - t0) / 1_000_000, Thread.currentThread().getName());
@@ -259,7 +303,7 @@ public final class AskService {
 
     /** Extension matches {@link Pictures#compressAndSave} (magic bytes, mime as fallback). */
     private static String rawImageFileName(RawImage r) {
-        String mime = ImageFit.sniff(r.data);
+        String mime = r.sniffMime();
         if (mime == null || mime.isBlank()) mime = r.mime;
         String name = r.destNoExt.getFileName().toString();
         return name + "." + ImageFit.ext(mime);

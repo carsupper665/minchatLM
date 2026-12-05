@@ -1,48 +1,39 @@
 package minechatlm;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import minechatlm.net.ImageFit;
 
 /** Assembles chunked image uploads per (player, requestId). */
 public final class ImageInbox {
-    public static final class Assembly {
-        public final int total;
-        public final String mime;
-        public final byte[][] parts;
-        public final long started = System.currentTimeMillis();
-        public int got;
-        public Assembly(int total, String mime) {
+    record ReceivedImage(byte[][] parts, String mime) {}
+
+    private static final class Assembly {
+        final int total;
+        final String mime;
+        final byte[][] parts;
+        final long started = System.currentTimeMillis();
+        int got;
+
+        Assembly(int total, String mime) {
             this.total = total;
             this.mime = mime == null ? "image/jpeg" : mime;
             this.parts = new byte[total][];
         }
-        public synchronized boolean add(int index, byte[] data) {
-            if (index < 0 || index >= total) return false;
+        boolean add(int index, byte[] data) {
+            if (index < 0 || index >= total || data == null) return false;
             if (parts[index] == null) {
                 parts[index] = data;
                 got++;
             }
-            return complete();
-        }
-        public boolean complete() { return got == total; }
-        public byte[] concat() {
-            int n = 0;
-            for (byte[] p : parts) {
-                if (p == null) throw new IllegalStateException("incomplete");
-                n += p.length;
-            }
-            byte[] all = new byte[n];
-            int o = 0;
-            for (byte[] p : parts) {
-                System.arraycopy(p, 0, all, o, p.length);
-                o += p.length;
-            }
-            return all;
+            return got == total;
         }
     }
 
-    private static final Map<String, Assembly> MAP = new ConcurrentHashMap<>();
+    private static final Map<String, Assembly> MAP = new HashMap<>();
 
     private ImageInbox() {}
 
@@ -50,9 +41,10 @@ public final class ImageInbox {
         return player + ":" + requestId + ":" + imageSlot;
     }
 
-    public static Assembly put(UUID player, int requestId, int imageSlot, int index, int total, String mime, byte[] data) {
+    /** Takes ownership of the packet's bytes. Returns true when the slot is complete. */
+    public static synchronized boolean put(UUID player, int requestId, int imageSlot, int index, int total, String mime, byte[] data) {
         if (total < 1 || total > 256) throw new IllegalArgumentException("bad chunk total");
-        if (data != null && data.length > minechatlm.net.AiC2S.MAX_CHUNK) {
+        if (data != null && data.length > ImageFit.MAX_CHUNK) {
             throw new IllegalArgumentException("chunk too large");
         }
         String k = key(player, requestId, imageSlot);
@@ -67,20 +59,32 @@ public final class ImageInbox {
             if (old == null || old.total != total) return new Assembly(total, mime);
             return old;
         });
-        a.add(index, data);
-        return a;
+        return a.add(index, data);
     }
 
-    public static Assembly get(UUID player, int requestId, int imageSlot) {
-        return MAP.get(key(player, requestId, imageSlot));
+    /** Transfers complete images in slot order and clears the whole request even if a slot is missing. */
+    static synchronized List<ReceivedImage> take(UUID player, int requestId, int imageCount) {
+        List<ReceivedImage> images = new ArrayList<>();
+        try {
+            for (int slot = 0; slot < imageCount; slot++) {
+                Assembly a = MAP.remove(key(player, requestId, slot));
+                if (a == null || a.got != a.total) {
+                    throw new IllegalArgumentException("圖片尚未傳完（第 " + (slot + 1) + " 張）。");
+                }
+                images.add(new ReceivedImage(a.parts, a.mime));
+            }
+            return images;
+        } finally {
+            clear(player, requestId);
+        }
     }
 
-    public static void clear(UUID player, int requestId) {
+    public static synchronized void clear(UUID player, int requestId) {
         String prefix = player + ":" + requestId + ":";
         MAP.keySet().removeIf(k -> k.startsWith(prefix));
     }
 
-    public static void evictOld() {
+    public static synchronized void evictOld() {
         long cut = System.currentTimeMillis() - 120_000;
         MAP.entrySet().removeIf(e -> e.getValue().started < cut);
     }
