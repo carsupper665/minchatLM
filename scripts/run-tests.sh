@@ -230,12 +230,13 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/ResearchSkillTest.java" \
     "$ROOT/tests/minechatlm/KbObtainToolTest.java" \
     "$ROOT/tests/minechatlm/AskLocationTest.java" \
+    "$ROOT/tests/minechatlm/AskParallelTest.java" \
     "$ROOT/tests/minechatlm/AskSessionAdmissionTest.java" \
     "$ROOT/tests/minechatlm/NativeCompactTest.java" \
     "$ROOT/tests/minechatlm/PlayerPipelineTest.java" \
     "$ROOT/tests/minechatlm/KbToolsTest.java" "$ROOT/tests/minechatlm/LootChancesTest.java" "$ROOT/tests/minechatlm/locate/StructureLogicTest.java" \
     "$ROOT/tests/minechatlm/SessionStoreTest.java"
-  for c in minechatlm.NativeCompactTest minechatlm.PlayerPipelineTest minechatlm.AskSessionAdmissionTest minechatlm.AskLocationTest minechatlm.CliProviderTest minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
+  for c in minechatlm.NativeCompactTest minechatlm.PlayerPipelineTest minechatlm.AskSessionAdmissionTest minechatlm.AskLocationTest minechatlm.AskParallelTest minechatlm.CliProviderTest minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" "$c"
   done
@@ -314,6 +315,7 @@ run minechatlm.client.AdvisorScreenThinkTest
 # 問題重現測試：T-01 / T-02 / T-06 修正後納入必跑。
 run minechatlm.AskQuotaReproTest
 run minechatlm.AskLocationTest
+run minechatlm.AskParallelTest
 run minechatlm.KbGatewayTest
 run minechatlm.TokenizePunctuationReproTest
 run minechatlm.CliExecTimeoutTest

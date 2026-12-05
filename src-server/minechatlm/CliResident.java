@@ -218,14 +218,14 @@ public final class CliResident {
     public static CliBackend.Result ask(UUID player, CliResolver.Resolved cli, String kind,
                                         String prompt, List<Pictures.Saved> images,
                                         StreamEvents.Progress progress, String resumeId) {
-        return ask(player, cli, kind, prompt, images, progress, resumeId, "", () -> false);
+        return ask(player, player, cli, kind, prompt, images, progress, resumeId, "", () -> false);
     }
 
-    static CliBackend.Result ask(UUID player, CliResolver.Resolved cli, String kind,
+    static CliBackend.Result ask(UUID conversationId, UUID player, CliResolver.Resolved cli, String kind,
                                  String prompt, List<Pictures.Saved> images, StreamEvents.Progress progress,
                                  String resumeId, String askId, BooleanSupplier closed) {
-        if (player == null) return fail("沒有玩家身分，無法使用常駐 CLI。");
-        Slot slot = acquire(player, cli, kind, closed);
+        if (conversationId == null) return fail("沒有玩家身分，無法使用常駐 CLI。");
+        Slot slot = acquire(conversationId, player, cli, kind, closed);
         if (slot == null) return fail("這段對話已結束（/new、清空或離線）。");
         slot.turn.lock();
         try {
@@ -243,7 +243,7 @@ public final class CliResident {
         } catch (Exception e) {
             MineChatLm.LOGGER.warn("[mine-chat-lm] resident ask failed: {}", e.toString());
             boolean endedByPlayer = slot.ended;
-            SLOTS.remove(player, slot);
+            SLOTS.remove(conversationId, slot);
             slot.kill();
             return fail(endedByPlayer && !(e instanceof java.util.concurrent.TimeoutException)
                     ? "這段對話已結束（/new、清空或離線），CLI 已停止。"
@@ -256,14 +256,14 @@ public final class CliResident {
         }
     }
 
-    private static Slot acquire(UUID player, CliResolver.Resolved cli, String kind, BooleanSupplier closed) {
+    private static Slot acquire(UUID conversationId, UUID player, CliResolver.Resolved cli, String kind, BooleanSupplier closed) {
         startReaper();
         String sig = String.join("\u0001", argv(kind, cli));
         // A handle can close during backend selection, before its slot is published.
-        Slot slot = SLOTS.compute(player, (u, old) -> {
+        Slot slot = SLOTS.compute(conversationId, (key, old) -> {
             if (closed.getAsBoolean()) return old;
             return old != null && !old.ended && old.kind.equals(kind) && old.signature.equals(sig)
-                    ? old : replace(old, u, kind, cli, sig);
+                    ? old : replace(old, player, kind, cli, sig);
         });
         return closed.getAsBoolean() ? null : slot;
     }
@@ -343,17 +343,17 @@ public final class CliResident {
      * session/load the player's saved session ({@code resumeId}) first, then compact (review F).
      */
     public static CliBackend.Result compact(UUID player, CliResolver.Resolved cli, String kind, String resumeId) {
-        return compact(player, cli, kind, resumeId, () -> false);
+        return compact(player, player, cli, kind, resumeId, () -> false);
     }
 
-    static CliBackend.Result compact(UUID player, CliResolver.Resolved cli, String kind, String resumeId,
+    static CliBackend.Result compact(UUID conversationId, UUID player, CliResolver.Resolved cli, String kind, String resumeId,
                                      BooleanSupplier closed) {
-        if (player == null) return fail("沒有玩家身分，無法 compact。");
-        Slot existing = SLOTS.get(player);
+        if (conversationId == null) return fail("沒有玩家身分，無法 compact。");
+        Slot existing = SLOTS.get(conversationId);
         boolean live = existing != null && !existing.ended && existing.alive()
                 && !existing.sessionId.isBlank();
         if (!live && (resumeId == null || resumeId.isBlank())) return fail("還沒有常駐 CLI session 可以 compact。");
-        Slot slot = acquire(player, cli, kind, closed);
+        Slot slot = acquire(conversationId, player, cli, kind, closed);
         if (slot == null) return fail("這段對話已結束（/new、清空或離線）。");
         slot.turn.lock();
         try {
@@ -382,7 +382,7 @@ public final class CliResident {
         } catch (SoftFail sf) {
             return fail(sf.getMessage());
         } catch (Exception e) {
-            SLOTS.remove(player, slot);
+            SLOTS.remove(conversationId, slot);
             slot.kill();
             return fail(CliBackend.sanitizeError(e.getMessage()));
         } finally {
@@ -880,7 +880,7 @@ public final class CliResident {
             if (!dead && !idle) continue;
             if (!SLOTS.remove(e.getKey(), s)) continue;
             s.kill();
-            MineChatLm.LOGGER.info("[mine-chat-lm] resident CLI {} player={}", dead ? "died" : "idle-reaped", e.getKey());
+            MineChatLm.LOGGER.info("[mine-chat-lm] resident CLI {} player={}", dead ? "died" : "idle-reaped", s.player);
         }
     }
 }

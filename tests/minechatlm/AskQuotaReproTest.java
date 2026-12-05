@@ -9,7 +9,6 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.imageio.ImageIO;
@@ -115,7 +114,7 @@ public final class AskQuotaReproTest {
         };
         var joins = new java.util.concurrent.CopyOnWriteArrayList<String>();
         AskService.RawImage.joinObserver = parts -> joins.add(parts + (Thread.currentThread() == caller ? "@caller" : "@worker"));
-        CountDownLatch unblock = blockWorker();
+        CountDownLatch unblock = blockWorker(peer.id);
         try {
             AiDispatch.handle(peer, AiC2S.ask(req, "看兩張圖", 2));
             List<String> names = ConversationStore.get(peer.id).get(0).images;
@@ -144,7 +143,7 @@ public final class AskQuotaReproTest {
     static void testShutdownDiscardsChunkedImages(byte[] png) throws Exception {
         FakePeer peer = new FakePeer(UUID.randomUUID(), "DiscardedImages");
         int req = 402;
-        CountDownLatch unblock = blockWorker();
+        CountDownLatch unblock = blockWorker(peer.id);
         try {
             AiDispatch.handle(peer, AiC2S.chunk(req, 0, 0, 1, "image/png", png));
             AiDispatch.handle(peer, AiC2S.ask(req, "關服前排入佇列", 1));
@@ -167,11 +166,11 @@ public final class AskQuotaReproTest {
                         && p.text.contains("圖片尚未傳完（第 " + imageNumber + " 張）")));
     }
 
-    private static CountDownLatch blockWorker() throws Exception {
-        AskService.start();
+    /** Occupies this player's pipeline so the next command stays queued behind it. */
+    private static CountDownLatch blockWorker(UUID player) throws Exception {
         CountDownLatch unblock = new CountDownLatch(1);
         CountDownLatch started = new CountDownLatch(1);
-        worker().execute(() -> {
+        pipeline(player).execute(() -> {
             started.countDown();
             try {
                 unblock.await(10, TimeUnit.SECONDS);
@@ -209,27 +208,10 @@ public final class AskQuotaReproTest {
         session.imagesToday = 1;
         AskService.RawImage raw = new AskService.RawImage(png, "image/png", tmp.resolve("compact-retry"));
 
-        CountDownLatch compactFinishing = new CountDownLatch(1);
-        CountDownLatch releaseCompact = new CountDownLatch(1);
-        Thread caller = Thread.currentThread();
-        // Pause the worker at its final INFO packet, while it still holds the compact lock.
-        peer.onSend = payload -> {
-            if (payload.kind == AiS2C.INFO && Thread.currentThread() != caller) {
-                compactFinishing.countDown();
-                try {
-                    if (!releaseCompact.await(10, TimeUnit.SECONDS)) {
-                        throw new AssertionError("等待測試放行壓縮逾時");
-                    }
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
-        };
-        eq("壓縮已受理", "正在 compact…", AskService.compactConversation(peer));
+        // The compact waits behind this blocker with its compact hold already taken.
+        CountDownLatch releaseCompact = blockWorker(peer.id);
         try {
-            if (!compactFinishing.await(10, TimeUnit.SECONDS)) {
-                throw new AssertionError("等待壓縮通知逾時");
-            }
+            eq("壓縮已受理", "正在 compact…", AskService.compactConversation(peer));
             AskService.ask(peer, "幫我看這張圖", List.of(), List.of(raw), 301, false, "");
             ok("壓縮期間拒收有圖提問", peer.sent.stream().anyMatch(
                     p -> p.kind == AiS2C.ERROR && p.text.contains("目前正在壓縮對話")));
@@ -239,7 +221,7 @@ public final class AskQuotaReproTest {
         } finally {
             releaseCompact.countDown();
         }
-        awaitWorkerBarrier();
+        awaitWorkerBarrier(peer.id);
 
         peer.sent.clear();
         long retryStarted = System.currentTimeMillis();
@@ -301,21 +283,20 @@ public final class AskQuotaReproTest {
             throws Exception {
         session.grokSessionId = "sess-quota-rejection";
         eq(rejection + "拒收後可壓縮", "正在 compact…", AskService.compactConversation(peer));
-        awaitWorkerBarrier();
+        awaitWorkerBarrier(peer.id);
     }
 
-    private static void awaitWorkerBarrier() throws Exception {
+    private static void awaitWorkerBarrier(UUID player) throws Exception {
         // The barrier runs after compact's finally has released the hold.
-        var worker = worker();
-        ok("壓縮工作已送進 worker", worker != null);
-        if (worker == null) return;
-        worker.submit(() -> {}).get(10, TimeUnit.SECONDS);
+        CountDownLatch done = new CountDownLatch(1);
+        pipeline(player).execute(done::countDown);
+        ok("壓縮工作已在該玩家的 worker 跑完", done.await(10, TimeUnit.SECONDS));
     }
 
-    private static ExecutorService worker() throws ReflectiveOperationException {
-        var workerField = AskService.class.getDeclaredField("WORKER");
-        workerField.setAccessible(true);
-        return (ExecutorService) workerField.get(null);
+    private static PlayerPipeline pipeline(UUID player) throws ReflectiveOperationException {
+        var method = AskService.class.getDeclaredMethod("pipeline", UUID.class);
+        method.setAccessible(true);
+        return (PlayerPipeline) method.invoke(null, player);
     }
 
     static void testRawImagePngExtensionRecorded(Path tmp, byte[] png) {
@@ -344,11 +325,11 @@ public final class AskQuotaReproTest {
      * late finally from the old worker must not drop the new ask's busy hold.
      */
     static void testShutdownReleasesDiscardedCompact() throws Exception {
-        Thread.sleep(300); // the previous ask is inside waitForKb, so the worker is occupied
         UUID uid = UUID.randomUUID();
         FakePeer peer = new FakePeer(uid, "RestartTester");
         PlayerSession session = SessionStore.get(uid, "RestartTester");
         session.grokSessionId = "sess-restart";
+        blockWorker(uid); // shutdownNow interrupts the blocker
 
         String queued = AskService.compactConversation(peer);
         ok("compact 排在卡住的提問後面", queued.contains("正在 compact"));

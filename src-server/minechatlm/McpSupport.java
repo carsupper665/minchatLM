@@ -117,7 +117,7 @@ public final class McpSupport {
                     + "MINE_CHAT_LM_KB_ENDPOINT = \"" + endpoint + "\"\n"
                     + "MINE_CHAT_LM_KB_TOKEN = \"" + token + "\"\n"
                     + "MINE_CHAT_LM_KB_DIR = \"" + snapS + "\"\n";
-            Files.writeString(grokDir.resolve("config.toml"), toml, StandardCharsets.UTF_8);
+            writeIfChanged(grokDir.resolve("config.toml"), toml);
 
             String json = "{\n"
                     + "  \"mcpServers\": {\n"
@@ -132,9 +132,21 @@ public final class McpSupport {
                     + "    }\n"
                     + "  }\n"
                     + "}\n";
-            Files.writeString(work.resolve(".mcp.json"), json, StandardCharsets.UTF_8);
+            writeIfChanged(work.resolve(".mcp.json"), json);
         } catch (Exception e) {
             MineChatLm.LOGGER.warn("[mine-chat-lm] MCP config write failed: {}", e.toString());
+        }
+    }
+
+    /** Players' CLIs read these shared files while others start: never truncate them in place. */
+    private static void writeIfChanged(Path target, String text) throws IOException {
+        if (Files.isRegularFile(target) && Files.readString(target, StandardCharsets.UTF_8).equals(text)) return;
+        Path tmp = Files.createTempFile(target.getParent(), target.getFileName().toString(), ".tmp");
+        try {
+            Files.writeString(tmp, text, StandardCharsets.UTF_8);
+            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            Files.deleteIfExists(tmp);
         }
     }
 
