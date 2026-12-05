@@ -90,6 +90,11 @@ public final class CliParseTest {
         ok("grok hint", CliBackend.loginHint("grok").contains("grok login"));
         ok("codex hint", CliBackend.loginHint("codex").contains("codex login"));
         ok("claude hint", CliBackend.loginHint("claude").contains("claude auth login"));
+        var auth = new AcpClient.RpcException(-32000, "Authentication required");
+        String codexMsg = CliResident.friendly(auth, "codex");
+        ok("resident codex login hint", codexMsg.contains("codex login") && !codexMsg.contains("grok"));
+        ok("resident grok login hint", CliResident.friendly(auth, "grok").contains("grok login"));
+        ok("resident claude 401 hint", CliResident.friendly(new AcpClient.RpcException(-32000, "401 Unauthorized"), "claude").contains("claude auth login"));
     }
 
     static void testClaudeArgv() {

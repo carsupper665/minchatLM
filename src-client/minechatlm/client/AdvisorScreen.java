@@ -1473,6 +1473,10 @@ public class AdvisorScreen extends Screen {
             relayout(true);
             return true;
         }
+        if (key == GLFW.GLFW_KEY_ESCAPE) { // the focused composer would otherwise swallow Esc
+            onClose();
+            return true;
+        }
         boolean typing = composerBox != null && composerBox.isFocused() && GLFW.glfwGetKeyName(key, scancode) != null;
         if (!typing && ClientEvents.OPEN.matches(key, scancode)) {
             onClose();

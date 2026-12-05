@@ -648,7 +648,7 @@ public final class CliResident {
                 }
                 throw new SoftFail("AI 已 " + (timeoutMs() / 1000) + " 秒沒有任何回應（或超過 " + (CliBackend.HARD_CAP_MS / 60_000) + " 分鐘上限），已取消這一輪（對話仍保留）。");
             } catch (AcpClient.RpcException re) {
-                throw new SoftFail(friendly(re));
+                throw new SoftFail(friendly(re, slot.kind));
             }
             slot.fresh = false;
             String stop = result.has("stopReason") && result.get("stopReason").isJsonPrimitive()
@@ -688,11 +688,11 @@ public final class CliResident {
         MineChatLm.LOGGER.info("[mine-chat-lm] resident session/cancel {}", slot.sessionId);
     }
 
-    static String friendly(AcpClient.RpcException e) {
+    static String friendly(AcpClient.RpcException e, String kind) {
         String m = e.getMessage() == null ? "" : e.getMessage();
         String low = m.toLowerCase(java.util.Locale.ROOT);
-        if (low.contains("authentication required") || low.contains("no auth method")) {
-            return "grok 尚未登入。請在開服電腦的終端機執行 `grok login` 後再試。";
+        if (low.contains("authentication required") || low.contains("no auth method") || CliBackend.looksLoggedOut(low)) {
+            return CliBackend.loginHint(kind);
         }
         if (e.code == -32003 || low.contains("rate limit")) return "模型目前限流（Rate limited），請稍後再試。";
         return "AI 回傳錯誤：" + CliBackend.sanitizeError(m);
