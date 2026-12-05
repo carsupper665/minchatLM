@@ -1635,6 +1635,17 @@ public class AdvisorScreen extends Screen {
                     toast("沒有可復原的對話（可能已超過 60 秒）。", 2500);
                 }
             }
+            case SERVER -> {
+                var connection = minecraft.getConnection();
+                if (connection == null) {
+                    toast("尚未連線，無法送出指令。", 4000);
+                } else if (AiMode.isLocal() || !ClientNet.serverHasUiChannel()) {
+                    toast("這個 /ai 指令需要在有安裝 Mine Chat LM 的伺服器模式使用。", 4000);
+                } else {
+                    connection.sendCommand(SlashCommands.serverCommand(typed));
+                    toast("已送出指令。", 1200);
+                }
+            }
             case UNKNOWN -> toast("未知指令「" + typed.trim() + "」。可用：/compact、/new（清空並開新對話，60 秒內可復原）、/復原、/ai seed。", 4000);
             default -> { }
         }

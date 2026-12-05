@@ -146,6 +146,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/client/LegacyKeyOptionTest.java" \
     "$ROOT/tests/minechatlm/client/SendLagReproTest.java" \
     "$ROOT/tests/minechatlm/client/SlashCommandsTest.java" \
+    "$ROOT/tests/minechatlm/client/SlashServerCommandTest.java" \
     "$ROOT/tests/minechatlm/client/WindowsDibTest.java"
   export MINE_CHAT_LM_ROOT="$ROOT"
   for c in \
@@ -158,6 +159,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.client.LegacyKeyOptionTest \
     minechatlm.client.SendLagReproTest \
     minechatlm.client.SlashCommandsTest \
+    minechatlm.client.SlashServerCommandTest \
     minechatlm.client.WindowsDibTest \
     minechatlm.ConfigDirTest \
     minechatlm.McpScriptSyncTest \
@@ -228,6 +230,7 @@ if [ "$PURE" = 1 ]; then
   "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$PURE_OUT:${CP#*:}" -d "$PURE_OUT" \
     -sourcepath "$ROOT/src-server:$ROOT/src-shared:$ROOT/src-client" "$ROOT/tests/minechatlm/CliProviderTest.java" \
     "$ROOT/tests/minechatlm/ResearchSkillTest.java" \
+    "$ROOT/tests/minechatlm/client/ItemQueryIronTest.java" \
     "$ROOT/tests/minechatlm/KbObtainToolTest.java" \
     "$ROOT/tests/minechatlm/AskLocationTest.java" \
     "$ROOT/tests/minechatlm/AskParallelTest.java" \
@@ -241,6 +244,7 @@ if [ "$PURE" = 1 ]; then
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" "$c"
   done
+  "$JAVA" -cp "$PURE_OUT:${CP#*:}" minechatlm.client.ItemQueryIronTest
   echo "pure tests ok"
   exit 0
 fi
@@ -283,6 +287,8 @@ run minechatlm.client.BareItemIdsTest
 run minechatlm.client.LegacyKeyOptionTest
 run minechatlm.client.SendLagReproTest
 run minechatlm.client.SlashCommandsTest
+run minechatlm.client.SlashServerCommandTest
+run minechatlm.client.ItemQueryIronTest
 # 新增行為保護測試（對應 docs/tickets/T-01 ~ T-08）
 run minechatlm.text.ZhConvTest
 run minechatlm.CliWebSearchTest

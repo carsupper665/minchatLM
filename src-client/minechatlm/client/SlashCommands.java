@@ -3,13 +3,15 @@ package minechatlm.client;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
- * Composer-only slash commands (not Minecraft commands, never sent to the model).
- * Typing {@code /} in the F7 input lists these; Enter runs the match.
+ * Slash commands in the F7 composer. Suggestions list the local commands.
  */
 public final class SlashCommands {
-    public enum Kind { NONE, COMPACT, NEW, UNDO, UNKNOWN }
+    public enum Kind { NONE, COMPACT, NEW, UNDO, SERVER, UNKNOWN }
+
+    private static final Pattern SERVER_COMMAND = Pattern.compile("(?i)^/ai\\s+(status|reset|close)\\s*$"); // server-only subcommands in ServerEvents; /ai seed stays local
 
     public record Cmd(Kind kind, String name, String hint, String... aliases) {
         boolean matches(String typed) {
@@ -52,9 +54,19 @@ public final class SlashCommands {
     }
 
     public static Kind parse(String q) {
-        if (!looksLikeCommand(q)) return Kind.NONE;
-        for (Cmd c : ALL) if (c.exact(q)) return c.kind;
-        return Kind.UNKNOWN;
+        boolean command = looksLikeCommand(q);
+        if (command) {
+            for (Cmd c : ALL) if (c.exact(q)) return c.kind;
+        }
+        if (serverCommand(q) != null) return Kind.SERVER;
+        return command ? Kind.UNKNOWN : Kind.NONE;
+    }
+
+    /** Convert a server-bound /ai line to the format used by Minecraft's command sender. */
+    static String serverCommand(String q) {
+        if (q == null) return null;
+        var match = SERVER_COMMAND.matcher(q.trim());
+        return match.matches() ? "ai " + match.group(1).toLowerCase(Locale.ROOT) : null;
     }
 
     /** Commands whose name/alias starts with the text so far (for the hint list). */
