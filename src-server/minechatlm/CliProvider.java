@@ -29,14 +29,21 @@ public final class CliProvider implements AutoCloseable {
 
     public CliBackend.Result ask(String prompt, String resumeSessionId,
                                  List<Pictures.Saved> images, StreamEvents.Progress progress) {
+        return ask(prompt, resumeSessionId, images, progress, "");
+    }
+
+    public CliBackend.Result ask(String prompt, String resumeSessionId,
+                                 List<Pictures.Saved> images, StreamEvents.Progress progress, String askId) {
         ensureOpen();
         if (cli == null || !cli.usable()) return CliBackend.missing();
         String kind = CliResolver.kindOf(AiConfig.get(), cli);
+        ActiveAsk.Info active = ActiveAsk.findById(askId);
+        String id = active != null && active.player().equals(conversationId) ? active.id() : "";
         if (usesResident(kind)) {
-            return CliResident.ask(conversationId, cli, kind, prompt, images, progress, resumeSessionId, () -> closed);
+            return CliResident.ask(conversationId, cli, kind, prompt, images, progress, resumeSessionId, id, () -> closed);
         }
         ensureOpen();
-        return CliBackend.invoke(cli, kind, prompt, resumeSessionId, images, false, progress, conversationId);
+        return CliBackend.invoke(cli, kind, prompt, resumeSessionId, images, false, progress, conversationId, id);
     }
 
     public CliBackend.Result compact(String resumeSessionId, String systemPrompt, String extraSeed) {
@@ -52,7 +59,7 @@ public final class CliProvider implements AutoCloseable {
             return new CliBackend.Result(false, false, 1, "", "沒有 session 可 compact。", "", null, 0, false);
         }
         ensureOpen();
-        var slash = CliBackend.invoke(cli, kind, "/compact", resumeSessionId, List.of(), true, null, conversationId);
+        var slash = CliBackend.invoke(cli, kind, "/compact", resumeSessionId, List.of(), true, null, conversationId, "");
         if (slash.ok() || slash.exitCode == 0) {
             String sid = slash.sessionId != null && !slash.sessionId.isBlank()
                     ? slash.sessionId : resumeSessionId;

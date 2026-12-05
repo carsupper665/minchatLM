@@ -79,7 +79,7 @@ public final class StructureTools {
             identity.addProperty("from_source", "active_ask");
         } else {
             out.addProperty("ok", false);
-            out.addProperty("error", "不知道是哪位玩家在問（目前沒有進行中的提問）。請帶 dimension、from_x、from_z（玩家座標在提示的【遊戲狀態】裡）。");
+            out.addProperty("error", "無法核對本輪提問。請指定 dimension、from_x、from_z（玩家座標在提示的【遊戲狀態】裡）。");
             return out;
         }
         out.add("identity", identity);
