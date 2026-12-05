@@ -9,9 +9,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Supplier;
+import minechatlm.net.AiS2C;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -36,7 +40,11 @@ public class Whitelist {
         return AiConfig.root().resolve("whitelist.json");
     }
 
-    public static synchronized void loadOrCreate() {
+    public static void loadOrCreate() {
+        pushAccessChanges(() -> { loadFile(); return null; });
+    }
+
+    private static synchronized void loadFile() {
         Path p = path();
         try {
             if (Files.isRegularFile(p)) {
@@ -74,7 +82,11 @@ public class Whitelist {
         return FILE.enabled;
     }
 
-    public static synchronized void setEnabled(boolean enabled) {
+    public static void setEnabled(boolean enabled) {
+        pushAccessChanges(() -> { saveEnabled(enabled); return null; });
+    }
+
+    private static synchronized void saveEnabled(boolean enabled) {
         FILE.enabled = enabled;
         AiConfig.get().whitelistEnabled = enabled;
         save();
@@ -137,7 +149,11 @@ public class Whitelist {
         return false;
     }
 
-    public static synchronized String add(UUID uuid, String name) {
+    public static String add(UUID uuid, String name) {
+        return pushAccessChanges(() -> addEntry(uuid, name));
+    }
+
+    private static synchronized String addEntry(UUID uuid, String name) {
         for (Entry e : FILE.players) {
             if (uuid != null && e.uuid != null && uuid.toString().equalsIgnoreCase(e.uuid)) {
                 e.name = name == null ? e.name : name;
@@ -154,6 +170,10 @@ public class Whitelist {
     }
 
     public static String remove(String query) {
+        return pushAccessChanges(() -> removeAndClose(query));
+    }
+
+    private static String removeAndClose(String query) {
         Entry removed = removeEntry(query);
         if (removed == null) return "名單裡找不到：" + query;
         // AskService checks the whitelist while holding its own lock: release ours first.
@@ -166,6 +186,26 @@ public class Whitelist {
             try { AskService.closeSession(UUID.fromString(removed.uuid)); } catch (IllegalArgumentException ignored) {}
         }
         return "已移除：" + display(removed);
+    }
+
+    private static <T> T pushAccessChanges(Supplier<T> update) {
+        MinecraftServer server = ServerEvents.server();
+        if (server == null || !AiConfig.get().serverAiEnabled) return update.get();
+        List<AiPeer> online = server.getPlayerList().getPlayers().stream().<AiPeer>map(ServerPeer::of).toList();
+        return pushAccessChanges(online, update);
+    }
+
+    static <T> T pushAccessChanges(List<? extends AiPeer> online, Supplier<T> update) {
+        Map<AiPeer, Boolean> previous = new LinkedHashMap<>();
+        for (AiPeer peer : online) previous.put(peer, peer.allowed());
+        T result = update.get();
+        previous.forEach((peer, wasAllowed) -> {
+            boolean allowed = peer.allowed();
+            if (wasAllowed == allowed) return;
+            if (!allowed) AskService.closeSession(peer.uuid()); // on/reload revocations free the seat too (idempotent after remove)
+            peer.send(AiS2C.status(StatusJson.of(peer, true)));
+        });
+        return result;
     }
 
     private static synchronized Entry removeEntry(String query) {

@@ -247,7 +247,7 @@ public final class AskService {
         Runnable turn = () -> {
             try {
                 if (pipeline.isClosed()) return;
-                String[] out = new String[] {"", ""}; // answer, thinking
+                String[] out = new String[] {"", ""}; // recovery notice, thinking
                 ActiveAsk.begin(active);
                 String answer;
                 try {
@@ -270,6 +270,10 @@ public final class AskService {
                 }
                 pipeline.finishAsk(cancel, () -> {
                     MineChatLm.LOGGER.info("[mine-chat-lm] answer for {} ({} chars): {}", id, answer.length(), shorten(answer, 240));
+                    if (!out[0].isEmpty()) {
+                        if (echoChat) player.chatInfo(out[0]);
+                        push(player, AiS2C.info(req, out[0]));
+                    }
                     ConversationStore.add(id, "assistant", answer, List.of(), out[1]);
                     if (echoChat) player.chatAnswer(answer);
                     push(player, AiS2C.reply(req, answer));
@@ -397,13 +401,16 @@ public final class AskService {
                     pipeline.whileOpen(() -> push(player, AiS2C.info(0, "找不到可用的 CLI，無法 compact。")));
                     return;
                 }
-                if (!compactNow(pipeline, cli, session, "")) return;
+                CliBackend.Result compact = compactNow(pipeline, cli, session, "");
+                if (compact == null) return;
                 pipeline.whileOpen(AskService::saveLater);
                 String note = session.lastCompactNote == null ? "" : session.lastCompactNote;
                 String msg;
-                if (note.startsWith("原生")) {
+                if (!compact.ok()) {
+                    msg = "CLI compact 失敗：" + compact.problem() + "。下次提問會帶入本地摘要並開新 session。";
+                } else if (note.startsWith("原生")) {
                     msg = "已用 CLI 原生 /compact 壓縮目前的對話。聊天畫面裡的紀錄還在，之後的提問會接在壓縮後的 session。";
-                } else if (note.startsWith("摘要後") || note.startsWith("本地摘要")) {
+                } else if (note.startsWith("摘要後")) {
                     msg = "這個後端沒有可用的 headless 原生 compact，已改用「摘要後開新 session」（2.5.8 後備）。聊天畫面裡的紀錄還在，之後的提問會帶上摘要。";
                 } else {
                     msg = "已完成 compact。" + (note.isBlank() ? "" : "（" + note + "）");
@@ -437,10 +444,10 @@ public final class AskService {
         IO.execute(() -> {
             try {
                 String history = ConversationStore.historyJson(player.uuid());
-                String status = StatusJson.of(player);
                 player.runMain(() -> {
+                    if (!AiDispatch.notProvidedReason(player).isEmpty()) return;
                     push(player, AiS2C.history(history));
-                    push(player, AiS2C.status(status));
+                    pushStatus(player);
                 });
             } catch (Exception e) {
                 MineChatLm.LOGGER.warn("[mine-chat-lm] history push failed: {}", e.toString());
@@ -587,10 +594,11 @@ public final class AskService {
                                   CliResolver.Resolved cli, StreamEvents.Progress progress,
                                   StringBuilder thinkingBuf, String askId, PlayerPipeline pipeline) {
         UUID playerId = session.uuid();
-        boolean compactBefore = false;
+        CliBackend.Result compact = null;
         if (session.hasGrokSession() && session.tokensUsed >= cfg.compactThresholdTokens()) {
             progress.stage("正在壓縮對話以騰出上下文…");
-            compactBefore = compactNow(pipeline, cli, session, question);
+            compact = compactNow(pipeline, cli, session, question);
+            if (compact != null && !compact.ok()) saveLater();
         }
 
         CliProvider conversation;
@@ -617,16 +625,25 @@ public final class AskService {
                     session.beginFreshCliSession();
                     session.lastMemo = seedMemo;
                 }
+                saveLater();
                 built = SessionPrompt.build(question, ctx, new KnowledgeIndex.RetrieveResult(), recipeContext,
                         playerId, images, session, true, seedMemo, rw, "");
             }
+            progress.answerReset();
+            thinkingBuf.setLength(0);
             result = conversation.ask(built.prompt, null, built.attachImages, progress, askId);
         }
         synchronized (pipeline) {
             if (pipeline.isClosed()) return "";
+            if (resumeFail || (compact != null && !compact.ok())) {
+                String problem = compact != null && !compact.ok()
+                        ? "CLI compact 失敗：" + compact.problem() + "。"
+                        : "舊對話已無法接續。";
+                out[0] = problem + (result.ok() ? "已開新 session 並帶入摘要。" : "已清除失效的 session ID，稍後重試時會帶入摘要。");
+            }
             out[1] = thinkingBuf.toString();
             synchronized (SessionStore.class) {
-                return recordTurn(session, built, result, rw, question, resume, compactBefore, resumeFail);
+                return recordTurn(session, built, result, rw, question, resume, compact != null, resumeFail);
             }
         }
     }
@@ -672,12 +689,12 @@ public final class AskService {
         return "這次沒有得到模型回答（" + note + "）。我不會用猜的，也不會把原始錯誤或工具輸出貼上來。請稍後再試，或檢查 CLI 是否已登入。";
     }
 
-    private static boolean compactNow(PlayerPipeline pipeline, CliResolver.Resolved cli, PlayerSession session, String question) {
+    private static CliBackend.Result compactNow(PlayerPipeline pipeline, CliResolver.Resolved cli, PlayerSession session, String question) {
         CliProvider conversation;
         String old, extra;
         synchronized (pipeline) {
             conversation = pipeline.conversation(cli);
-            if (conversation == null) return false;
+            if (conversation == null) return null;
             old = session.grokSessionId;
             extra = session.focusIds == null || session.focusIds.isEmpty() ? ""
                     : "焦點物品（請用 get_item 自行查詢，不必等我們重貼全文）：" + String.join("、", session.focusIds);
@@ -686,7 +703,7 @@ public final class AskService {
         pipeline.whileOpen(() -> {
             synchronized (SessionStore.class) { recordCompact(session, question, old, c); }
         });
-        return !pipeline.isClosed();
+        return pipeline.isClosed() ? null : c;
     }
 
     private static void recordCompact(PlayerSession session, String question, String old, CliBackend.Result c) {

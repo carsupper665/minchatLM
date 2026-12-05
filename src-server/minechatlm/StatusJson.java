@@ -20,11 +20,18 @@ public final class StatusJson {
         JsonObject o = new JsonObject();
         o.addProperty("serverAi", false);
         o.addProperty("serverAiReason", reason == null ? "" : reason);
+        o.addProperty("serverAiReasonCode", AiConfig.get().serverAiEnabled ? "not_allowed" : "disabled");
         o.addProperty("mode", "server");
         return GSON.toJson(o);
     }
 
     public static String of(AiPeer player) {
+        return of(player, false);
+    }
+
+    static String of(AiPeer player, boolean accessChanged) {
+        String unavailable = AiDispatch.notProvidedReason(player);
+        if (!unavailable.isEmpty()) return notProvided(unavailable);
         AiConfig cfg = AiConfig.get();
         PlayerSession s = SessionStore.get(player.uuid(), player.name());
         s.rollDaily(PlayerSession.today(cfg));
@@ -83,6 +90,7 @@ public final class StatusJson {
         o.addProperty("playerName", s.playerName);
         o.addProperty("canEditSettings", player.canEdit());
         o.addProperty("serverAi", true);
+        if (accessChanged) o.addProperty("serverAiReasonCode", "allowed");
         o.addProperty("mode", player.local() ? "local" : "server");
         o.addProperty("modVersion", MineChatLm.VERSION);
         return GSON.toJson(o);

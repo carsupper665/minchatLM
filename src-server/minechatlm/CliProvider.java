@@ -69,6 +69,7 @@ public final class CliProvider implements AutoCloseable {
         }
         if (closed) return closedConversation();
         var slash = CliBackend.invoke(cli, kind, "/compact", resumeSessionId, List.of(), true, null, player, "");
+        if (!slash.ok() && CliBackend.isResumeMiss(slash)) return slash;
         if (slash.ok() || slash.exitCode == 0) {
             String sid = slash.sessionId != null && !slash.sessionId.isBlank()
                     ? slash.sessionId : resumeSessionId;

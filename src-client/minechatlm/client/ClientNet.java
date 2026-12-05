@@ -142,9 +142,12 @@ public final class ClientNet {
     public static void onS2C(AiS2C payload, IPayloadContext ctx) {
         ctx.enqueueWork(() -> {
             ClientState.serverHasChannel = true;
-            if (AiMode.state() == AiMode.State.PROBING) {
-                if (payload.kind == AiS2C.STATUS) AiMode.onProbeStatus(payload.text);
-                else if (payload.kind == AiS2C.ERROR) AiMode.onProbeError(payload.text);
+            // STATUS may be a probe answer or a pushed whitelist change (fix-09); singleplayer/LAN
+            // host always stays on the integrated server, so it never re-decides from STATUS.
+            if (payload.kind == AiS2C.STATUS && !Minecraft.getInstance().hasSingleplayerServer()) {
+                AiMode.onProbeStatus(payload.text);
+            } else if (payload.kind == AiS2C.ERROR && AiMode.state() == AiMode.State.PROBING) {
+                AiMode.onProbeError(payload.text);
             }
             // In local mode (or before a decision) the server is not our AI source.
             if (AiMode.state() != AiMode.State.SERVER) return;
