@@ -68,6 +68,8 @@ public class AiConfig {
     public boolean fallbackToLocal = true;
     public int cooldownSeconds = 10;
     public int dailyCap = 40;
+    /** Maximum player sessions on the server. 0 = unlimited. */
+    public int maxSessions = 0;
     public String dailyCapZone = "Asia/Taipei";
     public int topK = 8;
     public boolean whitelistEnabled = true;

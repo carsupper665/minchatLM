@@ -17,6 +17,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 public final class AskService {
+    private static final SessionManager SESSIONS = new SessionManager();
     private static volatile ExecutorService WORKER;
     private static final AtomicInteger QUEUE = new AtomicInteger(0);
     /**
@@ -59,6 +60,7 @@ public final class AskService {
     }
 
     public static synchronized void shutdown() {
+        SESSIONS.shutdown();
         // Drop holds for tasks shutdownNow() will discard (their finally never runs),
         // and invalidate holds already taken so a finishing old task cannot release
         // a hold created for the next server or local brain in this JVM.
@@ -73,6 +75,11 @@ public final class AskService {
         WORKER = null;
         if (w != null) w.shutdownNow();
         try { CliResident.shutdown(); } catch (Exception ignored) {}
+    }
+
+    static void closeSession(UUID player) {
+        SESSIONS.close(player);
+        try { CliResident.end(player); } catch (Exception ignored) {}
     }
 
     public static void ask(MinecraftServer server, ServerPlayer player, String question) {
@@ -142,8 +149,9 @@ public final class AskService {
             }
             question = "請看我附上的圖片，並用繁體中文說明或回答。";
         }
-        if (!player.allowed()) {
-            fail(player, requestId, player.denyMessage(), vanillaChat);
+        String denied = AiDispatch.notProvidedReason(player);
+        if (!denied.isEmpty()) {
+            sendAskError(player, requestId, denied, vanillaChat);
             return;
         }
         AiConfig cfg = AiConfig.get();
@@ -154,45 +162,58 @@ public final class AskService {
             return;
         }
         final UUID id = player.uuid();
-        final int epoch = beginAsk(id);
-        if (epoch < 0) {
-            fail(player, requestId, "目前正在壓縮對話，請等它結束再提問。", vanillaChat);
+        boolean serverMode = !player.local();
+        SessionManager.Seat seat = serverMode ? SESSIONS.reserve(id, cfg.maxSessions) : null;
+        if (serverMode && seat == null) {
+            sendAskError(player, requestId, "AI session 名額已滿，請稍後再試。", vanillaChat);
             return;
         }
-        final GameContext ctx;
-        final ActiveAsk.Info active;
-        boolean prepared = false;
+        final int epoch = beginAsk(id);
+        boolean queued = false;
         try {
-            synchronized (SessionStore.class) {
-                PlayerSession session = SessionStore.get(id, player.name());
-                session.rollDaily(PlayerSession.today(cfg));
-                long now = System.currentTimeMillis();
-                if (cfg.cooldownSeconds > 0 && session.lastAskEpochMs > 0
-                        && now - session.lastAskEpochMs < cfg.cooldownSeconds * 1000L) {
-                    long wait = (cfg.cooldownSeconds * 1000L - (now - session.lastAskEpochMs) + 999) / 1000;
-                    fail(player, requestId, "冷卻中，請再等 " + wait + " 秒。", vanillaChat);
-                    return;
-                }
-                if (cfg.dailyCap > 0 && session.asksToday >= cfg.dailyCap) {
-                    fail(player, requestId, "今天的提問次數已用完（" + cfg.dailyCap + " 次，時區 " + cfg.dailyCapZone + "）。", vanillaChat);
-                    return;
-                }
-                if (imageCount > 0 && cfg.imagesPerDay > 0
-                        && session.imagesToday + imageCount > cfg.imagesPerDay) {
-                    fail(player, requestId, "今天的圖片次數已用完（" + session.imagesToday + " / " + cfg.imagesPerDay + "）。", vanillaChat);
-                    return;
-                }
-                session.lastAskEpochMs = now;
-                session.asksToday++;
-                session.imagesToday += imageCount;
+            if (epoch < 0) {
+                fail(player, requestId, "目前正在壓縮對話，請等它結束再提問。", vanillaChat);
+                return;
             }
-            saveLater();
-            ctx = player.capture();
-            active = ActiveAsk.capture(id, player.name(), ctx);
-            prepared = true;
+            queued = submitAsk(player, question, imgs, rawList, requestId, vanillaChat,
+                    recipeContext, cfg, epoch);
         } finally {
-            if (!prepared) endBusy(id, epoch);
+            if (!queued && epoch >= 0) endBusy(id, epoch);
+            if (seat != null) SESSIONS.finish(seat, queued);
         }
+    }
+
+    private static boolean submitAsk(AiPeer player, String question, List<Pictures.Saved> imgs,
+                                     List<RawImage> rawList, int requestId, boolean vanillaChat,
+                                     String recipeContext, AiConfig cfg, int epoch) {
+        UUID id = player.uuid();
+        int imageCount = imgs.size() + rawList.size();
+        synchronized (SessionStore.class) {
+            PlayerSession session = SessionStore.get(id, player.name());
+            session.rollDaily(PlayerSession.today(cfg));
+            long now = System.currentTimeMillis();
+            if (cfg.cooldownSeconds > 0 && session.lastAskEpochMs > 0
+                    && now - session.lastAskEpochMs < cfg.cooldownSeconds * 1000L) {
+                long wait = (cfg.cooldownSeconds * 1000L - (now - session.lastAskEpochMs) + 999) / 1000;
+                fail(player, requestId, "冷卻中，請再等 " + wait + " 秒。", vanillaChat);
+                return false;
+            }
+            if (cfg.dailyCap > 0 && session.asksToday >= cfg.dailyCap) {
+                fail(player, requestId, "今天的提問次數已用完（" + cfg.dailyCap + " 次，時區 " + cfg.dailyCapZone + "）。", vanillaChat);
+                return false;
+            }
+            if (imageCount > 0 && cfg.imagesPerDay > 0
+                    && session.imagesToday + imageCount > cfg.imagesPerDay) {
+                fail(player, requestId, "今天的圖片次數已用完（" + session.imagesToday + " / " + cfg.imagesPerDay + "）。", vanillaChat);
+                return false;
+            }
+            session.lastAskEpochMs = now;
+            session.asksToday++;
+            session.imagesToday += imageCount;
+        }
+        saveLater();
+        GameContext ctx = player.capture();
+        ActiveAsk.Info active = ActiveAsk.capture(id, player.name(), ctx);
         final String q = question.trim();
         final String recipeCtx = recipeContext == null ? "" : recipeContext;
         List<String> imageNames = new ArrayList<>();
@@ -251,10 +272,11 @@ public final class AskService {
             });
         } catch (RuntimeException submitFailed) {
             releaseQueue(epoch);
-            endBusy(id, epoch);
             MineChatLm.LOGGER.warn("[mine-chat-lm] ask queue rejected", submitFailed);
             fail(player, requestId, "無法排入提問佇列：" + submitFailed.getMessage(), vanillaChat);
+            return false;
         }
+        return true;
     }
 
     /** Extension matches {@link Pictures#compressAndSave} (magic bytes, mime as fallback). */
@@ -462,9 +484,13 @@ public final class AskService {
     }
 
     private static void fail(AiPeer player, int requestId, String msg, boolean vanillaChat) {
+        sendAskError(player, requestId, msg, vanillaChat);
+        if (player.allowed()) pushStatus(player);
+    }
+
+    private static void sendAskError(AiPeer player, int requestId, String msg, boolean vanillaChat) {
         if (vanillaChat) player.chatError(msg);
         push(player, AiS2C.error(requestId, msg));
-        if (player.allowed()) pushStatus(player);
     }
 
     private static String run(String question, GameContext ctx, AiPeer peer, List<Pictures.Saved> images,

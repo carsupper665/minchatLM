@@ -85,7 +85,7 @@ public final class ServerEvents {
     @SubscribeEvent
     public static void onLogout(PlayerEvent.PlayerLoggedOutEvent event) {
         if (!(event.getEntity() instanceof ServerPlayer player)) return;
-        try { CliResident.end(player.getUUID()); } catch (Exception ignored) {}
+        AskService.closeSession(player.getUUID());
     }
 
     @SubscribeEvent
@@ -105,7 +105,7 @@ public final class ServerEvents {
         LiteralArgumentBuilder<CommandSourceStack> ai = Commands.literal("ai")
                 .executes(ctx -> {
                     ctx.getSource().sendSuccess(() -> Component.literal(
-                            "[AI諮詢] 用法：/ai <問題>　／　/ai status　／　/ai reset　／　/ai clear（或 /ai 清空、/清空）　／　/ai undo"), false);
+                            "[AI諮詢] 用法：/ai <問題>　／　/ai status　／　/ai reset　／　/ai close　／　/ai clear（或 /ai 清空、/清空）　／　/ai undo"), false);
                     return 1;
                 })
                 .then(Commands.literal("status").executes(ctx -> {
@@ -123,6 +123,10 @@ public final class ServerEvents {
                 }))
                 .then(Commands.literal("reset").executes(ctx -> playerCommand(ctx, "reset",
                         p -> Chat.info(ctx.getSource().getServer(), p.getUUID(), AskService.reset(p)))))
+                .then(Commands.literal("close").executes(ctx -> playerCommand(ctx, "close", p -> {
+                    AskService.closeSession(p.getUUID());
+                    Chat.info(ctx.getSource().getServer(), p.getUUID(), "已關閉 AI session 並保留對話紀錄。");
+                })))
                 .then(Commands.literal("clear").executes(ctx -> playerCommand(ctx, "clear",
                         p -> Chat.info(ctx.getSource().getServer(), p.getUUID(), AskService.clearConversation(p)))))
                 .then(Commands.literal("清空").executes(ctx -> playerCommand(ctx, "清空",
