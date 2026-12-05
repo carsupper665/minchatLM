@@ -83,9 +83,9 @@ public final class AiDispatch {
             return;
         }
         if (p.kind == AiC2S.IMAGE_CHUNK) {
-            ImageInbox.Assembly a;
+            boolean complete;
             try {
-                a = ImageInbox.put(peer.uuid(), p.requestId, p.imageSlot,
+                complete = ImageInbox.put(peer.uuid(), p.requestId, p.imageSlot,
                         p.chunkIndex, p.chunkTotal, p.mime, p.data);
             } catch (IllegalArgumentException e) {
                 // 2.6.3 review D: tell the player which request failed instead of throwing.
@@ -95,7 +95,7 @@ public final class AiDispatch {
                 peer.send(AiS2C.error(p.requestId, msg));
                 return;
             }
-            if (a.complete()) {
+            if (complete) {
                 MineChatLm.LOGGER.info("[mine-chat-lm] image complete player={} req={} slot={}",
                         peer.name(), p.requestId, p.imageSlot);
             }
@@ -103,22 +103,20 @@ public final class AiDispatch {
         }
         if (p.kind == AiC2S.ASK) {
             int imageCount = Math.max(0, p.chunkIndex); // ask() stores imageCount in chunkIndex
-            // 2.6.3: this runs on the Render thread (local mode) or the server thread. Only collect
-            // the received bytes here; decoding/scaling/JPEG/file writes happen on the AI worker.
-            List<AskService.RawImage> raws = new ArrayList<>();
             UUID id = peer.uuid();
+            List<ImageInbox.ReceivedImage> received;
+            try {
+                received = ImageInbox.take(id, p.requestId, imageCount);
+            } catch (IllegalArgumentException e) {
+                peer.send(AiS2C.error(p.requestId, e.getMessage()));
+                return;
+            }
+            List<AskService.RawImage> raws = new ArrayList<>(received.size());
             Path dir = AiConfig.get().workDir().resolve("uploads").resolve(id.toString());
-            for (int slot = 0; slot < imageCount; slot++) {
-                ImageInbox.Assembly a = ImageInbox.get(id, p.requestId, slot);
-                if (a == null || !a.complete()) {
-                    peer.send(AiS2C.error(p.requestId, "圖片尚未傳完（第 " + (slot + 1) + " 張）。"));
-                    ImageInbox.clear(id, p.requestId);
-                    return;
-                }
-                raws.add(new AskService.RawImage(a.concat(), a.mime,
+            for (int slot = 0; slot < received.size(); slot++) {
+                raws.add(new AskService.RawImage(received.get(slot),
                         dir.resolve("r" + p.requestId + "-i" + slot + "-" + System.currentTimeMillis())));
             }
-            ImageInbox.clear(id, p.requestId);
             String recipeCtx = "";
             if (p.data != null && p.data.length > 0) {
                 recipeCtx = new String(p.data, StandardCharsets.UTF_8);
