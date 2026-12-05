@@ -41,7 +41,7 @@ public final class SendLagReproTest {
                 throw new AssertionError("Expected both raw scans to miss");
             }
         };
-        underBudget("3,000 raw items, two unresolved scans", 40, scan);
+        underBudget("3,000 raw items, two unresolved scans", 120, scan); // 40 ms flaked at 46-74 ms on slower machines
     }
 
     private static void testIndexedResolve() {
