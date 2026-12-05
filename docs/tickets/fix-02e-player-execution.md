@@ -25,5 +25,5 @@
 ## 邊界
 
 - 路徑在 `src-server/minechatlm/`，測試在 `tests/minechatlm/`。
-- 可改：`AskService.java`、fix-02c 的玩家 pipeline、fix-02b 的 provider（只限拿掉確實擋住別的玩家的鎖）、新測試、`scripts/run-tests.sh`（只加測試）。清單外的先寫在回報裡，不要動手；不順手重構。
+- 可改：`AskService.java`、fix-02c 的玩家 pipeline、fix-02b 的 provider 與 `CliResident.java`（只限拿掉確實擋住別的玩家的鎖，以及上面常駐 slot 的區分）、新測試、`scripts/run-tests.sh`（只加測試）。清單外的先寫在回報裡，不要動手；不順手重構。
 - 改動量 +150 行以內（不含測試），超過先停下來說明。不要 commit，我代為 commit。
