@@ -127,6 +127,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/src-server/minechatlm/locate/WorldTools.java" \
     "$ROOT/tests/minechatlm/locate/WorldToolsTest.java" \
     "$ROOT/src-client/minechatlm/client/ItemNames.java" \
+    "$ROOT/src-client/minechatlm/client/ClientState.java" \
     "$ROOT/src-client/minechatlm/client/BareItemIds.java" \
     "$ROOT/src-client/minechatlm/client/LegacyKeyOption.java" \
     "$ROOT/src-client/minechatlm/client/SlashCommands.java" \
@@ -142,6 +143,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/McpScriptSyncTest.java" \
     "$ROOT/tests/minechatlm/ImageFitSelfTest.java" \
     "$ROOT/tests/minechatlm/client/ItemNamesTest.java" \
+    "$ROOT/tests/minechatlm/client/AdvisorFlowTest.java" \
     "$ROOT/tests/minechatlm/client/BareItemIdsTest.java" \
     "$ROOT/tests/minechatlm/client/LegacyKeyOptionTest.java" \
     "$ROOT/tests/minechatlm/client/SendLagReproTest.java" \
@@ -155,6 +157,7 @@ if [ "$PURE" = 1 ]; then
     minechatlm.locate.FeaturePlacementTest \
     minechatlm.text.ZhConvTest \
     minechatlm.client.ItemNamesTest \
+    minechatlm.client.AdvisorFlowTest \
     minechatlm.client.BareItemIdsTest \
     minechatlm.client.LegacyKeyOptionTest \
     minechatlm.client.SendLagReproTest \
@@ -329,6 +332,7 @@ run minechatlm.locate.StructureLogicTest
 run minechatlm.locate.WorldToolsTest
 run minechatlm.client.recipe.UnifiedRecipeBookTest
 run minechatlm.client.AdvisorScreenThinkTest
+run minechatlm.client.AdvisorFlowTest
 # 問題重現測試：T-01 / T-02 / T-06 修正後納入必跑。
 run minechatlm.AskQuotaReproTest
 run minechatlm.AskLocationTest

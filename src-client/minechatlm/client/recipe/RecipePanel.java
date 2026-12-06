@@ -20,6 +20,7 @@ import net.minecraft.world.item.ItemStack;
  */
 public final class RecipePanel {
     private boolean open;
+    private boolean openedAutomatically;
     private RecipeAdapter adapter;
     private UnifiedRecipeBook book;
     private UnifiedRecipeBook lastBook;
@@ -80,6 +81,7 @@ public final class RecipePanel {
     public UnifiedRecipeBook currentBook() { return open ? book : null; }
 
     public void close() {
+        openedAutomatically = false;
         layoutValid = false;
         open = false;
         book = null;
@@ -96,7 +98,16 @@ public final class RecipePanel {
         return open(stack, usages, false);
     }
 
+    public void openAutomatically(ItemStack stack) {
+        openedAutomatically = open(stack, false);
+    }
+
+    public void closeIfAutomatic() {
+        if (openedAutomatically) close();
+    }
+
     public boolean open(ItemStack stack, boolean usages, boolean forceFallback) {
+        openedAutomatically = false;
         layoutValid = false;
         hoverStack = null;
         hoverTip = "";
