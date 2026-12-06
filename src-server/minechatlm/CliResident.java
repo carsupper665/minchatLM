@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Iterator;
@@ -61,6 +62,9 @@ public final class CliResident {
         volatile boolean imageOk;
         /** Session created by us and not prompted yet (AskService will send the full system prompt). */
         volatile boolean fresh;
+        final ArrayDeque<Long> deaths = new ArrayDeque<>(); // guarded by turn
+        volatile int starts;
+        volatile String modelWarning = "";
         volatile boolean cancelSent;
         volatile StringBuilder answer;
         volatile StringBuilder thinking;
@@ -82,11 +86,12 @@ public final class CliResident {
             CodexAppServer c = codex;
             return (a != null && a.alive()) || (c != null && c.alive());
         }
+        boolean logExit(AcpClient a) { return a.logExitOnce(player, lastUsed, starts); }
         void kill() {
             ended = true;
             AcpClient a = acp;
             if (a != null) {
-                a.logExitIfDead(player);
+                logExit(a);
                 a.close(); // non-blocking
             }
             CodexAppServer c = codex;
@@ -174,6 +179,7 @@ public final class CliResident {
                 cmd.add(cli.invoke);
                 if ("grok".equals(kind)) { cmd.add("agent"); cmd.add("--help"); } else cmd.add("--help");
                 if (cli.viaWsl) cmd = WslSupport.wrapForWsl(AiConfig.get(), cmd, AiConfig.get().workDir());
+                if ("grok".equals(kind)) MineChatLm.LOGGER.info("[mine-chat-lm] grok launch at={} agent --help", java.time.Instant.now());
                 String help = runHelp(cmd.toArray(new String[0]), 8000).toLowerCase(java.util.Locale.ROOT);
                 boolean ok = "grok".equals(kind) ? help.contains("stdio") : help.contains("acp");
                 PROBED_AT.put(k, System.currentTimeMillis());
@@ -228,27 +234,26 @@ public final class CliResident {
     static CliBackend.Result ask(UUID conversationId, UUID player, CliResolver.Resolved cli, String kind,
                                  String prompt, List<Pictures.Saved> images, StreamEvents.Progress progress,
                                  String resumeId, String askId, BooleanSupplier closed) {
-        if (conversationId == null) return fail("沒有玩家身分，無法使用常駐 CLI。");
+        if (conversationId == null) return fail(kind, "沒有玩家身分，無法使用常駐 CLI。");
         Slot slot = acquireTurn(conversationId, player, cli, kind, closed);
-        if (slot == null) return fail("這段對話已結束（/new、清空或離線）。");
+        if (slot == null) return fail(kind, "這段對話已結束（/new、清空或離線）。");
         try {
             slot.busy = true;
-            slot.lastUsed = System.currentTimeMillis();
-            if (slot.ended) return fail("這段對話已結束（/new、清空或離線）。");
+            if (slot.ended) return fail(kind, "這段對話已結束（/new、清空或離線）。");
             if (!slot.alive()) open(slot, progress);
-            if (slot.ended) return fail("這段對話已結束（/new、清空或離線）。");
-            if (!ensureSession(slot, resumeId, progress)) return fail(RESUME_MISS);
+            if (slot.ended) return fail(kind, "這段對話已結束（/new、清空或離線）。");
+            if (!ensureSession(slot, resumeId, progress, true)) return fail(kind, RESUME_MISS);
             // Session setup and history replay run before the position becomes visible.
             slot.askId = askId.isEmpty() ? null : askId;
             return prompt(slot, prompt, images, progress);
         } catch (SoftFail sf) {
-            return fail(sf.getMessage()); // the process is fine; keep it (and its context)
+            return fail(kind, sf.getMessage()); // the process is fine; keep it (and its context)
         } catch (Exception e) {
             MineChatLm.LOGGER.warn("[mine-chat-lm] resident ask failed: {}", e.toString());
             boolean endedByPlayer = slot.ended;
             SLOTS.remove(conversationId, slot);
             slot.kill();
-            return fail(endedByPlayer && !(e instanceof java.util.concurrent.TimeoutException)
+            return fail(kind, endedByPlayer && !(e instanceof java.util.concurrent.TimeoutException)
                     ? "這段對話已結束（/new、清空或離線），CLI 已停止。"
                     : CliBackend.sanitizeError(e.getMessage()));
         } finally {
@@ -356,24 +361,23 @@ public final class CliResident {
 
     static CliBackend.Result compact(UUID conversationId, UUID player, CliResolver.Resolved cli, String kind, String resumeId,
                                      BooleanSupplier closed) {
-        if (conversationId == null) return fail("沒有玩家身分，無法 compact。");
+        if (conversationId == null) return fail(kind, "沒有玩家身分，無法 compact。");
         Slot existing = SLOTS.get(conversationId);
         boolean live = existing != null && !existing.ended && existing.alive()
                 && !existing.sessionId.isBlank();
-        if (!live && (resumeId == null || resumeId.isBlank())) return fail("還沒有常駐 CLI session 可以 compact。");
+        if (!live && (resumeId == null || resumeId.isBlank())) return fail(kind, "還沒有常駐 CLI session 可以 compact。");
         Slot slot = acquireTurn(conversationId, player, cli, kind, closed);
-        if (slot == null) return fail("這段對話已結束（/new、清空或離線）。");
+        if (slot == null) return fail(kind, "這段對話已結束（/new、清空或離線）。");
         try {
             slot.busy = true;
-            slot.lastUsed = System.currentTimeMillis();
-            if (slot.ended) return fail("CLI 行程已結束。");
+            if (slot.ended) return fail(kind, "CLI 行程已結束。");
             if (!slot.alive()) open(slot, null);
             if (slot.sessionId.isBlank() || (resumeId != null && !resumeId.isBlank() && !resumeId.equals(slot.sessionId))) {
-                if (resumeId == null || resumeId.isBlank() || !ensureSession(slot, resumeId, null)) {
-                    return fail("找不到可以 compact 的舊 session（已開新 session）。");
+                if (resumeId == null || resumeId.isBlank() || !ensureSession(slot, resumeId, null, true)) {
+                    return fail(kind, "找不到可以 compact 的舊 session（已開新 session）。");
                 }
             }
-            if (!slot.alive() || slot.ended) return fail("CLI 行程已結束。");
+            if (!slot.alive() || slot.ended) return fail(kind, "CLI 行程已結束。");
             if (slot.codex != null) return codexTurn(slot, null, null, null);
             AcpClient a = slot.acp;
             JsonObject params = new JsonObject();
@@ -387,11 +391,11 @@ public final class CliResident {
             }
             return promptTurn(slot, "/compact", List.of(), null, true);
         } catch (SoftFail sf) {
-            return fail(sf.getMessage());
+            return fail(kind, sf.getMessage());
         } catch (Exception e) {
             SLOTS.remove(conversationId, slot);
             slot.kill();
-            return fail(CliBackend.sanitizeError(e.getMessage()));
+            return fail(kind, CliBackend.sanitizeError(e.getMessage()));
         } finally {
             slot.busy = false;
             slot.lastUsed = System.currentTimeMillis();
@@ -426,7 +430,7 @@ public final class CliResident {
     private static void open(Slot slot, StreamEvents.Progress progress) throws Exception {
         AcpClient old = slot.acp;
         if (old != null) {
-            old.logExitIfDead(slot.player);
+            recordDeath(slot, old);
             old.close();
         }
         if (slot.codex != null) slot.codex.close();
@@ -444,7 +448,9 @@ public final class CliResident {
         WslSupport.enrichPath(pb, slot.cli.path, AiConfig.get());
         if ("grok".equals(slot.kind)) CliBackend.addGrokEnvironment(pb, slot.cli.viaWsl);
         if (progress != null) progress.stage("正在啟動常駐 CLI…");
+        if ("grok".equals(slot.kind)) MineChatLm.LOGGER.info("[mine-chat-lm] grok launch at={} agent stdio player={}", java.time.Instant.now(), slot.player);
         Process process = pb.start();
+        slot.starts++;
         if ("codex".equals(slot.kind)) {
             CodexAppServer codex = new CodexAppServer(process, notice -> {
                 var turn = slot.codexTurn;
@@ -460,6 +466,7 @@ public final class CliResident {
         AcpClient acp = new AcpClient(process, n -> handleNotice(slot, n));
         slot.acp = acp;
         if (slot.ended) { acp.close(); throw new IllegalStateException("對話已結束。"); }
+        if ("grok".equals(slot.kind)) process.onExit().thenRunAsync(() -> restartGrok(slot, acp), PROBE_POOL);
 
         JsonObject init = new JsonObject();
         init.addProperty("protocolVersion", 1);
@@ -494,7 +501,7 @@ public final class CliResident {
      * Returns false when the requested session could not be loaded (a fresh one is open instead;
      * AskService then rebuilds a first-turn prompt and calls again with resumeId=null).
      */
-    private static boolean ensureSession(Slot slot, String resumeId, StreamEvents.Progress progress) throws Exception {
+    private static boolean ensureSession(Slot slot, String resumeId, StreamEvents.Progress progress, boolean allowNew) throws Exception {
         if (slot.codex != null) return ensureCodexThread(slot, resumeId, progress);
         AcpClient acp = slot.acp;
         Path work = AiConfig.get().workDir();
@@ -503,6 +510,7 @@ public final class CliResident {
             JsonObject created = acp.request("session/new", sessionParams(work, slot.cli.viaWsl, slot.bindMcpKey()), 30_000);
             slot.sessionId = created.has("sessionId") ? created.get("sessionId").getAsString() : "";
             slot.fresh = true;
+            setModel(slot, created);
             MineChatLm.LOGGER.info("[mine-chat-lm] resident session/new {} player={}", slot.sessionId, slot.player);
             return true;
         }
@@ -513,19 +521,47 @@ public final class CliResident {
         JsonObject sess = sessionParams(work, slot.cli.viaWsl, slot.bindMcpKey());
         sess.addProperty("sessionId", resumeId);
         try {
-            acp.request("session/load", sess, 60_000);
+            JsonObject loaded = acp.request("session/load", sess, 60_000);
             slot.sessionId = resumeId;
             slot.fresh = false;
+            setModel(slot, loaded);
             MineChatLm.LOGGER.info("[mine-chat-lm] resident session/load {} player={}", resumeId, slot.player);
             return true;
         } catch (AcpClient.RpcException | java.util.concurrent.TimeoutException e) {
+            if (!allowNew) throw e;
             // A long history can make load slow; never kill the process for it (2.6.3 review E).
             MineChatLm.LOGGER.info("[mine-chat-lm] session/load {} failed ({}), opening a new one", resumeId, e.getMessage());
             JsonObject created = acp.request("session/new", sessionParams(work, slot.cli.viaWsl, slot.bindMcpKey()), 30_000);
             slot.sessionId = created.has("sessionId") ? created.get("sessionId").getAsString() : "";
             slot.fresh = true;
+            setModel(slot, created);
             return false;
         }
+    }
+
+    private static void setModel(Slot slot, JsonObject session) {
+        String model = AiConfig.get().model;
+        slot.modelWarning = "";
+        if (!"grok".equals(slot.kind) || model == null || model.isBlank() || slot.sessionId.isBlank()) return;
+        JsonObject models = session.get("models") instanceof JsonObject state ? state : null;
+        String current = str(models, "currentModelId", "CLI 預設模型（未回報名稱）");
+        JsonArray choices = models != null && models.get("availableModels") instanceof JsonArray list ? list : null;
+        String wanted = model.trim();
+        boolean available = choices == null || java.util.stream.StreamSupport.stream(choices.spliterator(), false)
+                .anyMatch(choice -> choice instanceof JsonObject entry && wanted.equals(str(entry, "modelId", "")));
+        JsonObject params = CodexAppServer.object(Map.of("sessionId", slot.sessionId, "modelId", wanted));
+        AcpClient.Pending change = null;
+        try {
+            change = slot.acp.send("session/set_model", params);
+            JsonObject result = change.await(5_000);
+            if (available) return;
+            current = str(result, "currentModelId", "CLI 接受的模型（尚未回報名稱）");
+        } catch (Exception e) {
+            if (change != null) change.abandon();
+        }
+        slot.modelWarning = "Grok " + (available ? "無法切換到 " : "的可用模型清單未列出 ")
+                + wanted + "，本對話使用 " + current + "。";
+        MineChatLm.LOGGER.warn("[mine-chat-lm] resident session/set_model player={} {}", slot.player, slot.modelWarning);
     }
 
     private static boolean ensureCodexThread(Slot slot, String resumeId, StreamEvents.Progress progress) throws Exception {
@@ -583,7 +619,7 @@ public final class CliResident {
             }
             if (compact) return ok(slot, "已用 CLI 原生 compact 壓縮目前的對話。", false);
             String text = stream.answer.toString().trim();
-            if (text.isBlank()) return fail("CLI 沒有產出文字。");
+            if (text.isBlank()) return fail(slot.kind, "CLI 沒有產出文字。");
             if (!notes.isEmpty()) text = String.join("\n", notes) + "\n\n" + text;
             return new CliBackend.Result(false, false, 0, text, "", text, slot.sessionId,
                     stream.usage, true, slot.kind, false).withSessionUsage(stream.sessionUsage);
@@ -676,8 +712,9 @@ public final class CliResident {
             }
             if (text.isBlank()) {
                 if (emptyOk) return ok(slot, "已用 CLI 原生 /compact 壓縮目前的對話。", false);
-                return fail("CLI 沒有產出文字。");
+                return fail(slot.kind, "CLI 沒有產出文字。");
             }
+            if (!slot.modelWarning.isEmpty()) notes.add(slot.modelWarning);
             if (!notes.isEmpty()) text = String.join("\n", notes) + "\n\n" + text;
             return ok(slot, text, false);
         } finally {
@@ -845,8 +882,8 @@ public final class CliResident {
                 slot.sessionId, 0, true, slot.kind, usedFallback);
     }
 
-    private static CliBackend.Result fail(String msg) {
-        return new CliBackend.Result(false, false, 1, "", "", msg, null, 0, false, "", false);
+    private static CliBackend.Result fail(String kind, String msg) {
+        return new CliBackend.Result(false, false, 1, "", "", msg, null, 0, false, kind, false);
     }
 
     private interface TurnWait { JsonObject await(long timeoutMs) throws Exception; }
@@ -866,6 +903,40 @@ public final class CliResident {
     private static long timeoutMs() {
         int sec = Math.max(10, AiConfig.get().timeoutSeconds);
         return sec * 1000L;
+    }
+
+    private static void recordDeath(Slot slot, AcpClient acp) {
+        if (!slot.logExit(acp) || !"grok".equals(slot.kind)) return;
+        long now = System.nanoTime();
+        slot.deaths.removeIf(death -> now - death >= TimeUnit.MINUTES.toNanos(10));
+        slot.deaths.addLast(now);
+    }
+
+    private static void restartGrok(Slot slot, AcpClient dead) {
+        slot.turn.lock();
+        try {
+            if (slot.ended || slot.acp != dead) return;
+            recordDeath(slot, dead);
+            if (slot.sessionId.isBlank() || System.currentTimeMillis() - slot.lastUsed > IDLE_MS) return;
+            if (slot.deaths.size() > 3) {
+                MineChatLm.LOGGER.info("[mine-chat-lm] grok background restart paused player={} deaths={}", slot.player, slot.deaths.size());
+                return;
+            }
+            String resumeId = slot.sessionId;
+            try {
+                open(slot, null);
+                ensureSession(slot, resumeId, null, false);
+            } catch (Exception e) {
+                if (slot.acp != null) {
+                    recordDeath(slot, slot.acp);
+                    slot.acp.close();
+                    slot.acp = null;
+                }
+                MineChatLm.LOGGER.warn("[mine-chat-lm] grok background reload failed player={}", slot.player);
+            }
+        } finally {
+            slot.turn.unlock();
+        }
     }
 
     private static void startReaper() {
@@ -889,12 +960,12 @@ public final class CliResident {
             if (s.busy || !s.turn.tryLock()) continue;
             try {
                 AcpClient acp = s.acp;
-                if (acp == null && s.codex == null) continue;
                 boolean dead = !s.alive();
                 boolean idle = now - s.lastUsed > IDLE_MS;
-                if ((!dead && !idle) || !SLOTS.remove(e.getKey(), s)) continue;
+                if (!idle && (!dead || "grok".equals(s.kind) || (acp == null && s.codex == null))) continue;
+                if (!SLOTS.remove(e.getKey(), s)) continue;
                 s.reaped = true;
-                boolean reported = dead && acp != null && acp.logExitIfDead(s.player);
+                boolean reported = dead && acp != null && s.logExit(acp);
                 s.kill();
                 if (!reported) MineChatLm.LOGGER.info("[mine-chat-lm] resident CLI {} player={}",
                         dead ? "died" : "idle-reaped", s.player);

@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+if "--help" in sys.argv:
+    print("agent stdio")
+    sys.exit()
+
+pid = str(os.getpid())
+with Path("starts").open("a") as starts:
+    print(pid, file=starts)
+mode = Path("mode").read_text()
+session = ""
+selected = "grok-4.7"
+configured = "grok-4.7-build-fast"
+models = {"currentModelId": selected, "availableModels": [{"modelId": selected}]}
+if mode != "unavailable":
+    models["availableModels"].append({"modelId": configured})
+
+
+def reply(mid, **fields):
+    print(json.dumps(dict(jsonrpc="2.0", id=mid, **fields)), flush=True)
+
+
+for line in sys.stdin:
+    msg = json.loads(line)
+    method = msg["method"]
+    mid = msg["id"]
+    params = msg.get("params", {})
+    if method == "initialize":
+        if mode == "logged-out":
+            reply(mid, error={"code": -32000, "message": "not logged in"})
+        else:
+            reply(mid, result={})
+    elif method in ("session/new", "session/load"):
+        if method == "session/load" and Path("fail-load-once").exists():
+            Path("fail-load-once").unlink()
+            reply(mid, error={"code": -32000, "message": "temporary load failure"})
+            continue
+        session = params.get("sessionId", "session-" + pid)
+        selected = "grok-4.7"
+        with Path("sessions").open("a") as sessions:
+            print(method, session, pid, file=sessions)
+        reply(mid, result={"sessionId": session, "models": models})
+    elif method == "session/set_model":
+        with Path("models").open("a") as changes:
+            print(params["sessionId"], params["modelId"], pid, file=changes)
+        if params["sessionId"] != session or params["modelId"] != configured:
+            reply(mid, error={"code": -32602, "message": "wrong session or model"})
+        elif mode in ("reject-model", "unavailable"):
+            reply(mid, error={"code": -32602, "message": "model unavailable"})
+        else:
+            selected = params["modelId"]
+            reply(mid, result={})
+    elif method == "session/prompt":
+        assert params["sessionId"] == session
+        prompt = params["prompt"][0]["text"]
+        print(json.dumps({"jsonrpc": "2.0", "method": "session/update", "params": {"update": {
+            "sessionUpdate": "agent_message_chunk", "content": {"text": pid + " " + selected}
+        }}}), flush=True)
+        reply(mid, result={"stopReason": "end_turn"})
+        if prompt == "die":
+            print("worker ended near https://example.test/path token=toy-secret; duration=1s after reply", file=sys.stderr)
+            print("endpoint https://demo:toy-pass@example.test/path?key=toy-query#anchor", file=sys.stderr)
+            print("reference https://example.test/path#anchor?keep=yes", file=sys.stderr)
+            print(r'XAI_API_KEY="toy-key\"suffix"; Cookie: sid=toy-cookie; prefs=toy-prefs', file=sys.stderr)
+            print("trace sk-toy-key xai-toy.key eyJtoy.toy-jwt GROK_SESSION_SECRET=toy-secret2 MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5", file=sys.stderr, flush=True)
+            time.sleep(0.1)
+            sys.exit(143)

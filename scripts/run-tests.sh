@@ -230,6 +230,7 @@ if [ "$PURE" = 1 ]; then
   "$JAVAC" --release 21 -proc:none -encoding UTF-8 -Xlint:none -cp "$PURE_OUT:${CP#*:}" -d "$PURE_OUT" \
     -sourcepath "$ROOT/src-server:$ROOT/src-shared:$ROOT/src-client" "$ROOT/tests/minechatlm/CliProviderTest.java" \
     "$ROOT/tests/minechatlm/CliResidentExitTest.java" \
+    "$ROOT/tests/minechatlm/CliResidentFix11Test.java" \
     "$ROOT/tests/minechatlm/ResearchSkillTest.java" \
     "$ROOT/tests/minechatlm/client/ItemQueryIronTest.java" \
     "$ROOT/tests/minechatlm/KbObtainToolTest.java" \
@@ -245,7 +246,7 @@ if [ "$PURE" = 1 ]; then
     "$ROOT/tests/minechatlm/KbToolsTest.java" "$ROOT/tests/minechatlm/LootChancesTest.java" "$ROOT/tests/minechatlm/locate/StructureLogicTest.java" \
     "$ROOT/tests/minechatlm/SessionStoreTest.java"
   for c in minechatlm.AskLifecycleCleanupTest minechatlm.AskResumeRecoveryTest minechatlm.WhitelistStatusTest minechatlm.client.AiModeStatusTest \
-    minechatlm.NativeCompactTest minechatlm.PlayerPipelineTest minechatlm.AskSessionAdmissionTest minechatlm.AskLocationTest minechatlm.AskParallelTest minechatlm.CliProviderTest minechatlm.CliResidentExitTest minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
+    minechatlm.NativeCompactTest minechatlm.PlayerPipelineTest minechatlm.AskSessionAdmissionTest minechatlm.AskLocationTest minechatlm.AskParallelTest minechatlm.CliProviderTest minechatlm.CliResidentExitTest minechatlm.CliResidentFix11Test minechatlm.ResearchSkillTest minechatlm.KbObtainToolTest minechatlm.KbToolsTest minechatlm.LootChancesTest minechatlm.locate.StructureLogicTest minechatlm.SessionStoreTest; do
     echo "======= $c ======="
     "$JAVA" -Dminechatlm.root="$ROOT" -cp "$PURE_OUT:$ROOT/src-server:${CP#*:}" "$c"
   done
@@ -285,6 +286,7 @@ fi
 run minechatlm.ImageFitTest
 run minechatlm.CliResidentTest
 run minechatlm.CliResidentExitTest
+run minechatlm.CliResidentFix11Test
 run minechatlm.NativeCompactTest
 run minechatlm.PlayerPipelineTest
 run minechatlm.CliProviderTest
