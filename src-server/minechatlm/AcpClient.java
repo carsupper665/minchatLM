@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
+import static minechatlm.util.JsonUtil.str;
 
 /**
  * Newline-delimited JSON-RPC 2.0 over a CLI's stdio (Grok {@code agent stdio}, other ACP agents).
@@ -41,9 +42,13 @@ import java.util.regex.Pattern;
 public final class AcpClient implements AutoCloseable {
     private static final int STDERR_TAIL_LINES = 5;
     private static final Pattern SENSITIVE_STDERR = Pattern.compile(
-            "(?i)authorization|bearer|password|passwd|secret|credential|cookie|token|"
-                    + "api[ _-]?key|mcp[ _-]?key|prompt|xai-|sk-|gh[pousr]_|github_pat_|://|"
-                    + "[a-z0-9_+/=-]{32,}|\\p{Cntrl}");
+            "(?i)([a-z][a-z0-9+.-]*://[^\\s<>\"']+)|"
+                    + "(\\b[\\w-]*?cookie\\b[\"']?\\s*[:=]\\s*)[^\\s,;\"']+(?:;\\s*[^\\s=;]+=[^\\s,;\"']+)*|"
+                    + "((?:\\b[\\w-]*?(?:authorization|bearer|password|passwd|secret|credential|cookie|token"
+                    + "|api[ _-]?key|mcp[ _-]?key|key|prompt)\\b[\"']?\\s*[:=]\\s*(?:(?:Bearer|Basic)\\s+)?|\\bBearer\\s+))"
+                    + "(?:\"(?:\\\\.|[^\"\\\\\\r\\n])*\"|'(?:\\\\.|[^'\\\\\\r\\n])*'|[^\\s,;\"']+)"
+                    + "|\\b(?:xai-|sk-|gh[pousr]_|github_pat_)[\\w.+/=-]+|\\beyJ[\\w-]+\\.[\\w.-]+|[a-z0-9_+/=-]{32,}|\\p{Cntrl}");
+    private static final Pattern ACP_TYPE = Pattern.compile("[a-zA-Z0-9_./-]{1,64}");
 
     public static final class RpcException extends Exception {
         public final int code;
@@ -71,6 +76,9 @@ public final class AcpClient implements AutoCloseable {
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private final AtomicBoolean exitLogged = new AtomicBoolean(false);
     private final ArrayDeque<String> stderrTail = new ArrayDeque<>(STDERR_TAIL_LINES);
+    private final ArrayDeque<String> recentMessages = new ArrayDeque<>(5);
+    private volatile boolean cancelSent;
+    private final CompletableFuture<Void> stdoutDrained = new CompletableFuture<>();
     private final CompletableFuture<Void> stderrDrained = new CompletableFuture<>();
     private final CompletableFuture<Long> uptimeSeconds;
     private volatile String promptKey = "";
@@ -181,6 +189,7 @@ public final class AcpClient implements AutoCloseable {
     }
 
     public void notify(String method, JsonObject params) {
+        if ("session/cancel".equals(method)) cancelSent = true;
         JsonObject msg = new JsonObject();
         msg.addProperty("jsonrpc", "2.0");
         msg.addProperty("method", method);
@@ -220,6 +229,7 @@ public final class AcpClient implements AutoCloseable {
                 try { o = JsonParser.parseString(t).getAsJsonObject(); }
                 catch (Exception e) { continue; }
                 boolean hasId = o.has("id") && !o.get("id").isJsonNull();
+                rememberMessage(o);
                 if (o.has("method")) {
                     if (hasId) answerAgentRequest(o);
                     else {
@@ -236,7 +246,20 @@ public final class AcpClient implements AutoCloseable {
             }
         } catch (Exception ignored) {
         } finally {
+            stdoutDrained.complete(null);
             failAll("CLI 行程已結束。");
+        }
+    }
+
+    private void rememberMessage(JsonObject message) {
+        String method = str(message, "method", message.has("error") ? "error" : "response");
+        JsonObject params = message.get("params") instanceof JsonObject p ? p : message;
+        JsonObject update = params.get("update") instanceof JsonObject u ? u : params;
+        String kind = str(update, "sessionUpdate", "");
+        synchronized (recentMessages) {
+            if (recentMessages.size() == 5) recentMessages.removeFirst();
+            recentMessages.addLast((ACP_TYPE.matcher(method).matches() ? method : "?")
+                    + (ACP_TYPE.matcher(kind).matches() ? ":" + kind : ""));
         }
     }
 
@@ -308,11 +331,16 @@ public final class AcpClient implements AutoCloseable {
             String line;
             while ((line = r.readLine()) != null) {
                 if (line.isBlank()) continue;
-                String safeLine = SENSITIVE_STDERR.matcher(line).find() ? "[redacted]"
-                        : line.substring(0, Math.min(240, line.length()));
+                String safeLine = SENSITIVE_STDERR.matcher(line).replaceAll(match -> {
+                    String url = match.group(1);
+                    if (url != null) return java.util.regex.Matcher.quoteReplacement(url
+                            .replaceFirst("(://)[^/?#@]+@", "$1[redacted]@").replaceFirst("(^[^#?]*)\\?[^#]*", "$1?[redacted]"));
+                    String label = match.group(2) != null ? match.group(2) : match.group(3);
+                    return java.util.regex.Matcher.quoteReplacement((label == null ? "" : label) + "[redacted]");
+                });
                 synchronized (stderrTail) {
                     if (stderrTail.size() == STDERR_TAIL_LINES) stderrTail.removeFirst();
-                    stderrTail.addLast(safeLine);
+                    stderrTail.addLast(safeLine.substring(0, Math.min(240, safeLine.length())));
                 }
             }
         } catch (Exception ignored) {
@@ -321,18 +349,20 @@ public final class AcpClient implements AutoCloseable {
         }
     }
 
-    boolean logExitIfDead(UUID player) {
-        if (process.isAlive()) return false;
-        if (exitLogged.compareAndSet(false, true)) {
-            int code = process.exitValue();
-            // A descendant can inherit stderr and delay EOF past the exit of the CLI.
-            uptimeSeconds.thenAcceptBothAsync(stderrDrained.completeOnTimeout(null, 1, TimeUnit.SECONDS), (seconds, unused) -> {
-                List<String> tail;
-                synchronized (stderrTail) { tail = List.copyOf(stderrTail); }
-                MineChatLm.LOGGER.info("[mine-chat-lm] resident CLI died player={} exitCode={} uptimeSeconds={} stderrTail={}",
-                        player, code, seconds, tail);
-            });
-        }
+    boolean logExitOnce(UUID player, long lastTurnEnded, int starts) {
+        if (process.isAlive() || !exitLogged.compareAndSet(false, true)) return false;
+        int code = process.exitValue();
+        long sinceTurn = TimeUnit.MILLISECONDS.toSeconds(Math.max(0, System.currentTimeMillis() - lastTurnEnded));
+        // A descendant can inherit the pipes and delay EOF past the exit of the CLI.
+        var drained = CompletableFuture.allOf(stdoutDrained, stderrDrained).completeOnTimeout(null, 1, TimeUnit.SECONDS);
+        uptimeSeconds.thenAcceptBothAsync(drained, (seconds, unused) -> {
+            List<String> tail;
+            List<String> messages;
+            synchronized (stderrTail) { tail = List.copyOf(stderrTail); }
+            synchronized (recentMessages) { messages = List.copyOf(recentMessages); }
+            MineChatLm.LOGGER.info("[mine-chat-lm] resident CLI died player={} exitCode={} uptimeSeconds={} secondsSinceTurn={} recentMessages={} cancelSent={} starts={} stderrTail={}",
+                    player, code, seconds, sinceTurn, messages, cancelSent, starts, tail);
+        });
         return true;
     }
 
@@ -346,8 +376,7 @@ public final class AcpClient implements AutoCloseable {
         outbox.clear();
         daemon(() -> {
             try { stdin.close(); } catch (Exception ignored) {}
-            try { process.getInputStream().close(); } catch (Exception ignored) {}
-            // Let stderr drain through EOF if the CLI already exited on its own.
+            if (kill) try { process.getInputStream().close(); } catch (Exception ignored) {}
             if (kill) try { process.getErrorStream().close(); } catch (Exception ignored) {}
         }, "mine-chat-lm-acp-close");
     }
