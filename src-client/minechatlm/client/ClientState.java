@@ -62,6 +62,17 @@ public final class ClientState {
 
     private ClientState() {}
 
+    static String askRejection(boolean hasContent, boolean available, boolean probing, String reason) {
+        if (!hasContent) return "請先輸入問題或附上圖片。";
+        if (available) return null;
+        if (probing) return "正在偵測伺服器 AI，請稍候再送出。";
+        return reason == null || reason.isBlank() ? "目前沒有可用的 AI。" : "目前沒有可用的 AI：" + reason;
+    }
+
+    static String draftAfterClose(String input, boolean cancelled) {
+        return cancelled ? "" : input;
+    }
+
     public static void applyHistory(String json) {
         history.clear();
         try {

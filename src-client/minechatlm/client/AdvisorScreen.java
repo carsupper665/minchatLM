@@ -50,6 +50,9 @@ public class AdvisorScreen extends Screen {
     private static final int HIT_SLASH = 260; // + index
     /** Unsent composer text kept across F7 close/open; memory only, cleared by send. */
     private static String draft = "";
+    private boolean cancelled;
+    private boolean openingKeyHeld;
+    private boolean suppressOpeningChar;
     private String inputText = "";
     private int caret;
     private boolean inputFocused = true;
@@ -142,6 +145,16 @@ public class AdvisorScreen extends Screen {
         // Restore in the constructor: ClientEvents.toggle inserts [item:...] after construction.
         this.inputText = draft;
         this.caret = draft.length();
+        if (tab == 0 && ClientEvents.OPEN != null) {
+            // ClientEvents opens the chat during keyPress, before GLFW delivers the character.
+            var binding = InputConstants.getKey(ClientEvents.OPEN.saveString());
+            if (binding.getType() == InputConstants.Type.KEYSYM) {
+                openingKeyHeld = GLFW.glfwGetKeyName(binding.getValue(), 0) != null;
+            } else if (binding.getType() == InputConstants.Type.SCANCODE) {
+                openingKeyHeld = GLFW.glfwGetKeyName(GLFW.GLFW_KEY_UNKNOWN, binding.getValue()) != null;
+            }
+            suppressOpeningChar = openingKeyHeld;
+        }
     }
 
     /** Previous screen, if F7 was opened over a container (used by EMI fill). */
@@ -841,7 +854,7 @@ public class AdvisorScreen extends Screen {
 
     @Override
     public void removed() {
-        draft = inputText;
+        draft = ClientState.draftAfterClose(inputText, cancelled);
         for (UiDraw.Tex t : thumbs.values()) t.close();
         thumbs.clear();
         super.removed();
@@ -1366,6 +1379,7 @@ public class AdvisorScreen extends Screen {
 
     @Override
     public boolean charTyped(char code, int mods) {
+        if (suppressOpeningChar) return true;
         if (tab == 2) return settings.charTyped(code) || super.charTyped(code, mods);
         if (composerBox != null && composerBox.isFocused()) {
             boolean ok = composerBox.charTyped(code, mods);
@@ -1443,7 +1457,18 @@ public class AdvisorScreen extends Screen {
     }
 
     @Override
+    public boolean keyReleased(int key, int scancode, int mods) {
+        if (openingKeyHeld && ClientEvents.OPEN.matches(key, scancode)) {
+            openingKeyHeld = false;
+            suppressOpeningChar = false;
+        }
+        return super.keyReleased(key, scancode, mods);
+    }
+
+    @Override
     public boolean keyPressed(int key, int scancode, int mods) {
+        suppressOpeningChar = openingKeyHeld && ClientEvents.OPEN.matches(key, scancode);
+        if (suppressOpeningChar) return true;
         long win = minecraft.getWindow().getWindow();
         boolean ctrl = (mods & GLFW.GLFW_MOD_CONTROL) != 0
                 || InputConstants.isKeyDown(win, InputConstants.KEY_LCONTROL)
@@ -1474,6 +1499,7 @@ public class AdvisorScreen extends Screen {
             return true;
         }
         if (key == GLFW.GLFW_KEY_ESCAPE) { // the focused composer would otherwise swallow Esc
+            cancelled = true;
             onClose();
             return true;
         }
@@ -1583,28 +1609,39 @@ public class AdvisorScreen extends Screen {
             runSlash(slash, q);
             return;
         }
-        if (q.isEmpty() && ClientState.attachments.isEmpty()) {
-            toast("請先輸入問題或附上圖片。", 2000);
+        boolean hasContent = !q.isEmpty() || !ClientState.attachments.isEmpty();
+        String rejection = ClientState.askRejection(hasContent, hasContent && ClientNet.available(),
+                AiMode.state() == AiMode.State.PROBING, AiMode.reason());
+        if (rejection != null) {
+            if (!hasContent) {
+                toast(rejection, 2000);
+            } else {
+                ClientState.add("system", rejection);
+                stickToBottom = true;
+                relayout(false);
+            }
             return;
         }
         var imgs = new ArrayList<>(ClientState.attachments);
-        ClientState.attachments.clear();
-        inputText = "";
-        caret = 0;
-        if (composerBox != null) {
-            composerBox.setValue("");
-            composerBox.setCursorPosition(0);
-        }
-        setImeFocus(true);
         autoOpen.clear();
         autoOpenAnswerRevision = 0;
         boolean howTo = ItemQuery.isHowTo(q);
         int idxGen = howTo ? ItemQuery.indexGeneration() : 0;
         ItemStack resolved = howTo ? ItemQuery.resolve(q, null) : ItemStack.EMPTY;
-        if (!resolved.isEmpty()) recipes.open(resolved, false);
+        if (!resolved.isEmpty()) recipes.openAutomatically(resolved);
         int reqId = ClientNet.sendAsk(q, imgs, howTo, resolved, resolved.isEmpty() ? null : recipes.currentBook());
-        if (howTo && resolved.isEmpty() && reqId > 0) autoOpen.start(reqId, q, idxGen > 0 ? idxGen : -1);
-        if (reqId > 0) toast("已送出。", 1200);
+        if (reqId <= 0) {
+            toast(ClientState.lastError, 4000);
+            return;
+        }
+        ClientState.attachments.clear();
+        clearComposer();
+        setImeFocus(true);
+        if (resolved.isEmpty()) {
+            recipes.closeIfAutomatic();
+            if (howTo) autoOpen.start(reqId, q, idxGen > 0 ? idxGen : -1);
+        }
+        toast("已送出。", 1200);
         stickToBottom = true;
         relayout(true);
         scroll = maxScroll;
@@ -1832,7 +1869,7 @@ public class AdvisorScreen extends Screen {
             if (tag != null) resolved = ItemQuery.fromTagId(tag);
         }
         if (!resolved.isEmpty()) {
-            recipes.open(resolved, false);
+            recipes.openAutomatically(resolved);
             autoOpen.clear();
             relayout(true);
             return;

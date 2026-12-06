@@ -325,11 +325,11 @@ public final class AskService {
     public static synchronized String reset(AiPeer player) {
         retirePipeline(player.uuid(), true);
         PlayerSession s = SessionStore.get(player.uuid(), player.name());
-        String old = s.hasGrokSession() ? s.grokSessionId : "無";
+        String old = s.hasGrokSession() ? "（舊的 " + s.grokSessionId + " 不再續用）" : "";
         s.resetCliSession();
         saveLater();
-        ConversationStore.addAsyncOnMain(player.uuid(), "system", "已重置 CLI session（舊的 " + old + " 不再續用）。", List.of());
-        String msg = "已為你開一個新的 CLI session（舊的 " + old + " 不再續用）。下一次 /ai 會當成新對話。";
+        ConversationStore.addAsyncOnMain(player.uuid(), "system", "已重置 CLI session" + old + "。", List.of());
+        String msg = "已為你開一個新的 CLI session" + old + "。下一次 /ai 會當成新對話。";
         pushStatus(player);
         return msg;
     }
@@ -345,10 +345,10 @@ public final class AskService {
         ConversationStore.snapshot(player.uuid());
         ConversationStore.clear(player.uuid());
         PlayerSession s = SessionStore.get(player.uuid(), player.name());
-        String old = s.hasGrokSession() ? s.grokSessionId : "無";
+        String old = s.hasGrokSession() ? "舊的 " + s.grokSessionId + " 已丟棄，" : "";
         s.resetCliSession();
         saveLater();
-        String msg = "已清空你目前的對話與 CLI session（舊的 " + old + " 已丟棄，不影響其他玩家或知識庫）。60 秒內可按「復原」" + (player.local() ? "。" : "或輸入 /ai undo。");
+        String msg = "已清空你目前的對話與 CLI session（" + old + "不影響其他玩家或知識庫）。60 秒內可按「復原」" + (player.local() ? "。" : "或輸入 /ai undo。");
         push(player, AiS2C.history("[]"));
         pushStatus(player);
         push(player, AiS2C.info(0, msg));
